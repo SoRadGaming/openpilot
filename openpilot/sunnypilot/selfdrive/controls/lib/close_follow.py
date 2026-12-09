@@ -150,9 +150,9 @@ NOT CHANGED for close follow: LongControl's kiV, the PID floor and the brake's r
 
 GATED: HONDA_ELESYS with openpilot longitudinal and stock ACC mode off (close_follow_applies(), the re-entry ramp's
 gate). Every other car and stock ACC mode never build it: upstream's planner bit for bit, no second MPC, no
-customReserved10.
+customReserved15.
 
-LOGGED (the owner has no SSH): customReserved10 (CustomReserved10 in custom.capnp) every plan, 2 Hz in the qlog -
+LOGGED (the owner has no SSH): customReserved15 (CustomReserved15 in custom.capnp) every plan, 2 Hz in the qlog -
 since release13 with switchOn (the user switch as last read), live, raised (how far its candidates raise the plan's
 min() over the plan's own: what it does to the plan, or would in shadow), tightening (live, engaged and raised by
 TIGHT_RAISE or more: what the comma 4's right-rail cue shows - the release13 review: not merely the gap in while the
@@ -223,7 +223,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import is_held, real_
 from openpilot.sunnypilot.selfdrive.controls.lib.close_follow_gate import (SWITCH_PARAM as SWITCH_PARAM, read_switch,
                                                                            close_follow_applies as close_follow_applies)
 
-Inhibit = custom.CustomReserved10.CloseFollowInhibit
+Inhibit = custom.CustomReserved15.CloseFollowInhibit
 LaneChangeState = log.LaneChangeState
 Personality = log.LongitudinalPersonality
 PlanSource = log.LongitudinalPlan.LongitudinalPlanSource
@@ -232,8 +232,8 @@ PlanSource = log.LongitudinalPlan.LongitudinalPlanSource
 # it ON and the dash's 1-bar mode (selfdriveStateSP.closeFollowOneBar, distance_bars.py); anything else is shadow.
 ONE_BAR_SERVICE = "selfdriveStateSP"
 SWITCH_READ_S = 3.0             # s: plannerd re-reads it this often (at every engage and when the 1-bar mode comes on too); reads only
-MODE_SHADOW, MODE_LIVE = 1, 2   # customReserved10.mode
-SERVICE = "customReserved10"
+MODE_SHADOW, MODE_LIVE = 1, 2   # customReserved15.mode
+SERVICE = "customReserved15"   # was customReserved10 before sync1207 (upstream took that slot for gpsLocationSP)
 
 # --- the gap: the safe limit (release13; cfenv's skeptic, skeptic_schedule.json) ---
 CF_T_FOLLOW_BP = [0., 3.75, 4.167, 5.0, 6.111]   # m/s: 0, 13.5, 15, 18, 22 km/h
@@ -1308,7 +1308,7 @@ class CloseFollow:
     msg.pullAway = bool(self.pull_away)
 
   def publish(self, pm) -> None:
-    """customReserved10, once per plan; nothing after a failure (the cloudlog line says why)."""
+    """customReserved15, once per plan; nothing after a failure (the cloudlog line says why)."""
     if self.failed or SERVICE not in getattr(pm, 'sock', {}):
       return
     try:

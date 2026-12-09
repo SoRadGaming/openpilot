@@ -8,7 +8,7 @@ THE PROBLEM (measured, 50 clean rlog queue stops d0..183, r1110 trace/STOP_GAP.m
   MPC's desired distance (7.1 m at 0.8 m/s) and rests at 4.5-5.5 m. After a GENTLE approach - the model leading, a
   crawling queue, a lead still rolling, a short hop up the queue - it is still on that curve and rests at 6-7.4 m.
   Bounding a fix by the MPC would not help: at the long stops' entry the MPC itself asked -0.15..-0.48, within 0.1 of
-  the model (customReserved10, 15d/180/182). Nothing re-closes the gap at rest.
+  the model (customReserved10 on routes 15d/180/182, recorded before sync1207). Nothing re-closes the gap at rest.
 
 WHAT THIS DOES - only below V_ARM, behind a radar-tracked, camera-confirmed, STOPPED (or creeping, <= 0.5 m/s) lead:
   1. LANDING LIFT: the plan's accel (the candidates' min(), after the re-entry ramp) may be RAISED by at most A_LIFT_MAX

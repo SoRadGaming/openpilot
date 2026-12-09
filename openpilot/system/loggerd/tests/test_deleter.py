@@ -22,11 +22,7 @@ class TestDeleter(UploaderTestCase):
     self.f_type = "fcamera.hevc"
     super().openpilot_setup_method()
     self.fake_stats = Stats(f_bavail=0, f_blocks=10, f_frsize=4096)
-    # FORK(UPSTREAM-FIX): for this test only. Upstream assigns deleter.os.statvfs - os.statvfs itself - and never puts it
-    # back, so every later test in the same worker got this fake (test_storage_diag's storage report then raises).
-    patcher = mock.patch.object(deleter.os, "statvfs", side_effect=self.fake_statvfs)
-    patcher.start()
-    self.addCleanup(patcher.stop)
+    self.enterContext(mock.patch.object(deleter.os, "statvfs", self.fake_statvfs))
 
   def test_delete(self):
     f_path = self.make_file_with_data(self.seg_dir, self.f_type)

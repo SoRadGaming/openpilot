@@ -6,7 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 import dataclasses
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -80,15 +80,24 @@ class HudRendererSP(HudRenderer):
     self._camera_shown = None  # the last camera drawn: what fades out once it has gone
     self._card_right = 0.0     # this frame's card right edge (0: none drawn), which the camera keeps right of
     self.camera_rect: tuple | None = None  # where the camera was drawn this frame (tests)
+    self._sp_engaged: bool = False
+    # FORK(CLOSE-FOLLOW): sync1207 D10 - selfdriveStateSP.closeFollowOneBar as last seen this drive (None: not yet)
+    self._one_bar_seen: bool | None = None
 
   def _update_state(self) -> None:
     super()._update_state()
+    self._update_one_bar()  # FORK(CLOSE-FOLLOW)
     self.blind_spot_indicators.update()
     # FORK(HUD): every frame, what the alert renderer will draw - the standstill banner sees the prompt clear even though
     # the alert renderer stops asking once there is no alert (hud_model.StandstillBanner)
     if self.alert_renderer is not None:
       hud_alerts.standstill_banner.observe(self._frame_alert()[0])
     self._lane_block_now()  # FORK(HUD): before the wheel's turn-intent arrow asks
+
+    sp_engaged = ui_state.engaged
+    if sp_engaged != self._sp_engaged:
+      self._chestnut_fade_time = rl.get_time() if sp_engaged else 0
+    self._sp_engaged = sp_engaged
 
   def _render(self, rect: rl.Rectangle) -> None:
     self._card_right = 0.0  # FORK(NSW-CAMERAS)
@@ -110,16 +119,38 @@ class HudRendererSP(HudRenderer):
     return (super().drawing_top_icons() or self._box_top_icon() or self._approach_top_icon() or self._lane_block_left()
             or self._done_t0 is not None)
 
+  def _update_one_bar(self) -> None:
+    """FORK(CLOSE-FOLLOW): sync1207 D10. Upstream's driving-personality popup opens when the personality changes; the
+    Elesys Accord's 2 -> 1 bar step keeps aggressive and turns close follow's 1-bar mode on instead, so a change of
+    selfdriveStateSP.closeFollowOneBar (the mode in effect, distance_bars.py) opens it too. Not on the drive's first
+    message, as upstream's popup is not."""
+    if not ui_state.received_since_started("selfdriveStateSP"):
+      self._one_bar_seen = None
+      return
+    one_bar = bool(ui_state.sm['selfdriveStateSP'].closeFollowOneBar)
+    if self._one_bar_seen is not None and one_bar != self._one_bar_seen:
+      self._set_speed_changed_time = rl.get_time()
+      self._show_personality = True
+    self._one_bar_seen = one_bar
+
   # FORK(HUD): the confirm's end (_done) draws the new MAX itself until the card has become it, then hands over
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     if self._done_t0 is None:
-      super()._draw_set_speed(rect)
+      # FORK(CLOSE-FOLLOW): sync1207 D10 - the popup names bar 1 "close follow" while its 1-bar mode is in effect
+      # (the mode implies aggressive); upstream's drawing, only its label swapped for this call
+      personality = self._personality
+      if self._one_bar_seen:
+        self._personality = "close follow"
+      try:
+        super()._draw_set_speed(rect)
+      finally:
+        self._personality = personality
 
   def _current_text(self) -> str:  # FORK(HUD)
     """The set speed as the stock MAX number shows it (HudRenderer._draw_set_speed) - and only while it would show it:
     the stock MAX is never drawn while openpilot is not engaged, and on this non-PCM car the set speed keeps its last
     value then, so a card beside a coming limit would call a speed nothing holds 'MAX'. Not engaged, or no set speed:
-    the stock disabled char, '–'."""
+    the stock disabled char (CRUISE_DISABLED_CHAR)."""
     if not self.is_cruise_set or not self._engaged:
       return CRUISE_DISABLED_CHAR
     return str(round(self.set_speed if ui_state.is_metric else self.set_speed * KM_TO_MILE))

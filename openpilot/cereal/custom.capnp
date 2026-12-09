@@ -142,6 +142,9 @@ struct ModelManagerSP @0xaedffd8f31e7b55d {
     status @0 :DownloadStatus;
     progress @1 :Float32;
     eta @2 :UInt32;
+    speed @3 :Float32;
+    canceling @4 :Bool;
+    resuming @5 :Bool;
   }
 
   struct Chunk {
@@ -200,7 +203,6 @@ struct ModelManagerSP @0xaedffd8f31e7b55d {
 }
 
 struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
-  dec @0 :DynamicExperimentalControl;
   longitudinalPlanSource @1 :LongitudinalPlanSource;
   smartCruiseControl @2 :SmartCruiseControl;
   speedLimit @3 :SpeedLimit;
@@ -209,7 +211,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
   events @6 :List(OnroadEventSP.Event);
   e2eAlerts @7 :E2eAlerts;
 
-  struct DynamicExperimentalControl {
+  deprecated :group {
+    dec @0 :DynamicExperimentalControlDEPRECATED;
+  }
+
+  struct DynamicExperimentalControlDEPRECATED {
     state @0 :DynamicExperimentalControlState;
     enabled @1 :Bool;
     active @2 :Bool;
@@ -359,7 +365,7 @@ struct OnroadEventSP @0xda96579883444c35 {
     silentParkBrake @11;
     controlsMismatchLateral @12;
     hyundaiRadarTracksConfirmed @13;
-    experimentalModeSwitched @14;
+    experimentalModeSwitchedDEPRECATED @14;
     wrongCarModeAlertOnly @15;
     pedalPressedAlertOnly @16;
     laneTurnLeft @17;
@@ -741,11 +747,19 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   laneTurnDirection @0 :TurnDirection;
   leftLaneChangeEdgeBlock @1 :Bool;
   rightLaneChangeEdgeBlock @2 :Bool;
+  blendfulCurvature @3 :Float32;
+  blendfulTrust @4 :Float32;
+  modelCurvature @5 :Float32;
+  blendfulGoingAround @6 :Bool;
+  blendfulLeftProb @7 :Float32;
+  blendfulRightProb @8 :Float32;
+  blendfulLaneWidth @9 :Float32;
   # FORK(HUD): DesireHelper.nudge_refused - a nudge toward the blinker that would have started the lane change but for
   # a block (road edge or blind spot), held until the wheel is let go: its rising edge is one refused nudge. Read by
-  # selfdrived (sunnypilot/selfdrive/selfdrived/lane_block_alert.py) and the comma 4 HUD (hud_lane_block.py). If
-  # upstream takes @3, give it the ordinal and move this to the next free one.
-  laneChangeNudgeRefused @3 :Bool;
+  # selfdrived (sunnypilot/selfdrive/selfdrived/lane_block_alert.py) and the comma 4 HUD (hud_lane_block.py).
+  # sync1207: was @3 before sync1207; upstream took @3-@9 (blendful*), so it moved to the next free ordinal. Routes
+  # recorded before sync1207 carry it at @3, which now decodes as blendfulCurvature: pick the schema by the route's commit.
+  laneChangeNudgeRefused @10 :Bool;
 
   enum TurnDirection {
     none @0;
@@ -754,12 +768,109 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   }
 }
 
+struct GpsLocationSP @0xcb9fd56c7057593a {
+  latitude @0 :Float64;
+  longitude @1 :Float64;
+  speed @2 :Float32;
+  bearingDeg @3 :Float32;
+  horizontalAccuracy @4 :Float32;  # m
+  bearingAccuracyDeg @5 :Float32;
+  hasFix @6 :Bool;
+  gpsOK @7 :Bool;  # a raw fix arrived in the last 2 s
+  fused @8 :Bool;  # false while passing the raw fix through
+}
+
+# FORK(BENDS): ease off for bends the EPS can't hold (sunnypilot/selfdrive/controls/lib/smart_cruise_control/bend_ease.py).
+# plannerd publishes it as customReserved11 every planner frame on HONDA_ELESYS only.
+# Reading a shadow log: 'would slow the car' is limiting AND aTarget < 0; the size of the cut is vStart - vGoal (an upper
+# bound - what it would really reach needs the closed-loop replay), not the minimum of vTarget.
+struct CustomReserved11 @0xc2243c65e0340384 {
+  mode @0 :UInt8;            # BendEaseMode: 0 off, 1 shadow (computes and logs, changes nothing), 2 live
+  active @1 :Bool;           # an episode is running: a bend of 1.0 m/s^2 or more ahead at today's speed
+  vTarget @2 :Float32;       # m/s: the speed it sets (live) or would set (shadow) this frame; 0 when none. Never under
+                             # vEgo - 0.6, so in shadow, where the car does not slow, it stays near vEgo - 0.6: see vGoal
+  predLatAccel @3 :Float32;  # m/s^2: the bend ahead at today's speed (vEgo^2 x the plan's largest curvature)
+  vBend @4 :Float32;         # m/s: the speed that takes the tightest point at 1.1 m/s^2 (0: no curvature)
+  distance @5 :Float32;      # m: how far ahead the point that sets the brake curve is
+  aTarget @6 :Float32;       # m/s^2: the accel vTarget implies (vTarget - vEgo, from -1.2), before the planner's jerk limit
+  limiting @7 :Bool;         # vTarget is under the planner's chosen target: it took over (live) or would have (shadow).
+                             # Also when only the 0.5 m/s^2 accel cap binds (aTarget >= 0), which holds the accel, not slows
+  reason @8 :UInt8;          # bend_ease.Reason: 0 off, 1 idle, 2 active, 3 gas, 4 not steering, 5 long off, 6 slow, 7 lane change
+  vStart @9 :Float32;        # m/s: the speed the episode began at (or the driver left it at); 0 outside one
+  vGoal @10 :Float32;        # m/s: where vTarget is heading - the held brake curve within the episode's bounds (55 km/h,
+                             # vStart - 15 km/h), without the per-frame vEgo - 0.6 / + 0.5 limits; 0 when there is no target
+}
+
+# FORK(NSW-CAMERAS): the next fixed speed / red-light / school-zone camera ahead on the road, from the OpenStreetMap
+# camera layer of the NSW speed-zone index (sunnypilot/mapd/nsw_zones/cameras.py; matcher.camera_ahead). Published by
+# mapd (live_map_data/nsw_map_data.py) once a second as customReserved12 while SpeedLimitNswZones is not 0; drawn by the
+# comma 4 HUD as 'camera (map)' (HudCameraAlerts). DISPLAY ONLY: nothing reads it to change the car's speed.
+struct CustomReserved12 @0x9ccdc8676701b412 {
+  state @0 :UInt8;            # 0 no camera layer / zones off / no data, 1 none ahead, 2 camera ahead, 3 held (a short gap)
+  kind @1 :UInt8;             # 0 none, 1 speed, 2 red light (incl. red-light speed), 3 school zone (cameras.KIND_*)
+  distance @2 :Float32;       # m along the road to it; 0 when none
+  osmId @3 :Int64;            # the camera's OpenStreetMap node id; 0 when none
+  directionKnown @4 :Bool;    # the map says which traffic it checks (else it is taken to check both directions)
+  deadReckoning @5 :Bool;     # found along the dead-reckoned path (GPS lost, e.g. a tunnel)
+  cameras @6 :UInt32;         # cameras in the loaded layer; 0 = the installed index has no camera layer
+  osmDate @7 :Text;           # the OSM data timestamp of the layer, e.g. 2026-10-24T01:59:36Z; "" none
+  reason @8 :Text;            # why none was found ('found' otherwise), for the logs
+}
+
+# FORK(LEAD-BRAKE): the lead brake assist (sunnypilot/selfdrive/controls/lib/lead_brake_assist.py), published by plannerd
+# on HONDA_ELESYS with openpilot longitudinal, stock ACC mode off and LeadBrakeAssistMode 1 or 2: on every plan where the
+# assist is active, has a raw decel under its threshold or an episode open, and once a second (all of them in the qlog).
+# Kept under the reserved name: the struct and the Event field stay CustomReserved13 / customReserved13.
+struct CustomReserved13 @0xcd96dafb67a082d0 {
+  mode @0 :UInt8;             # LeadBrakeAssistMode: 1 shadow (computes and logs, changes nothing), 2 live
+  active @1 :Bool;            # the projection differs from radarState's leadOne this frame (moves its 4 s speed >= 0.05 m/s)
+  reason @2 :UInt8;           # bit 0: the raw radar speed's decel (henryopen); bit 1: the tau attack (CarrotPilot)
+  blocked @3 :UInt8;          # why a raw decel under the threshold did not count (lead_brake_assist.BLOCK_*)
+  trackId @4 :Int32;          # leadOne's radarTrackId (-1 vision, <= -2 held: never projected)
+  aLeadK @5 :Float32;         # radarState leadOne aLeadK (radard's Kalman estimate)
+  aLeadTau @6 :Float32;       # radarState leadOne aLeadTau
+  aRaw @7 :Float32;           # the lead's raw-speed slope over its last radar samples (counted or not), m/s^2
+  jLead @8 :Float32;          # the lead's jerk estimate, m/s^3
+  aLeadProj @9 :Float32;      # the projected aLeadK: given to the MPC (mode 2) / that would be (mode 1)
+  aLeadTauProj @10 :Float32;  # the projected aLeadTau
+  aTarget @11 :Float32;       # longitudinalPlan.aTarget as published
+  aTargetBase @12 :Float32;   # the plan before the re-entry ramp without the projection
+  aTargetAssist @13 :Float32; # ... with it (mode 1: a second MPC solve from the planner's warm start, only while active)
+  fcwBase @14 :Bool;          # the MPC's FCW without the projection
+  fcwAssist @15 :Bool;        # ... with it
+  compared @16 :Bool;         # the second solve ran and converged this frame
+  episodes @17 :UInt16;       # episodes (runs of active frames) so far this drive
+  skipped @18 :Bool;          # the second solve was not run: another layer changed the MPC's candidate after its solve
+  aCamera @19 :Float32;       # the camera's lead accel (modelV2 leadsV3[0].a[0]; NaN without a camera lead at prob 0.5)
+  camera @20 :Bool;           # the camera saw this lead slowing in the last 0.3 s (else a raw decel needs 2 samples in a row)
+}
+
+# FORK(HONDA_ACCORD_9G_AU): brake320, this car's brake ceiling (opendbc/sunnypilot/car/honda/brake_ceiling.py). card sends
+# it at 1 Hz and on any change of the ceiling or the fallback, only on HONDA_ACCORD_9G_AU with openpilot longitudinal
+# (panda's max_brake 320); every other car sends none. Kept under its reserved name: service customReserved14.
+struct CustomReserved14 @0xb057204d7deadf3f {
+  allowedCounts @0 :UInt16;            # panda's max_brake on this drive, from the safety param: 320
+  ceilingCounts @1 :UInt16;            # the CarController's ceiling now: 320, or 255 after the VSA fallback - and, push20,
+                                       # while the driver's confirmed VSA OFF switch holds it (vsaFallback stays False)
+  vsaFallback @2 :Bool;                # latched: any VSA / ABS / brake fault or warning seen this drive
+  vsaFallbackReason @3 :Text;          # what latched it, '+'-joined: vsaFault, vsaStoredFault, accFaulted, espDisabled,
+                                       # vsaMonitorError (or error)
+  vsaFallbackFrame @4 :UInt32;         # the CarState frame (100 Hz from card's start) it latched on; 0 if it has not
+  maxCountsLastSecond @5 :UInt16;      # the highest COMPUTER_BRAKE sent in the last full second
+  sendsAbove255LastSecond @6 :UInt16;  # 0x1FA sends above 255 in that second (50 Hz)
+  maxCountsDrive @7 :UInt16;           # the highest COMPUTER_BRAKE sent this drive
+  sendsAbove255Drive @8 :UInt32;       # 0x1FA sends above 255 this drive
+}
+
 # FORK(CLOSE-FOLLOW): close follow in queues (sunnypilot/selfdrive/controls/lib/close_follow.py; push13 shadow,
-# release13 live). plannerd publishes it as customReserved10 once per plan (20 Hz) on HONDA_ELESYS with openpilot
+# release13 live). plannerd publishes it as customReserved15 once per plan (20 Hz) on HONDA_ELESYS with openpilot
 # longitudinal: mode 2 (live) while the user's CloseFollow switch is on, 1 (shadow) while it is off. In shadow every value
 # is what close follow WOULD do; the plan, the accel sent, the HUD and every CAN frame are as without it. The name stays
-# CustomReserved10 so the service keeps its name.
-struct CustomReserved10 @0xcb9fd56c7057593a {
+# CustomReserved15 so the service keeps its name.
+# sync1207: was customReserved10 (struct CustomReserved10 @0xcb9fd56c7057593a, Event @136) before sync1207. Upstream took
+# that id and slot for GpsLocationSP, so close follow moved to the free CustomReserved15 (Event @141). Routes recorded
+# before sync1207 carry close follow at @136, which now decodes as gpsLocationSP: pick the schema by the route's commit.
+struct CustomReserved15 @0xbd443b539493bc68 {
   mode @0 :UInt8;                    # 1 shadow (the CloseFollow switch off), 2 live (on)
   requested @1 :Bool;                # the on-switch (close_follow.CloseFollowSwitch); off at every disengage
   active @2 :Bool;                   # close follow shapes (would shape) the plan: gapActive or lift > 0
@@ -858,91 +969,6 @@ struct CustomReserved10 @0xcb9fd56c7057593a {
                        # personality's own desired gap (about 1 m under the gap push12 keeps): nothing raised
     pullAway @27;      # round 2: the queue pulls away (aLeadK over 0.3 for 0.5 s): the gap and the lift fade out
   }
-}
-
-# FORK(BENDS): ease off for bends the EPS can't hold (sunnypilot/selfdrive/controls/lib/smart_cruise_control/bend_ease.py).
-# plannerd publishes it as customReserved11 every planner frame on HONDA_ELESYS only.
-# Reading a shadow log: 'would slow the car' is limiting AND aTarget < 0; the size of the cut is vStart - vGoal (an upper
-# bound - what it would really reach needs the closed-loop replay), not the minimum of vTarget.
-struct CustomReserved11 @0xc2243c65e0340384 {
-  mode @0 :UInt8;            # BendEaseMode: 0 off, 1 shadow (computes and logs, changes nothing), 2 live
-  active @1 :Bool;           # an episode is running: a bend of 1.0 m/s^2 or more ahead at today's speed
-  vTarget @2 :Float32;       # m/s: the speed it sets (live) or would set (shadow) this frame; 0 when none. Never under
-                             # vEgo - 0.6, so in shadow, where the car does not slow, it stays near vEgo - 0.6: see vGoal
-  predLatAccel @3 :Float32;  # m/s^2: the bend ahead at today's speed (vEgo^2 x the plan's largest curvature)
-  vBend @4 :Float32;         # m/s: the speed that takes the tightest point at 1.1 m/s^2 (0: no curvature)
-  distance @5 :Float32;      # m: how far ahead the point that sets the brake curve is
-  aTarget @6 :Float32;       # m/s^2: the accel vTarget implies (vTarget - vEgo, from -1.2), before the planner's jerk limit
-  limiting @7 :Bool;         # vTarget is under the planner's chosen target: it took over (live) or would have (shadow).
-                             # Also when only the 0.5 m/s^2 accel cap binds (aTarget >= 0), which holds the accel, not slows
-  reason @8 :UInt8;          # bend_ease.Reason: 0 off, 1 idle, 2 active, 3 gas, 4 not steering, 5 long off, 6 slow, 7 lane change
-  vStart @9 :Float32;        # m/s: the speed the episode began at (or the driver left it at); 0 outside one
-  vGoal @10 :Float32;        # m/s: where vTarget is heading - the held brake curve within the episode's bounds (55 km/h,
-                             # vStart - 15 km/h), without the per-frame vEgo - 0.6 / + 0.5 limits; 0 when there is no target
-}
-
-# FORK(NSW-CAMERAS): the next fixed speed / red-light / school-zone camera ahead on the road, from the OpenStreetMap
-# camera layer of the NSW speed-zone index (sunnypilot/mapd/nsw_zones/cameras.py; matcher.camera_ahead). Published by
-# mapd (live_map_data/nsw_map_data.py) once a second as customReserved12 while SpeedLimitNswZones is not 0; drawn by the
-# comma 4 HUD as 'camera (map)' (HudCameraAlerts). DISPLAY ONLY: nothing reads it to change the car's speed.
-struct CustomReserved12 @0x9ccdc8676701b412 {
-  state @0 :UInt8;            # 0 no camera layer / zones off / no data, 1 none ahead, 2 camera ahead, 3 held (a short gap)
-  kind @1 :UInt8;             # 0 none, 1 speed, 2 red light (incl. red-light speed), 3 school zone (cameras.KIND_*)
-  distance @2 :Float32;       # m along the road to it; 0 when none
-  osmId @3 :Int64;            # the camera's OpenStreetMap node id; 0 when none
-  directionKnown @4 :Bool;    # the map says which traffic it checks (else it is taken to check both directions)
-  deadReckoning @5 :Bool;     # found along the dead-reckoned path (GPS lost, e.g. a tunnel)
-  cameras @6 :UInt32;         # cameras in the loaded layer; 0 = the installed index has no camera layer
-  osmDate @7 :Text;           # the OSM data timestamp of the layer, e.g. 2026-10-24T01:59:36Z; "" none
-  reason @8 :Text;            # why none was found ('found' otherwise), for the logs
-}
-
-# FORK(LEAD-BRAKE): the lead brake assist (sunnypilot/selfdrive/controls/lib/lead_brake_assist.py), published by plannerd
-# on HONDA_ELESYS with openpilot longitudinal, stock ACC mode off and LeadBrakeAssistMode 1 or 2: on every plan where the
-# assist is active, has a raw decel under its threshold or an episode open, and once a second (all of them in the qlog).
-# Kept under the reserved name: the struct and the Event field stay CustomReserved13 / customReserved13.
-struct CustomReserved13 @0xcd96dafb67a082d0 {
-  mode @0 :UInt8;             # LeadBrakeAssistMode: 1 shadow (computes and logs, changes nothing), 2 live
-  active @1 :Bool;            # the projection differs from radarState's leadOne this frame (moves its 4 s speed >= 0.05 m/s)
-  reason @2 :UInt8;           # bit 0: the raw radar speed's decel (henryopen); bit 1: the tau attack (CarrotPilot)
-  blocked @3 :UInt8;          # why a raw decel under the threshold did not count (lead_brake_assist.BLOCK_*)
-  trackId @4 :Int32;          # leadOne's radarTrackId (-1 vision, <= -2 held: never projected)
-  aLeadK @5 :Float32;         # radarState leadOne aLeadK (radard's Kalman estimate)
-  aLeadTau @6 :Float32;       # radarState leadOne aLeadTau
-  aRaw @7 :Float32;           # the lead's raw-speed slope over its last radar samples (counted or not), m/s^2
-  jLead @8 :Float32;          # the lead's jerk estimate, m/s^3
-  aLeadProj @9 :Float32;      # the projected aLeadK: given to the MPC (mode 2) / that would be (mode 1)
-  aLeadTauProj @10 :Float32;  # the projected aLeadTau
-  aTarget @11 :Float32;       # longitudinalPlan.aTarget as published
-  aTargetBase @12 :Float32;   # the plan before the re-entry ramp without the projection
-  aTargetAssist @13 :Float32; # ... with it (mode 1: a second MPC solve from the planner's warm start, only while active)
-  fcwBase @14 :Bool;          # the MPC's FCW without the projection
-  fcwAssist @15 :Bool;        # ... with it
-  compared @16 :Bool;         # the second solve ran and converged this frame
-  episodes @17 :UInt16;       # episodes (runs of active frames) so far this drive
-  skipped @18 :Bool;          # the second solve was not run: another layer changed the MPC's candidate after its solve
-  aCamera @19 :Float32;       # the camera's lead accel (modelV2 leadsV3[0].a[0]; NaN without a camera lead at prob 0.5)
-  camera @20 :Bool;           # the camera saw this lead slowing in the last 0.3 s (else a raw decel needs 2 samples in a row)
-}
-
-# FORK(HONDA_ACCORD_9G_AU): brake320, this car's brake ceiling (opendbc/sunnypilot/car/honda/brake_ceiling.py). card sends
-# it at 1 Hz and on any change of the ceiling or the fallback, only on HONDA_ACCORD_9G_AU with openpilot longitudinal
-# (panda's max_brake 320); every other car sends none. Kept under its reserved name: service customReserved14.
-struct CustomReserved14 @0xb057204d7deadf3f {
-  allowedCounts @0 :UInt16;            # panda's max_brake on this drive, from the safety param: 320
-  ceilingCounts @1 :UInt16;            # the CarController's ceiling now: 320, or 255 after the VSA fallback - and, push20,
-                                       # while the driver's confirmed VSA OFF switch holds it (vsaFallback stays False)
-  vsaFallback @2 :Bool;                # latched: any VSA / ABS / brake fault or warning seen this drive
-  vsaFallbackReason @3 :Text;          # what latched it, '+'-joined: vsaFault, vsaStoredFault, accFaulted, espDisabled,
-                                       # vsaMonitorError (or error)
-  vsaFallbackFrame @4 :UInt32;         # the CarState frame (100 Hz from card's start) it latched on; 0 if it has not
-  maxCountsLastSecond @5 :UInt16;      # the highest COMPUTER_BRAKE sent in the last full second
-  sendsAbove255LastSecond @6 :UInt16;  # 0x1FA sends above 255 in that second (50 Hz)
-  maxCountsDrive @7 :UInt16;           # the highest COMPUTER_BRAKE sent this drive
-  sendsAbove255Drive @8 :UInt32;       # 0x1FA sends above 255 this drive
-}
-
-struct CustomReserved15 @0xbd443b539493bc68 {
 }
 
 struct CustomReserved16 @0xfc6241ed8877b611 {

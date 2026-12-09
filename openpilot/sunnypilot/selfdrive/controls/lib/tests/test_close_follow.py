@@ -878,7 +878,7 @@ def queue(n=400, brake_at=None, e2e=-0.1, a_brake=-1.0, one_bar=True):
   return frames
 
 
-SERVICES = ('longitudinalPlan', 'longitudinalPlanSP', 'driverAssistance', 'customReserved10')
+SERVICES = ('longitudinalPlan', 'longitudinalPlanSP', 'driverAssistance', 'customReserved15')
 
 
 class PM:
@@ -943,7 +943,7 @@ def plan_trajectories(mpc):
 
 
 def last_log(pm):
-  return messaging.log_from_bytes(pm.sent['customReserved10'][-1]).customReserved10
+  return messaging.log_from_bytes(pm.sent['customReserved15'][-1]).customReserved15
 
 
 class TestPlanner(OpenpilotTestCase):
@@ -982,8 +982,8 @@ class TestPlanner(OpenpilotTestCase):
         step(pl, sm, pm)
     for s in ('longitudinalPlan', 'longitudinalPlanSP'):
       assert_same_frames(self, plan_dicts(pm_off, s), plan_dicts(pm_shadow, s), s)
-    self.assertNotIn('customReserved10', pm_off.sent)
-    msgs = [messaging.log_from_bytes(b).customReserved10 for b in pm_shadow.sent['customReserved10']]
+    self.assertNotIn('customReserved15', pm_off.sent)
+    msgs = [messaging.log_from_bytes(b).customReserved15 for b in pm_shadow.sent['customReserved15']]
     self.assertEqual(len(msgs), 200)
     last = msgs[-1]
     self.assertEqual((last.mode, last.requested, last.gapActive, last.mpcSolved), (1, True, True, True))
@@ -1002,7 +1002,7 @@ class TestPlanner(OpenpilotTestCase):
     # a PubMaster without the service (an older plannerd, a tool): nothing sent, nothing raised
     pm = PM(['longitudinalPlan', 'longitudinalPlanSP'])
     step(shadow, queue(1)[0], pm)
-    self.assertNotIn('customReserved10', pm.sent)
+    self.assertNotIn('customReserved15', pm.sent)
     # no lead: the close MPC does not run, and says so
     step(shadow, build_sm(V0, None, 0.), pm_shadow)
     last = last_log(pm_shadow)
@@ -1016,9 +1016,9 @@ class TestPlanner(OpenpilotTestCase):
     # for it). Live has to solve inside update(), before the plan it shapes
     log: list = []
     for switch, in_update, in_loop in ((False, [], ['longitudinalPlan', 'longitudinalPlanSP', 'driverAssistance', 'closeSolve',
-                                                     'customReserved10']),
+                                                     'customReserved15']),
                                        (True, ['closeSolve'], ['longitudinalPlan', 'longitudinalPlanSP', 'driverAssistance',
-                                                               'customReserved10'])):
+                                                               'customReserved15'])):
       with self.subTest(switch=switch):
         pl = planner(switch)
         self.assertTrue(pl.close_follow.defer, "push14: shadow until its first plan reads the dash's 1-bar mode")
@@ -1035,12 +1035,12 @@ class TestPlanner(OpenpilotTestCase):
           # publish() also sends bend_ease's customReserved11 (FORK(BENDS)); this test is about close follow's place
           self.assertEqual([e for e in log if e in in_loop + ['closeSolve']], in_loop)
           if not switch:
-            self.assertEqual(log[log.index('closeSolve') + 1:], ['customReserved10'])
+            self.assertEqual(log[log.index('closeSolve') + 1:], ['customReserved15'])
         self.assertTrue(pl.close_follow.mpc_solved)
         self.assertEqual(pl.close_follow.defer, not switch)
 
   def test_plannerd_sends_driver_assistance_before_close_follow(self):
-    # plannerd itself: driverAssistance, then publish_deferred() (close follow's deferred work and customReserved10)
+    # plannerd itself: driverAssistance, then publish_deferred() (close follow's deferred work and customReserved15)
     import inspect
     from openpilot.selfdrive.controls import plannerd
     src = inspect.getsource(plannerd.main)
@@ -1049,7 +1049,7 @@ class TestPlanner(OpenpilotTestCase):
 
   def test_deferred_shadow_logs_what_inline_would(self):
     # the deferred shadow computes exactly what it computed inline (a tool sets defer = False to read the values right
-    # after update()): the same customReserved10 on every frame, wall-clock fields aside, and the same plans
+    # after update()): the same customReserved15 on every frame, wall-clock fields aside, and the same plans
     deferred, inline = planner(False), planner(False)
     inline.close_follow.defer = False
     pm_d, pm_i = PM(), PM()
@@ -1057,8 +1057,8 @@ class TestPlanner(OpenpilotTestCase):
       step(deferred, sm, pm_d)
       step(inline, sm, pm_i)
     timing = ('mpcSolveTime', 'stepTime')
-    assert_same_frames(self, plan_dicts(pm_d, 'customReserved10', timing), plan_dicts(pm_i, 'customReserved10', timing),
-                       'customReserved10, deferred vs inline')
+    assert_same_frames(self, plan_dicts(pm_d, 'customReserved15', timing), plan_dicts(pm_i, 'customReserved15', timing),
+                       'customReserved15, deferred vs inline')
     for s in ('longitudinalPlan', 'longitudinalPlanSP'):
       assert_same_frames(self, plan_dicts(pm_d, s), plan_dicts(pm_i, s), s)
 
@@ -1497,7 +1497,7 @@ class TestPlanner(OpenpilotTestCase):
             tight.append(c.tightening)
           self.assertFalse(any(tight))
           self.assertFalse(c.pull_away, "the standstill itself, not a pull-away")
-          self.assertFalse(any(messaging.log_from_bytes(b).customReserved10.tightening for b in pm.sent['customReserved10']))
+          self.assertFalse(any(messaging.log_from_bytes(b).customReserved15.tightening for b in pm.sent['customReserved15']))
 
   def test_after_the_hand_back_the_lift_waits_for_the_gap(self):
     # round 2 (the verification): handed back (the lead at 18 km/h, past aggressive's 17.2), then the lead eases to 15.8
@@ -1830,7 +1830,7 @@ class TestFourDashBars(OpenpilotTestCase):
         assert_same_frames(self, out_off, out_on, "the switch on, not at 1 bar: every planner output bit for bit")
         for s in ('longitudinalPlan', 'longitudinalPlanSP'):
           assert_same_frames(self, plan_dicts(pm_off, s), plan_dicts(pm_on, s), s)
-        logs = [messaging.log_from_bytes(b).customReserved10 for b in pm_on.sent['customReserved10']]
+        logs = [messaging.log_from_bytes(b).customReserved15 for b in pm_on.sent['customReserved15']]
         self.assertTrue(all(m.switchOn and not m.oneBar and not m.live and not m.tightening and m.mode == cf.MODE_SHADOW
                             for m in logs))
         self.assertGreater(sum(m.gapActive for m in logs), 100, "while its log says what it would have done")

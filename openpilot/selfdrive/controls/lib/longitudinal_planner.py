@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import math
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
@@ -9,6 +8,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -25,41 +25,34 @@ from openpilot.common.params import Params  # FORK(CLOSE-FOLLOW)
 from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import CloseFollow, close_follow_applies, read_mode  # FORK(CLOSE-FOLLOW)
 from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_assist import lead_brake_planner  # FORK(LEAD-BRAKE)
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_gap import StopGap, stop_gap_applies  # FORK(STOP-GAP)
+from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HONDA_ACCORD_9G_AU): the accel boost gate
 
-A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
-A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
-A_CRUISE_MIN = -0.5  # FORK: commaai/openpilot#39060 (upstream sunnypilot has it) - was -1.2
+J_CRUISE_BP = [0., 10.0, 25., 40.]
+A_CRUISE_MIN = -0.5
+A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+# FORK(CLOSE-FOLLOW): the model's throttle permission, as the planner computed it before sync1207 (upstream removed
+# allow_throttle with chill mode). It now feeds close follow only (Inhibit.coast), never the plan's own candidates.
 ALLOW_THROTTLE_THRESHOLD = 0.4
 MIN_ALLOW_THROTTLE_SPEED = 2.5
 
-# Lookup table for turns
-_A_TOTAL_MAX_V = [1.7, 3.2]
-_A_TOTAL_MAX_BP = [20., 40.]
 
-def get_max_accel(v_ego):
-  return np.interp(v_ego, A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS)
+def elesys_accel_boost_off(CP) -> bool:
+  """FORK(HONDA_ACCORD_9G_AU): upstream's personality accel boost (#39248/#39440) is off on the Elesys Accord unless the
+  ElesysAccelBoost param is set (sync1207 decision D4). A positive bias on the e2e candidate is the 'less brake, stops
+  later' direction the red-light work is still on. Every other car runs the boost, as upstream."""
+  if CP.carFingerprint not in HONDA_ELESYS:
+    return False
+  try:
+    return not Params().get_bool("ElesysAccelBoost")
+  except Exception:
+    return True
 
-def get_coast_accel(pitch):
-  return np.sin(pitch) * -5.65 - 0.3  # fitted from data using xx/projects/allow_throttle/compute_coast_accel.py
 
-def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, a_target_prev, angle_steers, CP, dt, accel_coast, allow_throttle):
-  max_accel = ACCEL_MAX if e2e else get_max_accel(v_ego)
-
-  if not e2e:
-    a_total_max = np.interp(v_ego, _A_TOTAL_MAX_BP, _A_TOTAL_MAX_V)
-    a_y = v_ego ** 2 * angle_steers * CV.DEG_TO_RAD / (CP.steerRatio * CP.wheelbase)
-    a_x_allowed = math.sqrt(max(a_total_max ** 2 - a_y ** 2, 0.))
-    max_accel = min(max_accel, a_x_allowed)
-    if not allow_throttle:
-      clipped_accel_coast = max(accel_coast, ACCEL_MIN)
-      coast_limit = np.interp(v_ego, [MIN_ALLOW_THROTTLE_SPEED, MIN_ALLOW_THROTTLE_SPEED*2], [max_accel, clipped_accel_coast])
-      max_accel = min(max_accel, coast_limit)
-
-  target_accel = np.clip(v_cruise - v_ego, A_CRUISE_MIN, max_accel)
-  j_cruise = np.interp(v_ego, A_CRUISE_MAX_BP, J_CRUISE_VALS)
-  # FORK: commaai/openpilot#39127 - falling, the bound starts from the last plan's output when that is lower
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
+  target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
+  j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
   return target_accel
@@ -72,8 +65,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     LongitudinalPlannerSP.__init__(self, self.CP, CP_SP, self.mpc)
     self.fcw = False
     self.dt = dt
-    self.allow_throttle = True
-    self.accel_boost = AccelBoost()  # FORK: commaai/openpilot#39015
+    self.accel_boost = AccelBoost()
+    # FORK(HONDA_ACCORD_9G_AU): read once; while off, neither update() nor reset() runs (elesys_accel_boost_off)
+    self.accel_boost_off = elesys_accel_boost_off(CP)
+    self.curve_speed = CurveSpeed(dt)
+    self.allow_throttle = True  # FORK(CLOSE-FOLLOW): close follow's only (ALLOW_THROTTLE_THRESHOLD)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -111,16 +107,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
   def update(self, sm):
     LongitudinalPlannerSP.update(self, sm)
 
-    if len(sm['carControl'].orientationNED) == 3:
-      accel_coast = get_coast_accel(sm['carControl'].orientationNED[1])
-    else:
-      accel_coast = ACCEL_MAX
-
     v_ego = sm['carState'].vEgo
+    personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
+    a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
+      a_cruise_min = A_FORCE_DECEL_MIN
 
     long_control_off = sm['controlsState'].longControlState == LongCtrlState.off
 
@@ -130,16 +124,18 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
     reset_state = reset_state or not v_cruise_initialized
 
+    # FORK(CLOSE-FOLLOW): the model's throttle permission, for close follow only (ALLOW_THROTTLE_THRESHOLD)
     throttle_probs = sm['modelV2'].meta.disengagePredictions.gasPressProbs
     throttle_prob = throttle_probs[1] if len(throttle_probs) > 1 else 1.0
     self.allow_throttle = throttle_prob > ALLOW_THROTTLE_THRESHOLD or v_ego <= MIN_ALLOW_THROTTLE_SPEED
-
-    steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['vehicleParameters'].angleOffsetDeg
 
     if reset_state:
       self.v_desired_filter.x = v_ego
       self.output_a_target = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
       self.a_cruise = self.output_a_target
+      if not self.accel_boost_off:  # FORK(HONDA_ACCORD_9G_AU)
+        self.accel_boost.reset()
+      self.curve_speed.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -147,22 +143,23 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    # FORK: commaai/openpilot#39127 - the last plan's output, for cruise's jerk bound. Taken before update_targets: when
-    # SCC-V wins it hands back its own accel (as low as -1.0), and a bound from that would step the plan into a curve.
-    a_target_prev = self.output_a_target
-
     # Get new v_cruise and a_target from Smart Cruise Control and Speed Limit Assist
+    prev_output_a_target = self.output_a_target  # the cruise law's lower bound, before update_targets reseeds it
     v_cruise, self.output_a_target = LongitudinalPlannerSP.update_targets(self, sm, self.v_desired_filter.x, self.output_a_target, v_cruise)
 
-    self.mpc.set_weights(prev_accel_constraint, personality=sm['selfdriveState'].personality)
-    self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
+    self.mpc.set_weights(prev_accel_constraint, personality=personality)
     # FORK(LEAD-BRAKE): the MPC's radarState - the projected leadOne in mode 2 (live), radarState itself in mode 1 (shadow).
     # Anything else that solves an MPC on the lead in this plan must be handed radar_state, not sm['radarState'].
     radar_state = sm['radarState']
     if self.lead_brake is not None:
-      radar_state = self.lead_brake.before_mpc(radar_state, self.mpc, v_ego, sm['selfdriveState'].personality, prev_accel_constraint,
+      radar_state = self.lead_brake.before_mpc(radar_state, self.mpc, v_ego, personality, prev_accel_constraint,
                                                sm['modelV2'], sm.logMonoTime['radarState'])
-    self.mpc.update(radar_state, personality=sm['selfdriveState'].personality)
+    if self.CP.openpilotLongitudinalControl:
+      self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
+      self.mpc.update(sm['modelV2'], radar_state, personality=personality)
+    else:
+      self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
+      self.mpc.update(None, radar_state, personality=personality)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -177,6 +174,10 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     a_prev = self.output_a_target
 
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
+    # FORK(HONDA_ACCORD_9G_AU): the model is always a candidate. Upstream removed chill mode (#39097) and DEC (#2056); the
+    # fork's planner hooks (close follow, e2e_stop) still take the flag, and before sync1207 it was True on every frame
+    # of this car (ExperimentalMode on, DEC off).
+    is_e2e = True
     # FORK(CLOSE-FOLLOW): close follow's own MPC (a closer follow time below the hand-back, 17-22 km/h) beside the plan's,
     # from the same state. Live blends its trajectory in by the gap's authority - the plan's own while it is out; shadow
     # only records the call and runs it in publish_deferred(), after plannerd's sends, and only logs it (close_follow.py).
@@ -185,7 +186,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                                      prev_accel_constraint, self.fcw, self.mpc,
                                                      (self.v_desired_trajectory, self.a_desired_trajectory,
                                                       self.j_desired_trajectory),
-                                                     CONTROL_N_T_IDX, action_t, self.is_e2e(sm), self.allow_throttle,
+                                                     CONTROL_N_T_IDX, action_t, is_e2e, self.allow_throttle,
                                                      radar_state=radar_state)  # FORK(LEAD-BRAKE): the MPC's view of the lead
       if self.close_follow.live:
         self.v_desired_trajectory, self.a_desired_trajectory, self.j_desired_trajectory = cf_trajectories
@@ -193,10 +194,10 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc, v_ego_stopping=self.v_ego_stopping)  # FORK(HONDA_ACCORD_9G_AU)
-    output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
+    curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
+    output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    is_e2e = self.is_e2e(sm)
     # FORK(HONDA_ACCORD_9G_AU): at a red light ask to stop below 0.8 m/s, as the MPC already does behind a lead, once the
     # model's own plan is below 0.1 m/s 2 s out and the grade is -2.5..+1 deg; latched while should_stop holds. The model's
     # own flag passes through untouched; only the e2e candidate's stop flag changes, never an accel (e2e_stop.py)
@@ -208,14 +209,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       if self.e2e_stop.log_line is not None:
         cloudlog.info(self.e2e_stop.log_line)
 
-    self.a_cruise = get_cruise_accel(is_e2e, v_cruise, v_ego,
-                                     self.a_cruise, a_target_prev, steer_angle_without_offset, self.CP, self.dt,
-                                     accel_coast, self.allow_throttle)
+    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise, v_ego_stopping=self.v_ego_stopping)  # FORK(HONDA_ACCORD_9G_AU)
 
-    # FORK: commaai/openpilot#39015 - the gas override boost, on the model's accel before anything else takes it (close
-    # follow's lift below starts from the boosted accel). A press counts only if the model (is_e2e) was the limit before it
-    output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise, is_e2e)
+    # FORK(HONDA_ACCORD_9G_AU): upstream's accel boost (#39248/#39440) runs here, before close follow's lift (which starts
+    # from the boosted accel), where the fork's gas override boost ran before sync1207; never while accel_boost_off
+    if not self.accel_boost_off:
+      output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
 
     # FORK(CLOSE-FOLLOW): the lift - the model's e2e accel toward close follow's MPC candidate, never past it or
     # cruise. Live takes it as the e2e candidate; shadow records it for publish() and only logs it (close_follow.py)
@@ -225,9 +225,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         output_a_target_e2e = cf_e2e
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
-                  (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
-    if is_e2e:
-      candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
+                  (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
+                  (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     if self.close_follow is not None:  # FORK(CLOSE-FOLLOW): what its candidates' min() would have been, for the log
@@ -270,23 +269,22 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     longitudinalPlan = plan_send.longitudinalPlan
     longitudinalPlan.modelMonoTime = sm.logMonoTime['modelV2']
-    longitudinalPlan.processingDelay = (plan_send.logMonoTime / 1e9) - sm.logMonoTime['modelV2']
+    longitudinalPlan.processingDelay = (plan_send.logMonoTime - sm.logMonoTime['modelV2']) / 1e9
     longitudinalPlan.solverExecutionTime = self.mpc.solve_time
 
     longitudinalPlan.speeds = self.v_desired_trajectory.tolist()
     longitudinalPlan.accels = self.a_desired_trajectory.tolist()
     longitudinalPlan.jerks = self.j_desired_trajectory.tolist()
 
-    # FORK(HONDA_ACCORD_9G_AU): a held lead (radard's clutter guard, held_lead.py) is no lead to show or learn from
-    longitudinalPlan.hasLead = real_lead(sm['radarState'].leadOne)
+    # FORK(HONDA_ACCORD_9G_AU): a held lead (radard's clutter guard, held_lead.py) is no lead to show or learn from;
+    # upstream's leadOne or leadTwo, each through real_lead()
+    longitudinalPlan.hasLead = real_lead(sm['radarState'].leadOne) or real_lead(sm['radarState'].leadTwo)
     longitudinalPlan.longitudinalPlanSource = self.mpc.source
     longitudinalPlan.fcw = self.fcw
 
     longitudinalPlan.aTarget = float(self.output_a_target)
-    longitudinalPlan.accelBoost = float(self.accel_boost.total_boost)  # FORK: commaai/openpilot#39015
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
-    longitudinalPlan.allowThrottle = bool(self.allow_throttle)
 
     pm.send('longitudinalPlan', plan_send)
 
@@ -297,7 +295,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
   def publish_deferred(self, pm):
     """FORK(CLOSE-FOLLOW): plannerd calls this once longitudinalPlan, longitudinalPlanSP and driverAssistance are sent.
     Shadow runs close follow here (its second MPC solve never delays a message controlsd acts on; live it ran inline in
-    update()), then customReserved10, what close follow did (would do)."""
+    update()), then customReserved15, what close follow did (would do)."""
     if self.close_follow is not None:
       self.close_follow.run_deferred()
       self.close_follow.publish(pm)

@@ -31,7 +31,7 @@ school-zone camera on the road ahead (hud_model.CameraState). Display only; no c
 which this batch may not add to cereal).
 
 FORK(CLOSE-FOLLOW) release13: HudCloseFollow - a small two-car mark at the foot of the right strip while close follow is
-live and raising the plan, so following closer (hud_model.CloseFollowCue, customReserved10); the planned stop and the
+live and raising the plan, so following closer (hud_model.CloseFollowCue, customReserved15); the planned stop and the
 curve keep the strip's top, and the confidence ball draws over the mark when it comes down that far.
 """
 import math

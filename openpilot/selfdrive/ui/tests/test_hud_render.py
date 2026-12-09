@@ -15,7 +15,7 @@ FORK(HUD): the comma 4 onroad view, drawn for real in a headless raylib window, 
     no longer draws the limit in its arrow's box;
   * the right rail: its item only in the ball's strip, white or grey as openpilot drives the plan or not, the ball held
     under it and back where the stock one is once it has gone, and with its two settings off the stock strip;
-  * FORK(CLOSE-FOLLOW) release13: close follow's mark at the strip's foot only while customReserved10 says live and
+  * FORK(CLOSE-FOLLOW) release13: close follow's mark at the strip's foot only while customReserved15 says live and
     tightening - the planned stop above it and the ball pixel for pixel where they are without it; nothing in shadow,
     nothing with HudCloseFollow off;
   * compact alerts: 'set speed changed' pixel-identical to no alert (and the MAX number free to show), the disengage
@@ -150,7 +150,7 @@ ui_state.status = UIStatus.ENGAGED
 sm = ui_state.sm
 SERVICES = ("carState", "selfdriveState", "controlsState", "longitudinalPlanSP", "liveMapDataSP", "radarState")
 RAIL_SERVICES = ("modelV2", "carControl", "longitudinalPlan",  # the right rail's own; a fresh default every scene
-                 "customReserved10")  # FORK(CLOSE-FOLLOW): close follow's log, for the mark at the strip's foot
+                 "customReserved15")  # FORK(CLOSE-FOLLOW): close follow's log, for the mark at the strip's foot
 
 
 def stopping_plan(stop_m):
@@ -183,7 +183,7 @@ def scene(v=110 / KPH, limit=110, ahead=0, ahead_dist=0.0, ahead_valid=True, nsw
   openpilot not engaged (selfdriveState), the set speed kept as this non-PCM car keeps it. sla-flash: now_key =
   (key, limit, target), the planner's offer (assist.nowKey / nowLimit / nowTarget); armed = (limit, target), the press
   it holds (assist.armedLimit / armedTarget / armedSpeed). cf = (live, tightening[, active[, requested]]): close
-  follow's customReserved10 (active and requested default True: close follow in, engaged)."""
+  follow's customReserved15 (active and requested default True: close follow in, engaged)."""
   for svc in SERVICES + RAIL_SERVICES:
     sm.seen[svc] = sm.alive[svc] = sm.updated[svc] = False
     sm.recv_frame[svc] = 0
@@ -204,7 +204,7 @@ def scene(v=110 / KPH, limit=110, ahead=0, ahead_dist=0.0, ahead_valid=True, nsw
     def close_follow(c):
       c.mode, c.live, c.tightening, c.switchOn = 2 if cf[0] else 1, cf[0], cf[1], cf[0]
       c.active, c.requested = (tuple(cf[2:]) + (True, True))[:2]
-    put("customReserved10", close_follow)
+    put("customReserved15", close_follow)
 
   def car(c):
     c.vEgo = c.vEgoCluster = v

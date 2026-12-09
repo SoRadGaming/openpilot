@@ -90,6 +90,12 @@ LANE_CHANGE_SPEED_FLOOR = {
 }
 LANE_CHANGE_FLOOR_HYST = 1. * CV.KPH_TO_MS
 
+# FORK(HONDA_ACCORD_9G_AU): where a road edge blocks a lane change whatever the driver's torque (see update()). Upstream
+# lets a nudge override an edge since sync1207; these cars keep the hard block.
+EDGE_HARD_BLOCK = frozenset({
+  "HONDA_ACCORD_9G_AU",
+})
+
 TURN_DESIRES = {
   TurnDirection.none: log.Desire.none,
   TurnDirection.turnLeft: log.Desire.turnLeft,
@@ -107,6 +113,7 @@ class DesireHelper:
     floor = LANE_CHANGE_SPEED_FLOOR.get(car_fingerprint)
     self.lane_change_speed_min = LANE_CHANGE_SPEED_MIN if floor is None else max(floor, LANE_CHANGE_SPEED_MIN)
     self.lane_change_speed_drop = LANE_CHANGE_SPEED_MIN if floor is None else max(floor - LANE_CHANGE_FLOOR_HYST, LANE_CHANGE_SPEED_MIN)
+    self.edge_hard_block = car_fingerprint in EDGE_HARD_BLOCK  # FORK(HONDA_ACCORD_9G_AU): see EDGE_HARD_BLOCK
     # FORK(HUD): a nudge refused by a block, for the comma 4's lane-block tile and its chime (see update())
     self.nudge_refused = False
     self.refusal_armed = True
@@ -121,6 +128,8 @@ class DesireHelper:
     self.alc = AutoLaneChangeController(self)
     self.lane_turn_controller = LaneTurnController(self)
     self.lane_turn_direction = TurnDirection.none
+    self.turn_frames = 0
+    self.turn_repulse = 98
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -176,8 +185,19 @@ class DesireHelper:
         if torque_applied and self.nudge_firm is not None:
           torque_applied = abs(carstate.steeringTorque) >= self.nudge_firm or self.nudge_frames >= NUDGE_HOLD_FRAMES
 
-        blindspot_detected = (((carstate.leftBlindspot or left_edge_detected) and self.lane_change_direction == LaneChangeDirection.left) or
-                              ((carstate.rightBlindspot or right_edge_detected) and self.lane_change_direction == LaneChangeDirection.right))
+        blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
+                              (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
+
+        edge_detected = ((left_edge_detected and self.lane_change_direction == LaneChangeDirection.left) or
+                         (right_edge_detected and self.lane_change_direction == LaneChangeDirection.right))
+
+        # FORK(HONDA_ACCORD_9G_AU): A ROAD EDGE IS A HARD BLOCK ON THIS CAR (the 10-29 C7 verdict, kept at sync1207).
+        # Upstream split the edge out of the blind-spot block and lets a nudge override it (auto_lane_change.py). Here
+        # the edge stays folded into the block, as it was before: no nudge starts a lane change into a road edge, and
+        # such a nudge is a refused one. Every car not in EDGE_HARD_BLOCK keeps upstream's rule.
+        if self.edge_hard_block:
+          blindspot_detected = blindspot_detected or edge_detected
+          edge_detected = False
 
         # FORK(HUD): NUDGE REFUSED - a nudge that would have started the change (torque_applied, after the stale guard
         # and NUDGE_FIRM) but for the block. It holds from that frame until the wheel has been let go (nudge_frames: the
@@ -197,7 +217,7 @@ class DesireHelper:
           if self.refusal_announced:
             self.refusal_gap = 0
 
-        self.alc.update_lane_change(blindspot_detected, carstate.brakePressed)
+        self.alc.update_lane_change(blindspot_detected, edge_detected, carstate.brakePressed, torque_applied)
 
         # FORK(HONDA_ACCORD_9G_AU): dropped under the floor's hysteresis, started only at the floor (on every other car
         # both are upstream's below_lane_change_speed, and the start's extra test is then always true)
@@ -205,7 +225,7 @@ class DesireHelper:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
           self.lane_change_timer = 0.0
-        elif (torque_applied or self.alc.auto_lane_change_allowed) and not blindspot_detected and not below_lane_change_speed:
+        elif (torque_applied or self.alc.auto_lane_change_allowed) and not self.alc.lane_change_blocked and not below_lane_change_speed:
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
 
@@ -229,8 +249,10 @@ class DesireHelper:
     self.prev_one_blinker = one_blinker and lateral_active
 
     if self.lane_turn_direction != TurnDirection.none:
-      self.desire = TURN_DESIRES[self.lane_turn_direction]
+      self.turn_frames += 1
+      self.desire = TURN_DESIRES[self.lane_turn_direction] if self.turn_frames % self.turn_repulse else log.Desire.none
     else:
+      self.turn_frames = 0
       self.desire = log.Desire.none
       if self.lane_change_state == LaneChangeState.laneChangeStarting:
         if self.lane_change_direction == LaneChangeDirection.left:

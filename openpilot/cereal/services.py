@@ -25,7 +25,8 @@ _services: dict[str, tuple] = {
   "accelerometer": (True, 104., 104),
   "temperatureSensor": (True, 2., 200),
   "deviceState": (True, 2., 1),
-  "chestnutState": (True, 10., 10),
+  "chestnutState": (True, 10., 1),
+  "chestnutGpuState": (False, 10.),
   "touch": (True, 20., 1),
   "can": (True, 100., 2053, QueueSize.BIG),  # decimation gives ~3 msgs in a full segment
   "controlsState": (True, 100., 10, QueueSize.MEDIUM),
@@ -51,6 +52,8 @@ _services: dict[str, tuple] = {
   "procLog": (True, 0.5, 15, QueueSize.BIG),
   "gpsLocationExternal": (True, 10., 10),
   "gpsLocation": (True, 1., 1),
+  "navInstruction": (True, 1., 10),
+  "navRoute": (True, 0.),
   "ubloxGnss": (True, 10.),
   "qcomGnss": (True, 2.),
   "clocks": (True, 0.1, 1),
@@ -92,11 +95,12 @@ _services: dict[str, tuple] = {
   "carStateSP": (True, 100., 10),
   "liveMapDataSP": (True, 1., 1),
   "customReserved12": (True, 1., 1),  # FORK(NSW-CAMERAS): the camera ahead (mapd, nsw_map_data.py); every one in qlogs
-  "modelDataV2SP": (True, 20., None, QueueSize.BIG),
+  "modelDataV2SP": (True, 20., 10, QueueSize.BIG),
+  "gpsLocationSP": (True, 20., 20),
   "customReserved11": (True, 20., 2),  # FORK(BENDS): bend_ease.py, plannerd on HONDA_ELESYS only; 10 Hz in the qlog
-  "liveLocationKalman": (True, 20.),
-  # FORK(CLOSE-FOLLOW): close follow in queues, from plannerd at plan rate; 2 Hz in the qlog (close_follow.py)
-  "customReserved10": (True, 20., 10),
+  # FORK(CLOSE-FOLLOW): close follow in queues, from plannerd at plan rate; 2 Hz in the qlog (close_follow.py).
+  # Was customReserved10 before sync1207 (upstream took that slot for gpsLocationSP).
+  "customReserved15": (True, 20., 10),
   "customReserved13": (True, 20., 1),  # FORK(LEAD-BRAKE): lead brake assist, plannerd (HONDA_ELESYS, mode 1/2 only), only frames that matter + 1 Hz
 
   # debug
