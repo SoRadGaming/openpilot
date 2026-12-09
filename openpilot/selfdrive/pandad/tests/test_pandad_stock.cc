@@ -64,8 +64,6 @@ constexpr uint16_t PARAM_SP = 8;
 
 // ---- the fake panda: Panda's public methods ----
 Panda::Panda(std::string serial) {}
-bool Panda::connected() { return true; }
-bool Panda::comms_healthy() { return true; }
 std::string Panda::hw_serial() { return "fake"; }
 std::vector<std::string> Panda::list() { return {"fake"}; }
 cereal::PandaState::PandaType Panda::get_hw_type() { return cereal::PandaState::PandaType::TRES; }
@@ -79,7 +77,6 @@ void Panda::set_alternative_experience(uint16_t alternative_experience, uint16_t
   if (!is_car(board.mode)) board.alt = alternative_experience;  // the panda's 0xdf: outside a car mode only
 }
 std::string Panda::serial_read(int port_number) { return ""; }
-void Panda::set_uart_baud(int uart, int rate) {}
 void Panda::set_fan_speed(uint16_t fan_speed) {}
 uint16_t Panda::get_fan_speed() { return 0; }
 void Panda::set_ir_pwr(uint16_t ir_pwr) {}
@@ -101,14 +98,9 @@ std::optional<can_health_t> Panda::get_can_state(uint16_t can_number) {
 void Panda::set_loopback(bool loopback) {}
 std::optional<std::vector<uint8_t>> Panda::get_firmware_version() { return std::vector<uint8_t>{}; }
 bool Panda::up_to_date() { return true; }
-std::optional<std::string> Panda::get_serial() { return std::string("fake"); }
 void Panda::set_power_saving(bool power_saving) {}
-void Panda::enable_deepsleep() {}
 void Panda::send_heartbeat(bool engaged, bool engaged_mads) {}
-void Panda::set_can_speed_kbps(uint16_t bus, uint16_t speed) {}
 void Panda::set_can_fd_auto(uint16_t bus, bool enabled) {}
-void Panda::set_data_speed_kbps(uint16_t bus, uint16_t speed) {}
-void Panda::set_canfd_non_iso(uint16_t bus, bool non_iso) {}
 void Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list) {}
 bool Panda::can_receive(std::vector<can_frame> &out_vec) { return true; }
 void Panda::can_reset_communications() {}
