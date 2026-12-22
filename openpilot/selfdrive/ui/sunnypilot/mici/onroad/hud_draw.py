@@ -13,14 +13,19 @@ were drawn with these same raylib calls over the real onroad view. What they nee
   * condensed digits - each glyph squeezed horizontally to ~0.8 - so "110" reaches ~24 px tall inside a 60 px sign, as
     on an Australian sign.
 Nominal font sizes go through gui_app's FONT_SCALE like every other text in this UI.
+
+sync1207: upstream's UI is drawn on the CPU (raylib_nb). Its Font has no glyph tables, so the ink boxes come from each
+glyph drawn once at the font's own size (_measure), and a squeezed run is raylib's own text drawing under a horizontal
+scale.
 """
+import itertools
 import math
 from functools import lru_cache
 from typing import NamedTuple
 
-import pyray as rl
+import numpy as np
+import raylib_nb as rl
 
-from openpilot.selfdrive.ui.mici.onroad.hud_renderer import FONT_SIZES
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import CARD_APPROACH, CARD_PENDING, CARD_DONE, MaxCard, prompt_parts,   confirm_lower
 from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE
 from openpilot.system.ui.lib.multilang import tr
@@ -49,31 +54,96 @@ def fmt_mmss(seconds: float) -> str:
 
 
 # ------------------------------------------------------------------------------------------- text by ink box
-def _run(f: rl.Font, txt: str, px: float):
-  scale = px / f.baseSize
-  out, x = [], 0.0
-  for ch in txt:
-    idx = rl.get_glyph_index(f, ord(ch))
-    g, r = f.glyphs[idx], f.recs[idx]
-    out.append((idx, x))
-    x += (g.advanceX if g.advanceX else r.width) * scale
-  return out, x, scale
+class Clip:
+  """The scissor in force while the HUD draws: augmented_road_view sets it to the camera rect it clips to, and back to
+  None when it ends the clip. A glyph measured mid-frame (_measure) is drawn with a scissor of its own, and this one is
+  put back after - raylib keeps no stack of them (upstream's mici HudRenderer._text_shadow takes the same rect)."""
+  rect: rl.Rectangle | None = None
+
+  def restore(self) -> None:
+    if self.rect is None:
+      rl.end_scissor_mode()
+    else:
+      r = self.rect
+      rl.begin_scissor_mode(int(r.x), int(r.y), int(r.width), int(r.height))
+
+
+clip = Clip()
+
+# (font, character) -> (advance, ink x, ink y, ink width, ink height) at the font's own size (baseSize), from the pen
+# position and the top of the line box; ink width 0: no ink (a space)
+_glyphs: dict[tuple[FontWeight, str], tuple[float, float, float, float, float]] = {}
+_MEASURE_PAD = 25    # px round each glyph as it is measured, at the font's own size: more than any glyph's overhang
+
+
+def _draw_text(font: rl.Font, txt: str, pos: rl.Vector2, px: float, col: rl.Color):
+  """raylib's own DrawTextEx at px: no FONT_SCALE (the callers apply it) and no fallback font - the font the ink boxes
+  were measured in."""
+  vars(rl).get("_orig_draw_text_ex", rl.draw_text_ex)(font, txt, pos, px, 0, col)
+
+
+def _measure(w: FontWeight, chars: list[str]) -> None:
+  """Each glyph of chars, drawn white at the font's own size in a row of cells along the screen's top edge, which is
+  then put back as it was; its ink box is where it lit pixels. raylib's text drawing is linear in the size, so a glyph's
+  box at any size is this one scaled (_ink), exactly as the glyph tables placed it."""
+  f = gui_app.font(w)
+  base, pad = f.baseSize, _MEASURE_PAD
+  rl.cpu.target_raylib()
+  screen = rl.cpu.screen()
+  k = screen.shape[1] / gui_app.width
+  rh = min(gui_app.height, base + 2 * pad)
+  top = (rh - base) // 2
+  todo = list(chars)
+  while todo:
+    cells: list[tuple[str, int, float]] = []
+    x = 0
+    while todo:
+      adv = float(rl.measure_text_ex(f, todo[0], base, 0).x)  # noqa: TID251  # the font's own advance, unscaled
+      cw = min(math.ceil(adv) + 2 * pad, gui_app.width)
+      if cells and x + cw > gui_app.width:
+        break
+      cells.append((todo.pop(0), x, adv))
+      x += cw
+    region = screen[screen.shape[0] - math.ceil(rh * k):, :math.ceil(x * k)]
+    saved = region.copy()
+    region[:] = 0
+    rl.begin_scissor_mode(0, 0, x, rh)
+    for ch, cx, _ in cells:
+      _draw_text(f, ch, rl.Vector2(cx + pad, top), base, rl.WHITE)
+    rl.cpu.target_raylib()
+    lit = region[::-1, :, 0] > 0   # rows from the top
+    ends = [c[1] for c in cells[1:]] + [x]
+    for (ch, cx, adv), end in zip(cells, ends, strict=True):
+      ys, xs = np.nonzero(lit[:, math.floor(cx * k):math.ceil(end * k)])
+      if len(xs) == 0:
+        _glyphs[(w, ch)] = (adv, 0.0, 0.0, 0.0, 0.0)
+        continue
+      x0, x1 = (math.floor(cx * k) + int(xs.min())) / k - cx - pad, (math.floor(cx * k) + int(xs.max()) + 1) / k - cx - pad
+      y0, y1 = int(ys.min()) / k - top, (int(ys.max()) + 1) / k - top
+      _glyphs[(w, ch)] = (adv, x0, y0, x1 - x0, y1 - y0)
+    region[:] = saved
+    clip.restore()
 
 
 @lru_cache(maxsize=512)
 def _ink(txt: str, size: float, w: FontWeight) -> tuple[float, float, float, float]:
   f = gui_app.font(w)
-  run, _, scale = _run(f, txt, size * FONT_SCALE)
-  xs, ys = [], []
-  for idx, ox in run:
-    g, r = f.glyphs[idx], f.recs[idx]
-    if r.width <= 0:
-      continue
-    xs += [ox + g.offsetX * scale, ox + (g.offsetX + r.width) * scale]
-    ys += [g.offsetY * scale, (g.offsetY + r.height) * scale]
-  if not xs:
+  missing = [c for c in dict.fromkeys(txt) if (w, c) not in _glyphs]
+  if missing:
+    _measure(w, missing)
+  scale = size * FONT_SCALE / f.baseSize
+  x0 = y0 = math.inf
+  x1 = y1 = -math.inf
+  pen = 0.0
+  for ch in txt:
+    adv, gx, gy, gw, gh = _glyphs[(w, ch)]
+    if gw > 0:
+      x0, x1 = min(x0, pen + gx * scale), max(x1, pen + (gx + gw) * scale)
+      y0, y1 = min(y0, gy * scale), max(y1, (gy + gh) * scale)
+    pen += adv * scale
+  if x0 == math.inf:
     return 0.0, 0.0, 0.0, 0.0
-  return max(xs) - min(xs), max(ys) - min(ys), min(xs), min(ys)
+  return x1 - x0, y1 - y0, x0, y0
 
 
 def ink(txt: str, size: float, sx: float = 1.0, w: FontWeight = FontWeight.BOLD) -> tuple[float, float, float, float]:
@@ -88,7 +158,6 @@ def text_ink(txt: str, size: float, x: float, cy: float, color: rl.Color, sx: fl
   horizontally (condensed digits). shadow > 0 adds a 1.5 px drop shadow at that fraction of the color's alpha.
   Returns (ink width, ink height)."""
   f = gui_app.font(w)
-  run, _, scale = _run(f, txt, size * FONT_SCALE)
   iw, ih, ix0, iy0 = ink(txt, size, sx, w)
   if anchor == "center":
     left = x - iw / 2
@@ -98,17 +167,17 @@ def text_ink(txt: str, size: float, x: float, cy: float, color: rl.Color, sx: fl
     left = x
   x0 = left - ix0 * sx
   y0 = cy - ih / 2 - iy0
-  pad = f.glyphPadding
 
   def draw(dx: float, dy: float, col: rl.Color):
-    for idx, ox in run:
-      g, r = f.glyphs[idx], f.recs[idx]
-      if r.width <= 0:
-        continue
-      src = rl.Rectangle(r.x - pad, r.y - pad, r.width + 2 * pad, r.height + 2 * pad)
-      dst = rl.Rectangle(x0 + dx + (ox + (g.offsetX - pad) * scale) * sx, y0 + dy + (g.offsetY - pad) * scale,
-                         (r.width + 2 * pad) * scale * sx, (r.height + 2 * pad) * scale)
-      rl.draw_texture_pro(f.texture, src, dst, rl.Vector2(0, 0), 0.0, col)
+    if sx == 1.0:
+      _draw_text(f, txt, rl.Vector2(x0 + dx, y0 + dy), size * FONT_SCALE, col)
+      return
+    # squeezed: the run scaled horizontally round its line box's left edge - each glyph where the glyph tables put it
+    rl.rl_push_matrix()
+    rl.rl_translatef(x0 + dx, y0 + dy, 0.0)
+    rl.rl_scalef(sx, 1.0, 1.0)
+    _draw_text(f, txt, rl.Vector2(0, 0), size * FONT_SCALE, col)
+    rl.rl_pop_matrix()
 
   if shadow > 0:
     draw(1.5, 1.5, rl.Color(0, 0, 0, int(shadow * color.a)))
@@ -297,7 +366,7 @@ def dashed_rrect(x: float, y: float, w: float, h: float, r: float, thick: float,
   for (cx, cy, a0), edge in zip(corners, edges, strict=True):
     arc = [rl.Vector2(cx + r * math.cos(math.radians(a0 + 90 * k / 8)), cy + r * math.sin(math.radians(a0 + 90 * k / 8)))
            for k in range(9)]
-    path += list(zip(arc, arc[1:], strict=False))
+    path += list(itertools.pairwise(arc))
     if edge is not None:
       path.append(edge)
   on, left = True, dash
@@ -344,10 +413,10 @@ def _right_rounded(x: float, y: float, w: float, h: float, r: float, round_botto
   bottom_r = r if round_bottom else 0.0
   rl.draw_rectangle_rec(rl.Rectangle(x, y + r, w, h - r - bottom_r), col)
   rl.draw_rectangle_rec(rl.Rectangle(x, y, w - r, r), col)
-  rl.draw_circle_sector(rl.Vector2(x + w - r, y + r), r, 270, 360, 8, col)
+  rl.draw_ring(rl.Vector2(x + w - r, y + r), 0.0, r, 270, 360, 8, col)   # (inner radius 0: raylib's circle sector)
   if round_bottom:
     rl.draw_rectangle_rec(rl.Rectangle(x, y + h - r, w - r, r), col)
-    rl.draw_circle_sector(rl.Vector2(x + w - r, y + h - r), r, 0, 90, 8, col)
+    rl.draw_ring(rl.Vector2(x + w - r, y + h - r), 0.0, r, 0, 90, 8, col)
 
 
 def _top_band(x0: float, x1: float, top: float, h: float, right: float, r: float, col: rl.Color):
@@ -372,7 +441,7 @@ def _top_band(x0: float, x1: float, top: float, h: float, right: float, r: float
   if end_x < end_y:
     pts.append(rl.Vector2(x1, top + h))
   c = rl.Vector2(cx, top + h)
-  for p0, p1 in zip(pts, pts[1:], strict=False):
+  for p0, p1 in itertools.pairwise(pts):
     _tri(c, p0, p1, col)
 
 
@@ -402,19 +471,60 @@ def _flash_outline(x: float, y: float, w: float, h: float, r: float, line: float
 # take the same hud_model.MaxCard - what to show and where each animation is, decided once by HudRendererSP - and
 # return the (x0, y0, x1, y1) they drew in. They keep to the stock MAX number's corner: HudRenderer._draw_set_speed puts
 # its digits at (x + 13 + 4, y + 3 - 8 - 3 + 4) in the DISPLAY font at FONT_SIZES.set_speed, 'MAX' at
-# (x + 25, y + set_speed - 7 + 4) in SemiBold at FONT_SIZES.max_speed, in white at 0.9, over a black radial shadow of
-# radius 81. The sizes are upstream's own; the offsets are literals inside _draw_set_speed, copied.
+# (x + 25, y + set_speed - 7 + 4) in SemiBold at FONT_SIZES.max_speed, in white at 0.9, each over its own drop shadow
+# (_draw_text; a black radial shadow of radius 81 before sync1207). The sizes are upstream's own; the offsets are
+# literals inside _draw_set_speed, copied.
 MAX_DIGITS_X, MAX_DIGITS_Y = 13 + 4, 3 - 8 - 3 + 4
-MAX_SIZE = FONT_SIZES.set_speed
-MAX_LABEL_X, MAX_LABEL_Y, MAX_LABEL_SIZE = 25, MAX_SIZE - 7 + 4, FONT_SIZES.max_speed
-MAX_SHADOW_R = 162 // 2
+MAX_LABEL_X = 25
 MAX_WHITE = 0.9
+
+
+@lru_cache(maxsize=1)
+def max_sizes() -> tuple[int, int, float]:
+  """(the stock MAX digits' size, 'MAX''s size, 'MAX''s y): FONT_SIZES.set_speed, FONT_SIZES.max_speed and
+  set_speed - 7 + 4. Imported here, not at the top: mici's hud_renderer imports confidence_ball, whose chain reaches
+  mici's alert_renderer, which imports hud_alerts and so this module - before hud_renderer has defined FONT_SIZES."""
+  from openpilot.selfdrive.ui.mici.onroad.hud_renderer import FONT_SIZES
+  return FONT_SIZES.set_speed, FONT_SIZES.max_speed, FONT_SIZES.set_speed - 7 + 4
 
 
 def _max_ink(txt: str) -> tuple[float, float, float, float]:
   """(x, y, w, h) of txt's ink as the stock MAX number draws it, from the HUD rect's top left."""
-  iw, ih, ix0, iy0 = ink(txt, MAX_SIZE, 1.0, FontWeight.DISPLAY)
+  iw, ih, ix0, iy0 = ink(txt, max_sizes()[0], 1.0, FontWeight.DISPLAY)
   return MAX_DIGITS_X + ix0, MAX_DIGITS_Y + iy0, iw, ih
+
+
+def _stock_clip() -> rl.Rectangle:
+  return clip.rect if clip.rect is not None else rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+
+
+def _stock_shadow(w: FontWeight, txt: str, size: int, x: float, y: float, alpha: float, s: float = 1.0, sx: float = 1.0):
+  """The drop shadow upstream's HudRenderer._draw_text puts under txt at size (the stock MAX digits', 'MAX'), at alpha,
+  for txt whose line box's top left is at (x, y), drawn s times that size and squeezed to sx: the card turning into the
+  stock MAX number brings the shadow in with it, under its digits wherever they are on the way."""
+  if alpha < 1e-3:
+    return
+  from openpilot.selfdrive.ui.mici.onroad import hud_renderer as stock
+  font = gui_app.font(w)
+  key = (font.texture.id, txt, size)
+  if key not in stock._text_shadows:
+    stock._text_shadows[key] = stock._text_shadow(font, txt, size, _stock_clip())
+    clip.restore()
+  shadow = stock._text_shadows[key]
+  h, sw = shadow.shape
+  pad, off = stock.SHADOW_PAD, stock.SHADOW_OFFSET
+  rl.cpu.target_raylib()
+  rl.cpu.blit(shadow, sw, h, sw, True, rl.Rectangle(0, 0, sw, h),
+              rl.Rectangle(x - pad * s * sx, y + (off - pad) * s, sw * s * sx, h * s), rl.Vector2(0, 0), 0.0,
+              rl.Color(0, 0, 0, int(255 * max(0.0, min(1.0, alpha)))), True)
+
+
+def _stock_max_label(x0: float, y0: float, alpha: float):
+  """'MAX' as the stock MAX number draws it (upstream's _draw_text: its shadow, then the word in white at 0.9)."""
+  _, label_size, label_y = max_sizes()
+  _stock_shadow(FontWeight.SEMI_BOLD, tr("MAX"), label_size, x0 + MAX_LABEL_X, y0 + label_y, alpha)
+  rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), tr("MAX"), rl.Vector2(x0 + MAX_LABEL_X, y0 + label_y), label_size, 0,
+                  rl.Color(255, 255, 255, int(255 * MAX_WHITE * alpha)))
 
 
 # ---- D1, stock-plus: the number always in the stock MAX digits' place; a card round it says what it is. See-through
@@ -521,21 +631,19 @@ def stock_plus_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, flo
   txt = str(int(c.value))
   a = c.alpha
   u = max(0.0, min(1.0, c.done)) if c.kind == CARD_DONE else 0.0
-  if u > 0:
-    rl.draw_circle_gradient(rl.Vector2(x0 + MAX_SHADOW_R, y0 + MAX_SHADOW_R), MAX_SHADOW_R,
-                            rl.Color(0, 0, 0, int(255 / 2 * u * a)), rl.BLANK)
+  max_size, label_size, label_y = max_sizes()
   ca = a * (1.0 - u)   # the card itself
   g = 0.0 if c.kind == CARD_APPROACH else max(0.0, min(1.0, c.grow))
   mx, my, _, _ = _max_ink(txt)
   ink_x, ink_y = x0 + mx, y0 + my
-  size = round(SP_APPROACH_SIZE + (MAX_SIZE - SP_APPROACH_SIZE) * g, 1)
+  size = round(SP_APPROACH_SIZE + (max_size - SP_APPROACH_SIZE) * g, 1)
   iw, _, ix0, iy0 = ink(txt, size, 1.0, FontWeight.DISPLAY)
   row = _sp_row(c)
   cap = ink("H", SP_LABEL, 1.0, FontWeight.BOLD)[1]
   # the row: under the coming limit's digits, or on the stock 'MAX' label's line for the confirm
   cy_a = ink_y + ink(txt, SP_APPROACH_SIZE, 1.0, FontWeight.DISPLAY)[1] + SP_ROW_GAP + cap / 2
-  _, mh, _, my0 = ink("MAX", MAX_LABEL_SIZE, 1.0, FontWeight.SEMI_BOLD)
-  cy_p = y0 + MAX_LABEL_Y + my0 + mh / 2
+  _, mh, _, my0 = ink("MAX", label_size, 1.0, FontWeight.SEMI_BOLD)
+  cy_p = y0 + label_y + my0 + mh / 2
   row_cy = cy_a + (cy_p - cy_a) * g
   # never past max_right (the stop timer, the road's edge): a long row ('press - to set 110  limit 100 +10') squeezes
   row_size, row_sx = _sp_row_fit(row, c.max_right - SP_PAD - ink_x)
@@ -560,12 +668,13 @@ def stock_plus_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, flo
   else:
     _solid_rrect(bx, by, bw, bh, SP_RADIUS, line, rl.Color(255, 255, 255, int(line_a * ca)))
   # (sla-flash: an armed coming limit's digits flash - c.digits - and nothing else on the card)
+  if u > 0:   # the digits' drop shadow comes in as the card goes, as the stock MAX number's is under them
+    _stock_shadow(FontWeight.DISPLAY, txt, max_size, ink_x - ix0, ink_y - iy0, u * a, size / max_size)
   rl.draw_text_ex(gui_app.font(FontWeight.DISPLAY), txt, rl.Vector2(ink_x - ix0, ink_y - iy0), size, 0,
                   rl.Color(255, 255, 255, int(255 * MAX_WHITE * a * (c.digits if c.kind == CARD_APPROACH else 1.0))))
   _sp_draw_row(row, ink_x, row_cy, a * max(0.0, 1.0 - 2.0 * u), row_size, row_sx)
   if u > 0:
-    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), tr("MAX"), rl.Vector2(x0 + MAX_LABEL_X, y0 + MAX_LABEL_Y),
-                    MAX_LABEL_SIZE, 0, rl.Color(255, 255, 255, int(255 * MAX_WHITE * a * u)))
+    _stock_max_label(x0, y0, a * u)
   if bar_y is not None:
     # what is left of the window, anchored left: it drains toward the left as the change comes
     _rr(ink_x, bar_y, inner_w, SP_BAR_H, SP_BAR_H / 2, rl.Color(255, 255, 255, int(55 * a)))
@@ -605,7 +714,7 @@ SC_FOOT_FRAC = 0.6      # the footer grows in the first 60 % of the hand-over (0
 
 @lru_cache(maxsize=8)
 def _sc_num(cap: float) -> tuple[float, float]:
-  """(nominal size, squeeze) for numerals cap px tall (all digits share the cap, so '–' takes the same size)."""
+  """(nominal size, squeeze) for numerals cap px tall (all digits share the cap, so the en dash takes the same size)."""
   return fit_digits("0", cap, 999.0, sx=SC_SX, min_sx=SC_SX, w=FontWeight.DISPLAY)
 
 
@@ -613,22 +722,25 @@ def _red(alpha: float) -> rl.Color:
   return rl.Color(AU_RED.r, AU_RED.g, AU_RED.b, int(255 * max(0.0, min(1.0, alpha))))
 
 
-def _sc_caption_w(txt: str, chip: bool) -> float:
-  return SC_CHEVRON + 6 + ink(txt, SC_CAPTION, 1.0, FontWeight.SEMI_BOLD)[0] + (14 if chip else 0)
+def _sc_caption_w(txt: str, chip: bool, sx: float = 1.0) -> float:
+  return SC_CHEVRON + 6 + ink(txt, SC_CAPTION, sx, FontWeight.SEMI_BOLD)[0] + (14 if chip else 0)
 
 
-def _sc_caption(x: float, cy: float, lower: bool | None, txt: str, chip: bool, alpha: float):
+def _sc_caption(x: float, cy: float, lower: bool | None, txt: str, chip: bool, alpha: float, sx: float = 1.0):
   if not txt or alpha < 1e-3:
     return
   if lower is not None:
     chevron(x + SC_CHEVRON / 2, cy + (1.0 if lower else -0.5), SC_CHEVRON, lower, rl.Color(255, 255, 255, int(255 * alpha)))
   tx = x + SC_CHEVRON + 6
   if chip:
-    tw = ink(txt, SC_CAPTION, 1.0, FontWeight.SEMI_BOLD)[0]
+    tw = ink(txt, SC_CAPTION, sx, FontWeight.SEMI_BOLD)[0]
     _rr(tx - 1, cy - 11, tw + 14, 22, 6, rl.Color(255, 255, 255, int(255 * alpha)))
-    text_ink(txt, SC_CAPTION, tx + 6, cy, rl.Color(0, 0, 0, int(255 * alpha)), w=FontWeight.SEMI_BOLD, anchor="left")
+    text_ink(txt, SC_CAPTION, tx + 6, cy, rl.Color(0, 0, 0, int(255 * alpha)), sx=sx, w=FontWeight.SEMI_BOLD, anchor="left")
   else:
-    text_ink(txt, SC_CAPTION, tx, cy, rl.Color(255, 255, 255, int(255 * alpha)), w=FontWeight.SEMI_BOLD, anchor="left")
+    text_ink(txt, SC_CAPTION, tx, cy, rl.Color(255, 255, 255, int(255 * alpha)), sx=sx, w=FontWeight.SEMI_BOLD, anchor="left")
+
+
+SC_CAPTION_MIN_SX = 0.8  # a caption squeezed to keep the card short of max_right goes no narrower (as _sp_row_fit's words)
 
 
 class SplitLayout(NamedTuple):
@@ -637,6 +749,7 @@ class SplitLayout(NamedTuple):
   caption: str       # under the target: the distance, 'now', or the limit when it is not the target
   chip: bool         # ... as the white 'now' chip
   target: tuple      # the target's ink (x, y, w, h)
+  caption_sx: float = 1.0  # the caption's squeeze: under 1 only to keep the card short of c.max_right
 
 
 def split_layout(c: MaxCard, x0: float, y0: float) -> SplitLayout:
@@ -650,8 +763,20 @@ def split_layout(c: MaxCard, x0: float, y0: float) -> SplitLayout:
     caption, chip = (c.note, False) if c.note else ("now", True)
   tw = ink(str(int(c.value)), ts, tsx, FontWeight.DISPLAY)[0]
   lw = SC_PAD_X + max(ink(c.current, cs, csx, FontWeight.DISPLAY)[0], ink("MAX", SC_CAPTION, 1.0, FontWeight.SEMI_BOLD)[0]) + SC_GUTTER
-  rw = SC_GUTTER + max(tw, _sc_caption_w("in 300 m", False), _sc_caption_w(caption, chip)) + SC_PAD_X
-  return SplitLayout(lw, rw, caption, chip, (x0 + SC_X + lw + SC_GUTTER, y0 + SC_Y + SC_PAD_TOP, tw, SC_TARGET_CAP))
+  reserve = _sc_caption_w("in 300 m", False)   # the distance's room: the card keeps its width as it counts down
+  # never past max_right (the stop timer, the road's edge), as the stock-plus card's row (_sp_row_fit): a long caption
+  # ('limit 100 +10' beside a stopped car's timer - since sync1207 the camera view is 12 px narrower) squeezes, and the
+  # distance's room gives way; the target and the MAX half keep their size
+  room = c.max_right - (x0 + SC_X + lw) - SC_GUTTER - SC_PAD_X
+  cap_sx = 1.0
+  cap_w = _sc_caption_w(caption, chip)
+  if cap_w > room:
+    txt_w = ink(caption, SC_CAPTION, 1.0, FontWeight.SEMI_BOLD)[0]
+    if txt_w > 0:
+      cap_sx = max(SC_CAPTION_MIN_SX, min(1.0, (room - (cap_w - txt_w)) / txt_w))
+  reserve = min(reserve, max(0.0, room))
+  rw = SC_GUTTER + max(tw, reserve, _sc_caption_w(caption, chip, cap_sx)) + SC_PAD_X
+  return SplitLayout(lw, rw, caption, chip, (x0 + SC_X + lw + SC_GUTTER, y0 + SC_Y + SC_PAD_TOP, tw, SC_TARGET_CAP), cap_sx)
 
 
 def split_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, float, float]:
@@ -674,11 +799,10 @@ def split_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, float, f
     foot = SC_FOOT_H * (1.0 - min(1.0, u * 1.6))
   total = lw + rw * enter
   mx, my, mw, mh = _max_ink(val)
+  max_size = max_sizes()[0]
   if u > 0:
     # the card narrows toward the stock MAX number as the target slides there, and fades: MAX is not on a card
     total += (x0 + mx + mw + SC_PAD_X - x - total) * u
-    rl.draw_circle_gradient(rl.Vector2(x0 + MAX_SHADOW_R, y0 + MAX_SHADOW_R), MAX_SHADOW_R,
-                            rl.Color(0, 0, 0, int(255 / 2 * u * a)), rl.BLANK)
   h = ch + foot
   ca = a * (1.0 - u)
   _rr(x + 2, y + 3, total, h, SC_RADIUS, rl.Color(0, 0, 0, int(70 * ca)))
@@ -712,11 +836,13 @@ def split_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, float, f
   ra = a * (max(0.0, (enter - 0.5) / 0.5) if c.kind == CARD_APPROACH else 1.0)
   if u > 0:
     # sliding into the stock MAX digits' place, growing to their size and color
-    size = round(ts + (MAX_SIZE - ts) * u, 1)
+    size = round(ts + (max_size - ts) * u, 1)
     sx = tsx + (1.0 - tsx) * u
     left = rx0 + (x0 + mx - rx0) * u
     bottom = base_y + (y0 + my + mh - base_y) * u
-    ih = ink(val, size, sx, FontWeight.DISPLAY)[1]
+    _, ih, ix0, iy0 = ink(val, size, sx, FontWeight.DISPLAY)
+    # the stock MAX digits' drop shadow comes in under them, sized and squeezed with them as they slide
+    _stock_shadow(FontWeight.DISPLAY, val, max_size, left - ix0 * sx, bottom - ih - iy0, u * a, size / max_size, sx)
     text_ink(val, size, left, bottom - ih / 2, rl.Color(255, 255, 255, int((255 + (255 * MAX_WHITE - 255) * u) * a)),
              sx=sx, w=FontWeight.DISPLAY, anchor="left")
   else:
@@ -724,10 +850,9 @@ def split_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, float, f
     da = ra * (c.digits if c.kind == CARD_APPROACH else 1.0)
     text_ink(val, ts, rx0, base_y - SC_TARGET_CAP / 2, rl.Color(255, 255, 255, int(255 * da)), sx=tsx,
              w=FontWeight.DISPLAY, anchor="left")
-  _sc_caption(rx0, cap_cy, c.lower, cap_txt, chip, ra if u == 0 else a * max(0.0, 1.0 - 2.0 * u))
+  _sc_caption(rx0, cap_cy, c.lower, cap_txt, chip, ra if u == 0 else a * max(0.0, 1.0 - 2.0 * u), L.caption_sx)
   if u > 0.5:
-    rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), tr("MAX"), rl.Vector2(x0 + MAX_LABEL_X, y0 + MAX_LABEL_Y),
-                    MAX_LABEL_SIZE, 0, rl.Color(255, 255, 255, int(255 * MAX_WHITE * a * (2.0 * u - 1.0))))
+    _stock_max_label(x0, y0, a * (2.0 * u - 1.0))
   if c.kind == CARD_PENDING:
     # waiting for the driver: the target dashed (not set yet), flashing twice, then marching
     tx, ty, tw, th = L.target
@@ -784,12 +909,12 @@ def _tri(p0: rl.Vector2, p1: rl.Vector2, p2: rl.Vector2, col: rl.Color):
   """A filled triangle in either winding (raylib culls the one it does not want)."""
   if (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x) > 0:
     p1, p2 = p2, p1
-  rl.draw_triangle(p0, p1, p2, col)
+  rl.draw_triangle_fan([p0, p1, p2], 3, col)   # sync1207: raylib_nb has no DrawTriangle; a fan of one is the same
 
 
 def _stroke(points: list[rl.Vector2], w: float, col: rl.Color):
   """A polyline w px wide with round caps and round joins."""
-  for p0, p1 in zip(points, points[1:], strict=False):
+  for p0, p1 in itertools.pairwise(points):
     rl.draw_line_ex(p0, p1, w, col)
   for p in points:
     rl.draw_circle_v(p, w / 2, col)

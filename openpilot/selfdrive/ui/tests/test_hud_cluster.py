@@ -11,6 +11,7 @@ hud_model.py and hud_settings.py import no raylib, so they are imported here; th
 is imported for FrameAlert alone, which draws nothing).
 """
 import dataclasses
+import itertools
 import json
 import re
 import subprocess
@@ -35,6 +36,7 @@ PARAMS_KEYS = ROOT / "common/params_keys.h"
 ROAD_VIEW = ROOT / "selfdrive/ui/mici/onroad/augmented_road_view.py"
 BALL = ROOT / "selfdrive/ui/mici/onroad/confidence_ball.py"
 ALERTS = ROOT / "selfdrive/ui/mici/onroad/alert_renderer.py"
+UI_ALERTS = ROOT / "selfdrive/ui/onroad/alert_renderer.py"   # the UI's own alerts, shared by both UIs since sync1207
 MICI_SETTINGS = ROOT / "selfdrive/ui/sunnypilot/mici/layouts/settings.py"
 BOARD = ROOT / "selfdrive/ui/sunnypilot/mici/layouts/board.py"
 VISUALS_YAML = ROOT / "sunnypilot/sunnylink/settings_ui_src/pages/visuals.yaml"
@@ -538,7 +540,7 @@ class TestBoxOutline(OpenpilotTestCase):
     for f in (HM.ease_out, HM.ease_in_out):
       assert f(-1.0) == 0.0 and f(0.0) == 0.0 and f(1.0) == 1.0 and f(2.0) == 1.0
       v = [f(i / 20) for i in range(21)]
-      assert all(q >= p for p, q in zip(v, v[1:], strict=False)), f"never backwards: {v}"
+      assert all(q >= p for p, q in itertools.pairwise(v)), f"never backwards: {v}"
     assert HM.ease_in_out(0.5) == 0.5 and HM.ease_out(0.5) > 0.5
 
 
@@ -770,7 +772,7 @@ class TestRailRules(OpenpilotTestCase):
     r = Rail()
     r.step(rail_sm(stop_m=40.0), 1.0)
     d = [r.step(rail_sm(stop_m=x)).stop_m for x in (38.0, 36.0, 34.0, 32.0) + (30.0,) * 11]
-    assert all(b <= a for a, b in zip(d, d[1:], strict=False)), "it counts down"
+    assert all(b <= a for a, b in itertools.pairwise(d)), "it counts down"
     target = HM.plan_stop_m(rail_sm(stop_m=30.0)['modelV2'])
     assert target is not None and abs(d[-1] - target) < 0.3, "and settles on the plan's own number within half a second"
 
@@ -1301,8 +1303,11 @@ class TestCompactAlerts(OpenpilotTestCase):
                                                visual_alert=visual), HS.ALL_ON) == HM.COMPACT_NONE, (name, visual)
 
   def test_SAFETY_the_uis_own_critical_alerts_are_never_compact(self):
-    # ALERT_CRITICAL_TIMEOUT / _REBOOT and 'waiting to start' carry no event name
-    src = ALERTS.read_text(encoding="utf-8")
+    # ALERT_CRITICAL_TIMEOUT / _REBOOT and 'waiting to start' carry no event name. Since sync1207 (commaai #39223) they
+    # are the comma 3X's: the comma 4's renderer takes its alerts from that file's get_alert
+    mici = ALERTS.read_text(encoding="utf-8")
+    assert "from openpilot.selfdrive.ui.onroad.alert_renderer import" in mici and "get_alert(ui_state.sm)" in mici
+    src = UI_ALERTS.read_text(encoding="utf-8")
     for const in ("ALERT_STARTUP_PENDING", "ALERT_CRITICAL_TIMEOUT", "ALERT_CRITICAL_REBOOT"):
       body = src[src.index(f"{const} = Alert("):]
       body = body[:body.index(")\n")]
@@ -1452,6 +1457,17 @@ class TestUpstreamHunks(OpenpilotTestCase):
                              "self._draw_approach(rect)", "def _draw_approach", "def _approach_blocker",
                              "def _draw_set_speed", "def _draw_card"))
 
+  def test_the_drives_start_is_read_as_ui_state_keeps_it(self):
+    # sync1207: commaai #39385 made ui_state.started_frame private (_started_frame), and reading the old name raises - on
+    # the device, every frame the HUD drew. The HUD reads it through hud_alerts.started_frame() only; the render tests
+    # set _started_frame (they had set the old name themselves, which hid this).
+    assert "self._started_frame: int = 0" in (ROOT / "selfdrive/ui/ui_state.py").read_text(encoding="utf-8")
+    assert "return ui_state._started_frame" in HUD_ALERTS.read_text(encoding="utf-8")
+    tests = [Path(__file__).parent / f for f in ("test_hud_render.py", "test_hud_camera.py", "test_hud_lane_block.py",
+                                                 "test_radar_dots.py", "test_hud_bend.py")]
+    for f in sorted((ROOT / "selfdrive/ui/sunnypilot/mici/onroad").glob("*.py")) + tests:
+      assert "ui_state.started_frame" not in f.read_text(encoding="utf-8"), f.name
+
   def test_the_hooks_fall_through_to_the_stock_drawing(self):
     src = ALERTS.read_text(encoding="utf-8")
     render = src[src.index("  def _render(self, rect"):src.index("  def _draw_icons")]
@@ -1497,7 +1513,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     for path in (HUD_RENDERER_SP, HUD_CLUSTER):
       assert "will_render(" not in path.read_text(encoding="utf-8"), f"{path.name}: through hud_alerts.frame_alert"
     assert HUD_ALERTS.read_text(encoding="utf-8").count("ar.will_render()") == 1
-    render = src[src.index("  def _render(self"):src.index("  def _has_blind_spot_detected")]
+    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): the confirm's card, the coming limit")]
     assert render.rstrip().endswith("hud_alerts.frame_alert.clear()  # FORK(HUD): the last to ask this frame")
 
   def test_the_frame_alert_is_looked_up_once_a_frame(self):
@@ -1527,7 +1543,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     # design A needs no upstream change: the alert renderer publishes, the subclass draws after the stock HUD
     assert "FORK" not in HUD_RENDERER.read_text(encoding="utf-8"), "upstream's HUD renderer is untouched"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    render = src[src.index("  def _render(self"):src.index("  def _has_blind_spot_detected")]
+    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): the confirm's card, the coming limit")]
     assert render.index("super()._render(rect)") < render.index("self._draw_pending_max(rect)") < \
       render.index("self._draw_approach(rect)"), "over the stock HUD"
     assert "hud_alerts.pending_max.drawer = True" in src, "without the subclass the confirm stays the banner"
@@ -1536,10 +1552,13 @@ class TestUpstreamHunks(OpenpilotTestCase):
       "top icons as the stock MAX number is"
     blocked = src[src.index("  def _approach_blocker"):src.index("  def _approach_top_icon")]
     for who in ("self._frame_alert()[0]", "frees_top_icons(alert)", "self._pending is not None",
-                "self._set_speed_alpha_filter.x > 1e-2"):
+                "self._max_place_alpha() > 1e-2"):
       assert who in blocked, f"the coming limit gives way to: {who}"
     draw = src[src.index("  def _draw_approach"):]
-    assert "self._approach_alpha.x * (1.0 - self._set_speed_alpha_filter.x)" in draw, "it cross-fades with MAX"
+    assert "self._approach_alpha.x * (1.0 - self._max_place_alpha())" in draw, "it cross-fades with MAX"
+    # sync1207 (D10): upstream draws its driving-personality popup in MAX's place; the cards give way to it as to MAX
+    place = src[src.index("  def _max_place_alpha"):src.index("  def _current_text")]
+    assert "self._set_speed_alpha_filter.x" in place and "self._personality_alpha_filter.x if self.is_cruise_set" in place
     road = ROAD_VIEW.read_text(encoding="utf-8")
     assert road.index("self._alert_renderer.render(self._content_rect)") < \
       road.index("self._hud_renderer.render(self._content_rect)"), "the alerts publish before the HUD draws, each frame"
@@ -1552,13 +1571,22 @@ class TestUpstreamHunks(OpenpilotTestCase):
     # HudRendererSP overrides and reads upstream HudRenderer internals (docs/fork/README.md, the auto-merged files to
     # review): an upstream rename would not conflict, it would quietly break the card - so name them here
     up = HUD_RENDERER.read_text(encoding="utf-8")
+    # sync1207: the stock MAX number is faded by the disengaged status weight (no longer 'and self._engaged)' in its
+    # filter's input), drawn by _draw_text over a drop shadow of its own (no longer a radial disc), and shares its place
+    # with the driving-personality popup (_personality_alpha_filter, _show_personality)
     for name in ("def _draw_set_speed(self, rect", "self._set_speed_alpha_filter = ", "self._engaged = ",
                  "self._can_draw_top_icons = ", "self.is_cruise_set = ", "CRUISE_DISABLED_CHAR = ", "KM_TO_MILE = ",
                  "set_speed: int = ", "max_speed: int = ", "rl.Vector2(x + 13 + 4, y + 3 - 8 - 3 + 4)",
-                 "rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4)", "and self._engaged)"):
+                 "rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4)",
+                 "engaged = 1 - self._status.weight(UIStatus.DISENGAGED)",
+                 "self._personality_alpha_filter = ", "self._show_personality = ",
+                 "_text_shadows: dict", "def _text_shadow(", "SHADOW_PAD = ", "import SHADOW_OFFSET"):
       assert name in up, f"upstream HudRenderer changed: {name!r}"
     draw = (Path(HM.__file__).parent / "hud_draw.py").read_text(encoding="utf-8")
-    assert "MAX_SIZE = FONT_SIZES.set_speed" in draw and "FONT_SIZES.max_speed" in draw, "the stock sizes, not copies"
+    sizes = draw[draw.index("def max_sizes"):draw.index("def _max_ink")]
+    assert "FONT_SIZES.set_speed, FONT_SIZES.max_speed, FONT_SIZES.set_speed - 7 + 4" in sizes, "the stock sizes, not copies"
+    assert "stock._text_shadows" in draw and "stock._text_shadow(" in draw and "stock.SHADOW_PAD" in draw, \
+      "the card turning into MAX brings in the stock MAX number's own shadow"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
     cur = src[src.index("  def _current_text"):src.index("  def _draw_card")]
     assert "not self._engaged" in cur, "no MAX named while the stock MAX is not drawn (review M1)"

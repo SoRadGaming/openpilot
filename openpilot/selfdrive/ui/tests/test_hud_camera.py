@@ -9,7 +9,8 @@ customReserved12 - this drive's, still arriving, a camera ahead, its distance ru
 messages) and how it is drawn, on the real AugmentedRoadView in a headless raylib window (the harness of
 test_hud_render.py): right of the card in MAX's place, under the stop timer at a standstill, never under an alert that
 has the screen, nothing with its setting off - then the frame is pixel-identical to one with no camera at all.
-Set HUD_RENDER_OUT=<dir> to keep the PNGs.
+Set HUD_RENDER_OUT=<dir> to keep the PNGs. (sync1207: the camera view is x 0..464 - the Elesys Accord's side panel on
+the right, D8 (a) - as in test_hud_render.py.)
 """
 import json
 import os
@@ -146,7 +147,7 @@ def run_cam(name, params, phases):
   hr = view._hud_renderer
   res[name] = {"rect": [round(x, 1) for x in hr.camera_rect] if hr.camera_rect else None,
                "approach_rect": calls.get("approach_rect"), "box_rect": calls.get("box_rect"),
-               "white": count(arr, (226, 0, 476, 150), "white")}
+               "white": count(arr, (226, 0, CONTENT_R, 150), "white")}
   view.close()
   return arr
 

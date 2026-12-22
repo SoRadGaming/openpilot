@@ -16,7 +16,7 @@ from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_cluster import HudCluster  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_rail import HudRail  # FORK(HUD)
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts  # FORK(HUD)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  # FORK(HUD)
 from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HUD): the side panel's side (_panel_on_right)
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -268,6 +268,7 @@ class AugmentedRoadView(CameraView):
       int(self._content_rect.width),
       int(self._content_rect.height)
     )
+    hud_draw.clip.rect = self._content_rect  # FORK(HUD): the scissor the HUD draws under (hud_draw.Clip)
 
     # Render the base camera view
     super()._render(self._content_rect)
@@ -305,6 +306,7 @@ class AugmentedRoadView(CameraView):
 
     # End clipping region
     rl.end_scissor_mode()
+    hud_draw.clip.rect = None  # FORK(HUD)
 
     if panel_right:
       # FORK(HUD): the confidence ball's strip is the black panel on the right, with the right rail at its top, as it

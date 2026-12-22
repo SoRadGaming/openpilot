@@ -33,15 +33,19 @@ FORK(HUD): the comma 4 onroad view, drawn for real in a headless raylib window, 
     confirm's card - the same card, no fade between - or to the stock MAX number, in the same place;
   * the style: every state neither card draws is the same pixels in both styles, and switching it while a card is up
     (coming, waiting, turning into MAX) draws the other style from the next read on;
-  * the review fixes: not engaged, the card names no MAX ('–'); the widest confirm stops 40 px short of the road's edge,
+  * the review fixes: not engaged, the card names no MAX (the en dash); the widest confirm stops 40 px short of the road's edge,
     or 14 px short of the stop timer, which it leaves untouched; a card turning into MAX from a fading prompt starts at
     the strength it was drawn at.
 
 The real AugmentedRoadView, fed synthetic messages (no camera: the placeholder is black, which keeps the color
-sampling honest). It runs in a child process: a raylib that cannot open a headless window must not take the test
-runner's worker down with it. No window at all is a skip; anything after the window opened is a real result.
+sampling honest). The car is the Elesys Accord, so the black side panel is on the right (sync1207 D8 (a)): the camera
+view is x 0..464 (536 less upstream's 72 px panel, commaai #39317), the ball's strip with the rail x 464..536. Since
+sync1207 the UI draws on the CPU into the screen (raylib_nb), which is read back after each frame. It runs in a child
+process: a raylib that cannot open a headless window must not take the test runner's worker down with it. No window
+at all is a skip; anything after the window opened is a real result.
 Set HUD_RENDER_OUT=<dir> to keep the PNGs.
 """
+import itertools
 import json
 import os
 import subprocess
@@ -49,12 +53,12 @@ import sys
 
 from openpilot.common.test import OpenpilotTestCase
 
-STRIP_X = 476  # the confidence ball's strip (CHILD's STRIP)
+STRIP_X = 536 - 72  # the confidence ball's strip (CHILD's STRIP): the side panel on the right (D8 (a))
 
 CHILD = r'''
 import json, os
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.lib.application import gui_app
 gui_app.init_window("hud-render-test")
 print("INIT_OK", flush=True)
@@ -142,8 +146,11 @@ class FakeParams:
 
 
 ui_state.params = FakeParams()
+from opendbc.car.honda.values import HONDA_ELESYS
+from opendbc.car.structs import car as car_structs
+ui_state.CP = car_structs.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])   # the panel on the right (D8 (a))
 ui_state.started = True
-ui_state.started_frame = 1
+ui_state._started_frame = 1   # (private since sync1207, commaai #39385; the HUD reads it via hud_alerts)
 ui_state.is_metric = True
 ui_state.speed_limit_mode = 1
 ui_state.status = UIStatus.ENGAGED
@@ -274,15 +281,16 @@ TURN = ("laneTurnLeft/warning", "Turning Left", "", "small", "normal")
 CRITICAL = ("controlsMismatchLateral/immediateDisable", "TAKE CONTROL IMMEDIATELY", "Controls Mismatch: Lateral", "full",
             "critical", "steerRequired")
 
-rt = rl.load_render_texture(W, H)
 rect = rl.Rectangle(0, 0, W, H)
+CONTENT_R = W - 72   # the camera view's right edge: upstream's 72 px side panel, on the right on this car (D8 (a))
 
 
 def grab():
-  img = rl.load_image_from_texture(rt.texture)
-  buf = rl.ffi.buffer(img.data, img.width * img.height * 4)
-  arr = np.frombuffer(buf, dtype=np.uint8).reshape(img.height, img.width, 4)[::-1, :, :3].astype(int).copy()
-  rl.unload_image(img)
+  # the screen the CPU drew the frame into (raylib_nb), rows bottom-up
+  scr = rl.cpu.screen()
+  k = scr.shape[1] // W
+  arr = scr[::-1, :, :3][::k, ::k].astype(int).copy()
+  assert arr.shape[:2] == (H, W), arr.shape
   return arr
 
 
@@ -304,11 +312,12 @@ def unstock(saved):
 
 def frame_once(view):
   reset_calls()
+  # one UI frame, as ui_state.update() steps the SubMaster's: since sync1207 the status colours (the ball, the wheel)
+  # fade by it (mici status.StatusFade, commaai #39336) and would stay transparent on a frame that never moves
+  sm.frame += 1
   rl.begin_drawing()
-  rl.begin_texture_mode(rt)
   rl.clear_background(rl.BLACK)
   view.render(rect)
-  rl.end_texture_mode()
   rl.end_drawing()
 
 
@@ -421,15 +430,15 @@ def diff_box(a, b):
   return [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())] if len(xs) else None
 
 
-TIMER = (300, 10, 470, 62)   # the stop timer, in the corner
-TOP_RIGHT = (200, 0, 476, 110)
+TIMER = (CONTENT_R - 176, 10, CONTENT_R - 6, 62)   # the stop timer, in the corner
+TOP_RIGHT = (200, 0, CONTENT_R, 110)
 TOP_LEFT = (0, 0, 200, 140)
 BANNER = (8, 6, 200, 72)
 LOWER = (100, 110, 400, 150)
-STRIP = 476                  # the confidence ball's strip: x 476..536
-RAIL = (477, 4, 536, 80)     # the rail's item: a 48 px glyph from y 6, figures to y 76
-BALL_HIGH = (476, 0, 536, 89)
-BALL_LOW = (476, 89, 536, 140)
+STRIP = CONTENT_R                 # the confidence ball's strip: x 464..536, the side panel
+RAIL = (STRIP + 1, 4, 536, 80)    # the rail's item: a 48 px glyph from y 6, figures to y 76
+BALL_HIGH = (STRIP, 0, 536, 89)   # the ball (radius 16, 10 from the top) where the model is confident...
+BALL_LOW = (STRIP, 89, 536, 140)  # ... and held under the rail's item (its center at hud_rail.BALL_FLOOR, 106)
 MAX_BOX = (0, 0, 170, 140)
 
 
@@ -443,7 +452,7 @@ def stop_gap(arr):
   orange = (p[..., 0] > 80) & (p[..., 1] < p[..., 0] * 0.6) & (p[..., 1] > p[..., 0] * 0.2) & (p[..., 2] < 40)
   cols = np.nonzero(orange.any(axis=0))[0]
   right = int(cols.max()) if len(cols) else -1
-  q = arr[8:64, right + 1:476]
+  q = arr[8:64, right + 1:CONTENT_R]
   white = (q[..., 0] > 200) & (q[..., 1] > 200) & (q[..., 2] > 200)
   wc = np.nonzero(white.any(axis=0))[0]
   return right, (int(wc.min()) + right + 1 if len(wc) else -1)
@@ -535,9 +544,22 @@ out["approach_while_max"] = {"calls": early_calls, "vs_stock": same(early, rende
 # compact alerts: each against the same scene with no alert at all - what the alert adds, and where
 def cluster_left(arr):
   """The left edge of what the cluster drew in its top rows (anything brighter than its shadows), right of x 200."""
-  p = arr[6:66, 200:476]
+  p = arr[6:66, 200:CONTENT_R]
   cols = np.nonzero((p.max(axis=2) > 40).any(axis=0))[0]
-  return int(cols.min()) + 200 if len(cols) else 476
+  return int(cols.min()) + 200 if len(cols) else CONTENT_R
+
+
+# sync1207: the wheel, bottom of the left column on the Elesys layout (D8 (a)): upstream colours it for the alert itself
+# (orange on a steerRequired / non-normal alert while engaged, commaai #39441) - not the compact banner's doing, so each
+# alert image keeps the no-alert wheel for the comparisons below
+WHEEL = (0, 170, 92, 240)
+
+
+def unwheel(arr, ref):
+  x0, y0, x1, y1 = WHEEL
+  out = arr.copy()
+  out[y0:y1, x0:x1] = ref[y0:y1, x0:x1]
+  return out
 
 
 compact = {}
@@ -547,7 +569,7 @@ for name in ("confirm_compact", "confirm_compact_plus", "confirm_compact_offset"
   scene(**kw)
   stopped = kw.get("standstill", False)
   base = render(f"{name}_noalert_on", PARAMS.get(name, ON), **(dict(jump_at=10, jump=30.0) if stopped else {}))
-  img, cl = images[name], cluster_left(base)
+  img, cl = unwheel(images[name], base), cluster_left(base)
   ys, xs = np.nonzero(np.abs(img - base).max(axis=2) > 0)
   left = xs < cl
   compact[name] = {"px": same(img, base), "box": diff_box(img, base), "cluster_left": cl,
@@ -556,7 +578,7 @@ for name in ("confirm_compact", "confirm_compact_plus", "confirm_compact_offset"
                    "cluster_px": int((~left).sum()),
                    "banner_red": count(img, (0, 0, cl, 160), "red"), "banner_green": count(img, (0, 0, cl, 160), "green"),
                    "banner_white": count(img, (0, 0, cl, 160), "white"), "calls": out[name]["calls"],
-                   "lower_white": count(img, (0, 100, 476, 240), "white")}
+                   "lower_white": count(img, (0, 100, CONTENT_R, 240), "white")}
 out["compact"] = compact
 
 # the full-screen versions: each group's own setting off draws its alert exactly as stock
@@ -660,7 +682,9 @@ steps = [(CONF, 60, "seq_changed_1_confirm_on"), (CHANGED50, 1, "seq_changed_2_f
 a = run(ON, steps)
 a_calls = list(phase_calls)
 b = run(ON, [(CONF_NONE, 60, "seq_changed_ref_1_on")] + steps[1:])
-seq["changed"] = {"calls": a_calls, "end_vs_ref": same(a[2], b[2]), "max_white": count(a[2], MAX_BOX, "white")}
+# (within one level: since sync1207 the stock MAX number has upstream's drop shadow (commaai #39554), whose alpha is
+# int(255 * the MAX's fade) - the card hands MAX over at full, and the drive's own fade is a level short of full)
+seq["changed"] = {"calls": a_calls, "end_vs_ref": over1(a[2], b[2]), "max_white": count(a[2], MAX_BOX, "white")}
 
 
 def critical_after(n, tag):
@@ -724,6 +748,7 @@ def grace(gap, alert):
   a_calls = list(phase_calls)
   b = run(ON, [(CONF_TIMEOUT, 60, "seq_grace_ref_0_on")] + steps)
   return {"calls": a_calls, "px": [same(x, y) for x, y in zip(a[1:], b[1:], strict=True)],
+          "px_end": over1(a[3], b[3]),   # (within one level, as seq["changed"]: the MAX's shadow)
           "max_white": count(a[3], MAX_BOX, "white")}
 
 
@@ -896,7 +921,7 @@ out["rail_seq"] = {"strip_vs_stock": [strip_diff(a, b) for a, b in zip(seq_on, s
 
 # FORK(CLOSE-FOLLOW): close follow's mark at the strip's foot - with the planned stop up (it stays where it is), cruising
 # behind a car, in shadow (nothing), with its setting off (nothing), and its fade in and out
-CF_FOOT = (476, 180, 536, 240)
+CF_FOOT = (STRIP, 180, 536, 240)
 cf_r = {}
 for name, base, cf, prm in (("stop", "rail_stop", (True, True), ON), ("cruise", "cruise_slow", (True, True), ON),
                             ("shadow", "rail_stop", (False, False), ON), ("live_not_tightening", "rail_stop", (True, False), ON),
@@ -1079,6 +1104,16 @@ ui_state.speed_limit_mode = 1
 armed_r["words"] = words
 out["armed"] = armed_r
 
+# sync1207 D8 (a) and D9 on this car: the side panel on the right (the camera view x 0..464) and no lane-wide stop bar
+scene(**states["rail_stop"])
+view = AugmentedRoadView()
+view.set_rect(rect)
+frame_once(view)
+cr = view._content_rect
+out["layout"] = {"content": [cr.x, cr.y, cr.width, cr.height], "panel_right": view._panel_on_right(),
+                 "stop_bar_hidden": view._model_renderer._stop_bar_hidden()}
+view.close()
+
 print("RESULT " + json.dumps(out), flush=True)
 '''
 
@@ -1130,7 +1165,7 @@ class TestHudRender(OpenpilotTestCase):
     r = self.r["stopped_no_alert"]
     assert r["timer_white"] > 150 and r["stock_timer_white"] == 0, r
     x0, y0, x1, y1 = r["on_diff_box"]
-    assert x0 >= 300 and x1 <= 466 and y0 >= 8 and y1 <= 64, f"the corner, nothing else: {r['on_diff_box']}"
+    assert x0 >= STRIP_X - 176 and x1 <= STRIP_X - 10 and y0 >= 8 and y1 <= 64, f"the corner, nothing else: {r['on_diff_box']}"
     assert r["timer_red"] == 0 and r["topleft_white"] == 0, "no sign beside it, nothing top left"
 
   # ----------------------------------------------------------------------------------------- the coming limit
@@ -1192,7 +1227,7 @@ class TestHudRender(OpenpilotTestCase):
     assert after["approach"] == 0 and after["top_icons"] and s["max_white"] > 2000, s
 
   def test_the_hold_ends(self):
-    announce, at, held, gone = self.r["seq"]["hold"]["calls"]
+    announce, _at, held, gone = self.r["seq"]["hold"]["calls"]
     assert announce["approach"] == 1 and held["approach"] == 1 and held["approach_args"][2] == "now"
     assert gone["approach"] == 0 and not gone["top_icons"], "never held past APPROACH_HOLD_S"
 
@@ -1254,7 +1289,7 @@ class TestHudRender(OpenpilotTestCase):
       assert c["box"] == 1 and c["box_text"] == "press - to set 110" and c["box_note"] == "limit 100 +10", f"{name}: {w}"
       x1 = c["box_rect"][2]
       if name.startswith("moving"):
-        assert w["timer_left"] is None and c["max_right"] == 476 - 40 and x1 <= c["max_right"] + 0.5, f"{name}: {w}"
+        assert w["timer_left"] is None and c["max_right"] == STRIP_X - 40 and x1 <= c["max_right"] + 0.5, f"{name}: {w}"
       else:
         assert w["timer_left"] is not None and abs(c["max_right"] - (w["timer_left"] - 14)) < 0.1, f"{name}: {w}"
         assert x1 <= c["max_right"] + 0.5, f"{name}: the card stops 14 px short of the timer: {w}"
@@ -1283,16 +1318,16 @@ class TestHudRender(OpenpilotTestCase):
     x0, y0, x1, y1 = c["banner"]
     assert x0 >= 8 and y0 >= 6 and y1 <= bottom, f"top left: {c}"
     assert x1 < c["cluster_left"] - 10, f"and short of the cluster: {c}"
-    bx0, by0, bx1, by1 = c["box"]
+    *_, by1 = c["box"]
     assert by1 <= max(bottom, 66), f"nothing drawn below the banner and the cluster's top row: the road stays clear {c}"
 
   def assert_box(self, c):
     """The compact confirm as the card in the MAX number's place - and no banner."""
     assert c["calls"]["box"] == 1 and c["calls"]["banner"] == 0, f"the card, not the banner: {c}"
     assert c["calls"]["top_icons"], f"a top icon, as the stock MAX number is: {c}"
-    x0, y0, x1, y1 = c["calls"]["box_rect"]
+    x0, y0, _, y1 = c["calls"]["box_rect"]
     assert x0 >= 8 and y0 >= 6 and y1 <= 160, f"top left, clear of the wheel (y 176): {c}"
-    bx0, by0, bx1, by1 = c["box"]
+    *_, by1 = c["box"]
     assert by1 <= 160, f"nothing drawn below the card: the road stays clear {c}"
     assert c["cluster_px"] == 0, f"nothing top right: {c}"
 
@@ -1315,7 +1350,7 @@ class TestHudRender(OpenpilotTestCase):
     assert off["calls"]["box_rect"][2] < 300, "and stays in the top left"
     plus_minus, plus_off = self.r["styles"]["confirm_compact"], self.r["styles"]["confirm_compact_offset"]
     assert plus_off["box_note"] == "limit 50 +5" and plus_off["box_rect"][2] > plus_minus["box_rect"][2] + 80, plus_off
-    assert plus_off["box_rect"][2] < 476 - 20, "stock-plus: the row is longer by the note, and stays on the road"
+    assert plus_off["box_rect"][2] < STRIP_X - 20, "stock-plus: the row is longer by the note, and stays on the road"
 
   def test_the_target_is_the_stock_max_number(self):
     # stock-plus: the confirm's number IS the stock MAX number (the split card's lands there: test_the_card_turns_into_max)
@@ -1352,7 +1387,7 @@ class TestHudRender(OpenpilotTestCase):
     march = [k for k, p in enumerate(a["phase"]) if p]
     assert march and march[0] <= end + 6 and march == list(range(march[0], len(a["lit"]))), f"then the dashes march: {a}"
     phases = [a["phase"][k] for k in march]
-    assert all(q > p for p, q in zip(phases, phases[1:], strict=False)), f"clockwise, on and on: {a['phase']}"
+    assert all(q > p for p, q in itertools.pairwise(phases)), f"clockwise, on and on: {a['phase']}"
 
   def test_the_stock_plus_outline_flashes_twice_then_breathes(self):
     a = self.r["anim_d1"]
@@ -1447,7 +1482,7 @@ class TestHudRender(OpenpilotTestCase):
         # inside the fade: the card, still up, turns into MAX - or, faded under half, fades out under it
         assert timeout["box"] == 1 and first["box"] + first["done"] == 1 and first["top_icons"], f"{name}: {g}"
       assert after["box"] == 0 and after["done"] == 0 and after["top_icons"], f"{name}: {g}"
-      assert g["px"][2] == 0 and g["max_white"] > 2000, f"{name}: then exactly the stock solid MAX number {g}"
+      assert g["px_end"] == 0 and g["max_white"] > 2000, f"{name}: then exactly the stock solid MAX number {g}"
 
   def test_the_confirms_first_frame_is_a_top_icon(self):
     before, first = self.r["seq"]["start"]["calls"]
@@ -1519,6 +1554,12 @@ class TestHudRender(OpenpilotTestCase):
     assert g["fallback_id"] == g["software_id"] != 0, "a pointer in its place: the old icon, and the UI keeps going"
 
   # ----------------------------------------------------------------------------------------- the right rail
+  def test_the_elesys_layout(self):
+    # sync1207 D8 (a): the side panel stays on the right, the camera view x 0..464; D9: upstream's lane-wide stop bar is
+    # not drawn, the planned stop is the rail's
+    lay = self.r["layout"]
+    assert lay["panel_right"] and lay["content"] == [0.0, 0.0, float(STRIP_X), 240.0] and lay["stop_bar_hidden"], lay
+
   def test_the_rail_draws_only_in_the_strip_and_only_with_an_item(self):
     for name, r in self.r.items():
       if not isinstance(r, dict) or not isinstance(r.get("strip_vs_stock"), int):
@@ -1528,7 +1569,7 @@ class TestHudRender(OpenpilotTestCase):
       else:
         assert r["strip_vs_stock"] == 0, f"{name}: nothing for the rail, the stock strip - {r['strip_vs_stock']} px differ"
     for name in ("rail_stop", "rail_curve"):
-      x0, y0, x1, y1 = self.r[name]["on_diff_box"]
+      _, _, x1, _ = self.r[name]["on_diff_box"]
       assert x1 >= STRIP_X, f"{name}: the rail is in the strip"
 
   def test_a_planned_stop_openpilot_is_driving_is_white(self):
@@ -1570,7 +1611,7 @@ class TestHudRender(OpenpilotTestCase):
     for name in ("stop", "cruise"):
       r = c[name]
       assert r["foot_lit"] > 60, f"{name}: the two-car mark drawn at the strip's foot {r}"
-      x0, y0, x1, y1 = r["box"]
+      x0, y0, _, _ = r["box"]
       assert x0 >= STRIP_X and y0 >= 180, f"{name}: only at the strip's foot {r}"
       assert r["rail_vs_ref"] == 0 and r["ball_vs_ref"] == 0, f"{name}: the item and the ball where they were {r}"
     for name in ("shadow", "live_not_tightening", "setting_off"):

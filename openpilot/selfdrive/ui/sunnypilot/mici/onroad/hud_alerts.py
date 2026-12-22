@@ -39,7 +39,7 @@ augmented_road_view.py, and with the settings off those lines fall through to th
 import math
 from dataclasses import dataclass
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (StandstillBanner, pending_limit, target_speed,
@@ -57,6 +57,13 @@ BANNER_MAX_W = 300     # ... and is never wider than this (no timer drawn: about
 
 # one decision for the cluster and the alert renderer
 standstill_banner = StandstillBanner()
+
+
+def started_frame() -> int:
+  """The SubMaster frame this drive started on, which the HUD's freshness rules take (hud_model.received / fresh).
+  sync1207: ui_state keeps it private since commaai #39385 (the public name is gone - reading it raises), for its own
+  received_since_started(); the HUD keeps its own rule (received at or after the start), so it reads it here."""
+  return ui_state._started_frame
 
 
 class ClusterEdge:
@@ -219,7 +226,7 @@ def _draw_confirm(ar, alert, s, x: float, y: float, color: rl.Color, alpha: floa
 def draw_compact_standstill(ar, alert) -> bool:
   """Called by AlertRenderer._render with the alert it is about to draw. Draws the banner and returns True, or returns
   False and the stock full-screen drawing runs."""
-  if not standstill_banner.compact(alert, hud_settings.get(), ui_state.sm, ui_state.started_frame, rl.get_time()):
+  if not standstill_banner.compact(alert, hud_settings.get(), ui_state.sm, started_frame(), rl.get_time()):
     return False
   from openpilot.selfdrive.ui.mici.onroad.alert_renderer import ALERT_COLORS, AlertStatus
   color = ALERT_COLORS.get(alert.status, ALERT_COLORS[AlertStatus.normal])

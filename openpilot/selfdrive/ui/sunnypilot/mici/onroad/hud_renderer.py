@@ -21,7 +21,7 @@ from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (Approach, A
                                                                      CARD_PENDING, CARD_DONE, CARD_DONE_S, CONFIRM_EVENT,
                                                                      NOW_HALO_S)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import hud_settings, STYLE_SPLIT, STYLE_STOCK_PLUS  # FORK(HUD)
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import BlockTurnIntent, LaneBlockTile  # FORK(HUD)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockTile  # FORK(HUD)
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 
@@ -69,10 +69,8 @@ class HudRendererSP(HudRenderer):
     # FORK(SPEED-LIMIT): sla-flash - a press at 'now' held by the planner (assist.armedLimit): the card is drawn from it
     self._armed_t0: float | None = None     # its first frame armed: the number's flash runs from it (arm_flash)
     self._armed_shown: tuple | None = None  # (limit, target) of the last armed card: what fades out once the arm drops
-    # FORK(HUD): a refused lane change as a tile on the blinker side (hud_lane_block.py); the wheel's turn-intent arrow
-    # stays up under it
+    # FORK(HUD): a refused lane change as a tile on the blinker side (hud_lane_block.py)
     self._lane_block = LaneBlockTile()
-    self._turn_intent = BlockTurnIntent(self._lane_block)
     # FORK(NSW-CAMERAS): the camera ahead (hud_model.CameraState), right of the card in MAX's place
     self._camera = CameraState()
     self._camera_alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -83,8 +81,10 @@ class HudRendererSP(HudRenderer):
     self._sp_engaged: bool = False
     # FORK(CLOSE-FOLLOW): sync1207 D10 - selfdriveStateSP.closeFollowOneBar as last seen this drive (None: not yet)
     self._one_bar_seen: bool | None = None
+    self._drawn_top_icons: bool | None = None  # FORK(HUD): this frame's drawing_top_icons() once it is drawn (None: not yet)
 
   def _update_state(self) -> None:
+    self._drawn_top_icons = None  # FORK(HUD): a new frame
     super()._update_state()
     self._update_one_bar()  # FORK(CLOSE-FOLLOW)
     self.blind_spot_indicators.update()
@@ -92,7 +92,7 @@ class HudRendererSP(HudRenderer):
     # the alert renderer stops asking once there is no alert (hud_model.StandstillBanner)
     if self.alert_renderer is not None:
       hud_alerts.standstill_banner.observe(self._frame_alert()[0])
-    self._lane_block_now()  # FORK(HUD): before the wheel's turn-intent arrow asks
+    self._lane_block_now()  # FORK(HUD): this frame's tile, before the face and the MAX number's gate ask
 
     sp_engaged = ui_state.engaged
     if sp_engaged != self._sp_engaged:
@@ -105,17 +105,19 @@ class HudRendererSP(HudRenderer):
     self._draw_pending_max(rect)  # FORK(HUD)
     self._draw_approach(rect)  # FORK(HUD)
     self._draw_camera(rect)  # FORK(NSW-CAMERAS): after the cards, right of whichever was drawn
+    self._drawn_top_icons = self.drawing_top_icons()  # FORK(HUD): the frame's answer, before the tile's render ends it
     self._lane_block.render(rect)  # FORK(HUD): over the top-left items, which make way for it
     self.blind_spot_indicators.render(rect)
     hud_alerts.frame_alert.clear()  # FORK(HUD): the last to ask this frame
 
-  def _has_blind_spot_detected(self) -> bool:
-
-    return self.blind_spot_indicators.detected
-
   # FORK(HUD): the confirm's card, the coming limit, the confirm's end and a left lane-block tile count as top icons, as
   # the stock MAX number does: the driver-monitoring face makes way for them
   def drawing_top_icons(self) -> bool:
+    # Asked again once the frame is drawn - since sync1207 by the road view's left column, which the Elesys Accord's
+    # panel on the right (D8 (a)) uses - it is the frame's answer: a second ask would step the lane-block tile again and
+    # look the alert up again, and the next frame would start from that (a frame late).
+    if self._drawn_top_icons is not None:
+      return self._drawn_top_icons
     return (super().drawing_top_icons() or self._box_top_icon() or self._approach_top_icon() or self._lane_block_left()
             or self._done_t0 is not None)
 
@@ -146,6 +148,12 @@ class HudRendererSP(HudRenderer):
       finally:
         self._personality = personality
 
+  def _max_place_alpha(self) -> float:  # FORK(HUD)
+    """How strongly the stock HUD holds the MAX number's place: the MAX number, or upstream's driving-personality popup,
+    which since sync1207 is drawn there in its stead (D10). The cards give way to either and cross-fade with it. The
+    popup only while there is a set speed: upstream draws it, and steps its fade, only then."""
+    return max(self._set_speed_alpha_filter.x, self._personality_alpha_filter.x if self.is_cruise_set else 0.0)
+
   def _current_text(self) -> str:  # FORK(HUD)
     """The set speed as the stock MAX number shows it (HudRenderer._draw_set_speed) - and only while it would show it:
     the stock MAX is never drawn while openpilot is not engaged, and on this non-PCM car the set speed keeps its last
@@ -172,7 +180,7 @@ class HudRendererSP(HudRenderer):
   def _lane_block_now(self) -> LaneBlockTile:
     """This frame's tile, decided once a frame - by whoever asks first: the face, the MAX number's gate or the render."""
     alert, out = self._frame_alert() if self.alert_renderer is not None else (None, False)
-    self._lane_block.update(ui_state.sm, hud_settings.get().lane_block, alert, rl.get_time(), ui_state.started_frame, out)
+    self._lane_block.update(ui_state.sm, hud_settings.get().lane_block, alert, rl.get_time(), hud_alerts.started_frame(), out)
     return self._lane_block
 
   def _lane_block_left(self) -> bool:  # FORK(HUD)
@@ -181,6 +189,7 @@ class HudRendererSP(HudRenderer):
     return self._lane_block_now().covers_left()
 
   def set_can_draw_top_icons(self, can_draw_top_icons: bool):  # FORK(HUD)
+    self._drawn_top_icons = None  # the road view sets this before the HUD draws: a new frame
     super().set_can_draw_top_icons(can_draw_top_icons and not self._lane_block_left())
 
   def _frame_alert(self) -> tuple:  # FORK(HUD)
@@ -244,9 +253,9 @@ class HudRendererSP(HudRenderer):
     self._pending_t = now
     self._pending_had, self._pending_out = item is not None, out
     # the stock MAX number fading out as the box comes, or in as it goes: one or the other, never both at full
-    alpha = self._pending_alpha.x * (1.0 - self._set_speed_alpha_filter.x)
+    alpha = self._pending_alpha.x * (1.0 - self._max_place_alpha())
     if item is not None and self._grow_t0 is not None and now - self._grow_t0 < CARD_GROW_S:
-      alpha = max(alpha, self._grow_alpha * (1.0 - self._set_speed_alpha_filter.x))   # no dip at the hand-over
+      alpha = max(alpha, self._grow_alpha * (1.0 - self._max_place_alpha()))   # no dip at the hand-over
     if self._lane_block_left():  # FORK(HUD): the lane-block tile has the top left; the box comes back after it
       alpha = 0.0
     self._card_alpha = alpha if self._pending is not None and alpha >= 1e-2 else 0.0
@@ -319,11 +328,14 @@ class HudRendererSP(HudRenderer):
       self._pending, self._pending_t0, self._grow_t0 = None, None, None
       self._pending_alpha.x = 0.0
       self._set_speed_alpha_filter.x = 1.0
+      # sync1207: upstream's drawing_top_icons() reads this frame's _set_speed_alpha (commaai #39554), which the stock
+      # _draw_set_speed sets - skipped on this frame, the card drew MAX: the landed MAX is the top icon from this frame
+      self._set_speed_alpha = 1.0
     return True
 
   def _plan_assist(self):  # FORK(SPEED-LIMIT): sla-flash
     """longitudinalPlanSP's Speed Limit Assist while the plan is this drive's and still arriving, else None."""
-    if not fresh(ui_state.sm, 'longitudinalPlanSP', ui_state.started_frame):
+    if not fresh(ui_state.sm, 'longitudinalPlanSP', hud_alerts.started_frame()):
       return None
     return ui_state.sm['longitudinalPlanSP'].speedLimit.assist
 
@@ -349,7 +361,7 @@ class HudRendererSP(HudRenderer):
 
   # FORK(HUD): the coming limit (round 5)
   def _approach_now(self):
-    return self._approach.update(ui_state.sm, hud_settings.get(), started_frame=ui_state.started_frame,
+    return self._approach.update(ui_state.sm, hud_settings.get(), started_frame=hud_alerts.started_frame(),
                                  now=rl.get_time(), is_metric=ui_state.is_metric,
                                  speed_limit_mode_on=ui_state.speed_limit_mode != 0)
 
@@ -368,7 +380,7 @@ class HudRendererSP(HudRenderer):
     # coming limit comes as soon as MAX has gone - route 10f t 187.8-190.2, the 70 kept back with the place empty)
     if self._pending is not None:
       return APPROACH_CUT
-    return APPROACH_MAX if self._set_speed_alpha_filter.x > 1e-2 else APPROACH_FREE
+    return APPROACH_MAX if self._max_place_alpha() > 1e-2 else APPROACH_FREE
 
   def _approach_top_icon(self) -> bool:  # FORK(HUD)
     """A top icon from the frame it is first drawn (the face asks before the HUD draws), and while it fades out under
@@ -412,7 +424,7 @@ class HudRendererSP(HudRenderer):
         self._approach_shown = ap
     shown = self._approach_shown
     # the stock MAX number fading in as it goes: one or the other, never both at full
-    alpha = self._approach_alpha.x * (1.0 - self._set_speed_alpha_filter.x)
+    alpha = self._approach_alpha.x * (1.0 - self._max_place_alpha())
     if shown is None or alpha < 1e-2:
       self._approach_t0 = self._now_t0 = None
       self._armed_shown = None
@@ -449,7 +461,7 @@ class HudRendererSP(HudRenderer):
     driver-monitoring face, top left, is never in its way."""
     self.camera_rect = None
     s = hud_settings.get()
-    cam = self._camera.update(ui_state.sm, s, started_frame=ui_state.started_frame, now=rl.get_time())
+    cam = self._camera.update(ui_state.sm, s, started_frame=hud_alerts.started_frame(), now=rl.get_time())
     now = rl.get_time()
     alert = self._frame_alert()[0] if self.alert_renderer is not None else None
     blocked = alert is not None and not (hud_alerts.frees_top_icons(alert) or hud_alerts.box_alert(alert, s))
@@ -477,7 +489,7 @@ class HudRendererSP(HudRenderer):
     """The armed limit's chevron: lower than the limit in force (the resolver's map limit), or - with none - its set
     speed under the one held now."""
     conv = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
-    in_force = resolver_map_limit(ui_state.sm, ui_state.started_frame, conv)
+    in_force = resolver_map_limit(ui_state.sm, hud_alerts.started_frame(), conv)
     if in_force > 0:
       return limit < in_force
     held = round(self.set_speed if ui_state.is_metric else self.set_speed * KM_TO_MILE)

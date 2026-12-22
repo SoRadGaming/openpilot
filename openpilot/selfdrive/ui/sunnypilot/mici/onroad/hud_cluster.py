@@ -15,25 +15,26 @@ off, in the corner.
 
 WHERE IT IS DRAWN: under the alerts, and it fades out (fast) while an alert is up, and comes back only once the alert
 has finished fading out, so the two never overlap - except a compact alert (hud_alerts.py), which leaves the top right
-free: its banner stops short of the timer (it reads hud_alerts.cluster_edge, filled in here). The 60 px strip on the
-right (the confidence ball) is outside the content rect and is never painted.
+free: its banner stops short of the timer (it reads hud_alerts.cluster_edge, filled in here). The strip on the
+right (the confidence ball; SIDE_PANEL_WIDTH, 72 px since sync1207) is outside the content rect and is never painted.
 
 This widget also hands the alert renderer to the HUD renderer (HudRendererSP asks this frame's alert whether the
 confirm's box or the coming limit is up) - it is built with both, in augmented_road_view.py.
 """
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import HudFrame, build_frame, compact_kind, received, \
   COMPACT_NONE
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings, hud_settings
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import cluster_edge, frame_alert, standstill_banner
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import cluster_edge, frame_alert, standstill_banner, started_frame
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 
-# layout, device pixels from the content rect's top-right corner (the content rect is 476 wide on the comma 4)
+# layout, device pixels from the content rect's top-right corner (the content rect is 464 wide on the comma 4: 536 less
+# the 72 px side panel)
 MARGIN = 10             # the timer to the content edge
 ROW_CY = 36
 GAP = 10                # the stopwatch glyph to the digits
@@ -68,7 +69,7 @@ class HudCluster(Widget):
     """An alert is drawn this frame - including the previous one while it fades out, so the timer comes back only
     once it has gone - and it is not the compact banner."""
     alert = self._alert
-    return alert is not None and not standstill_banner.compact(alert, self.settings, ui_state.sm, ui_state.started_frame,
+    return alert is not None and not standstill_banner.compact(alert, self.settings, ui_state.sm, started_frame(),
                                                                self._now) and compact_kind(alert, self.settings) == COMPACT_NONE
 
   def _update_state(self):
@@ -77,13 +78,13 @@ class HudCluster(Widget):
     now = self._now = rl.get_time()
     # what the alert renderer will draw this frame (it renders after the cluster)
     self._alert = frame_alert.get(self._alert_renderer)[0]
-    if received(sm, 'carState', ui_state.started_frame) and sm['carState'].standstill:
+    if received(sm, 'carState', started_frame()) and sm['carState'].standstill:
       if self._stop_start is None:
         self._stop_start = now
     else:
       self._stop_start = None
     stopped_s = (now - self._stop_start) if self._stop_start is not None else None
-    self.frame = build_frame(sm, self.settings, started_frame=ui_state.started_frame, stopped_s=stopped_s)
+    self.frame = build_frame(sm, self.settings, started_frame=started_frame(), stopped_s=stopped_s)
 
   def _render(self, rect: rl.Rectangle):
     cluster_edge.reset()

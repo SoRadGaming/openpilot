@@ -4,7 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): the radar dots (radar_dots.py, push13) - HudRadarDots, off by default, on the comma 4's toggles page and in
+FORK(HUD): the radar dots (radar_dots.py, push13) - HudRadarDots, off by default, on the comma 4's driving page and in
 sunnylink Visuals > HUD; what radard made of each track (lead, second lead, held, the rest); where a track lands on the
 screen; that with the toggle off no socket is opened and nothing is laid out or drawn, and that on it lays the dots out
 again only when an input changed, and draws only what this frame laid out. The pixels, in a headless raylib child
@@ -38,7 +38,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import held_id
 
 ROOT = Path(__file__).parents[3]   # openpilot/
 PARAMS_KEYS = ROOT / "common/params_keys.h"
-TOGGLES = ROOT / "selfdrive/ui/mici/layouts/settings/toggles.py"
+TOGGLES = ROOT / "selfdrive/ui/mici/layouts/settings/driving.py"   # the comma 4's toggles page: "driving" since commaai #39338
 MODEL_RENDERER = ROOT / "selfdrive/ui/mici/onroad/model_renderer.py"
 ROAD_VIEW = ROOT / "selfdrive/ui/mici/onroad/augmented_road_view.py"
 RADARD = ROOT / "selfdrive/controls/radard.py"
@@ -55,10 +55,12 @@ FLAT = np.stack([np.linspace(0.0, 120.0, 33), np.zeros(33), np.zeros(33)], axis=
 RECT = SimpleNamespace(x=0.0, y=0.0, width=float(W), height=float(H))
 
 
-def tracks_msg(*pts, valid=True):
-  """A radarTracks message: pts as (trackId, dRel, yRel)."""
+def tracks_msg(*pts, valid=True, errors=()):
+  """A radarTracks message: pts as (trackId, dRel, yRel); errors: the RadarData.errors fields set."""
   m = messaging.new_message("radarTracks")
   m.valid = valid
+  for e in errors:
+    setattr(m.radarTracks.errors, e, True)
   out = m.radarTracks.init("points", len(pts))
   for p, (tid, d, y) in zip(out, pts, strict=True):
     p.trackId, p.dRel, p.yRel = tid, d, y
@@ -175,7 +177,7 @@ class TestRadarDotsSetting(OpenpilotTestCase):
     t[0] = 1.0
     assert r.get().radar_dots is True and r.reads == 2
 
-  def test_on_the_comma_4_toggles_page(self):
+  def test_on_the_comma_4_driving_page(self):
     src = TOGGLES.read_text(encoding="utf-8")
     tree = ast.parse(src)
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "BigParamControl"]
@@ -327,7 +329,25 @@ class TestSubscription(OpenpilotTestCase):
     sock.feed(tracks_msg((1, 20.0, 0.0)))
     assert len(step(dots)) == 1, "back with the next message"
     sock.feed(tracks_msg((1, 20.0, 0.0), valid=False))
-    assert step(dots) == [], "card marked the radar message invalid (a radar error)"
+    assert step(dots) == [], "card marked the radar message invalid (a CAN error)"
+    # sync1207 (S-A27): card marks only CAN errors invalid now (commaai #39185); the radar's own errors are read here
+    for e in ("radarFault", "wrongConfig", "radarUnavailableTemporary", "canError"):
+      sock.feed(tracks_msg((1, 20.0, 0.0)))
+      assert len(step(dots)) == 1, e
+      sock.feed(tracks_msg((1, 20.0, 0.0), errors=(e,)))
+      assert step(dots) == [] and dots.dots == [], f"{e}: no dots, though card left the message valid"
+      assert step(dots) == [], f"{e}: nor on the next frame with the same message"
+    sock.feed(tracks_msg((1, 20.0, 0.0)))
+    assert len(step(dots)) == 1, "back with the next message without one"
+
+  def test_a_radar_error_is_read_once_a_message(self):
+    dots, sock, _ = dots_of(on=True)
+    sock.feed(tracks_msg((1, 20.0, 0.0), errors=("radarFault",)))
+    with mock.patch.object(RD, "radar_error", wraps=RD.radar_error) as seen, \
+         mock.patch.object(RD, "track_arrays", wraps=RD.track_arrays) as read:
+      for _ in range(5):
+        assert step(dots) == []
+      assert seen.call_count == 1 and read.call_count == 0, "once for the message; its points never read"
 
   def test_the_real_socket(self):
     # TracksSocket: what card publishes, read without waiting; nothing new keeps the last message
@@ -407,18 +427,18 @@ class TestHook(OpenpilotTestCase):
 
   def test_laid_out_after_the_path_engaged_or_not(self):
     src = MODEL_RENDERER.read_text(encoding="utf-8")
-    render = src[src.index("  def _render(self, rect"):src.index("  def _update_raw_points")]
+    render = src[src.index("  def _render(self, rect"):src.index("  def _update_lead_bars")]
     call = render.index("self.radar_dots.update(rect, self._car_space_transform, self._path.raw_points")
-    assert render.index("self._draw_path(sm)") < call, "after the path"
+    assert render.index("self._draw_path()") < call, "after the path"
     line = render[render.rindex("\n", 0, call) + 1:call]
-    assert line == "    ", "at the method's own level: not inside the DISENGAGED branch"
+    assert line == "    ", "at the method's own level: not inside the branch that draws the path only while visible"
     assert "radar_state)" in render[call:call + 200]
     assert render.count("radar_dots") == 1, "laid out once; drawn by the road view"
 
   def test_drawn_over_the_bottom_fade_under_the_alerts(self):
     # review finding 1 (push13): drawn under the fade, a track nearer than ~10-12 m was dimmed to nothing
     src = ROAD_VIEW.read_text(encoding="utf-8")
-    start = src.index("  def _render(self, _):", src.index("class AugmentedRoadView"))
+    start = src.index("  def _render(self, rect: rl.Rectangle):", src.index("class AugmentedRoadView"))
     render = src[start:src.index("  def _switch_stream_if_needed")]
     call = render.index("self._model_renderer.radar_dots.draw()")
     fade = render.index("rl.draw_texture_ex(self._fade_texture")
@@ -435,7 +455,7 @@ CHILD = r'''
 import json
 import math
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.lib.application import gui_app
 gui_app.init_window("radar-dots-test")
 print("INIT_OK", flush=True)
@@ -451,7 +471,6 @@ from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import held_id
 W, H = 536, 240
 F, CX, CY = 300.0, 268.0, 60.0
 PINHOLE = np.array([[CX, F, 0.0], [CY, 0.0, F], [1.0, 0.0, 0.0]], dtype=np.float32)
-rt = rl.load_render_texture(W, H)
 rect = rl.Rectangle(0, 0, W, H)
 
 
@@ -476,7 +495,7 @@ made = []
 settings = Settings()
 
 sm = ui_state.sm
-ui_state.started_frame = 1
+ui_state._started_frame = 1   # (private since sync1207, commaai #39385; the HUD reads it via hud_alerts)
 md = messaging.new_message("modelV2")
 xs = np.linspace(0.0, 120.0, 33).tolist()
 md.modelV2.position.x, md.modelV2.position.y, md.modelV2.position.z = xs, [0.0] * 33, [0.0] * 33
@@ -496,10 +515,11 @@ ui_state.status = UIStatus.DISENGAGED   # no path, no lane lines: on a black fra
 
 
 def grab():
-  img = rl.load_image_from_texture(rt.texture)
-  buf = rl.ffi.buffer(img.data, img.width * img.height * 4)
-  arr = np.frombuffer(buf, dtype=np.uint8).reshape(img.height, img.width, 4)[::-1, :, :3].astype(int).copy()
-  rl.unload_image(img)
+  # sync1207: the UI draws on the CPU into the screen (raylib_nb); read back after the frame, rows bottom-up
+  scr = rl.cpu.screen()
+  k = scr.shape[1] // W
+  arr = scr[::-1, :, :3][::k, ::k].astype(int).copy()
+  assert arr.shape[:2] == (H, W), arr.shape
   return arr
 
 
@@ -507,11 +527,9 @@ def frame(mr, on, bg=rl.BLACK):
   # the model renderer lays the dots out, and here (as the road view does after its fade) they are drawn
   settings.on = on
   rl.begin_drawing()
-  rl.begin_texture_mode(rt)
   rl.clear_background(bg)
   mr.render(rect)
   mr.radar_dots.draw()
-  rl.end_texture_mode()
   rl.end_drawing()
   return grab()
 
@@ -552,9 +570,13 @@ for d in dots:
 from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.system.ui.lib.application import ASSETS_DIR
 rl.get_time = lambda: 100.0   # nothing animates between the frames compared
+from opendbc.car.honda.values import HONDA_ELESYS
+from opendbc.car.structs import car
+ui_state.CP = car.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])   # the side panel on the right (D8 (a))
 ui_state.started = True
 sm.recv_frame["selfdriveState"], sm.updated["selfdriveState"] = 5, True   # selfdrived is up: no 'waiting to start' alert
-fade = rl.load_image(str(ASSETS_DIR.joinpath("icons_mici/onroad/onroad_fade.png")))
+from PIL import Image
+fade = np.asarray(Image.open(ASSETS_DIR.joinpath("icons_mici/onroad/onroad_fade.png")).convert("RGBA"))
 road_tm = messaging.new_message("radarTracks")
 for p, (tid, d, y) in zip(road_tm.radarTracks.init("points", 3), ((11, 8.0, 0.8), (12, 9.0, -0.8), (13, 30.0, 0.0)),
                           strict=True):
@@ -574,15 +596,13 @@ view._model_renderer.set_transform(np.array([[238.0, 600.0, 0.0], [150.0, 0.0, 6
 def road(on):
   road_settings.on = on
   rl.begin_drawing()
-  rl.begin_texture_mode(rt)
   rl.clear_background(rl.BLACK)
   view.render(rect)
-  rl.end_texture_mode()
   rl.end_drawing()
   return grab()
 
 
-for _ in range(30):   # let the view settle
+for _ in range(200):   # let the view settle (since sync1207 something low on the road still eased after 30 frames)
   road(False)
 road_off = road(False)
 road_on = road(True)
@@ -590,14 +610,17 @@ road_dots = [dataclasses.asdict(d) for d in view._model_renderer.radar_dots.dots
 road_off2 = road(False)
 changed = (road_on != road_off).any(axis=2) | (road_on != road_off2).any(axis=2)
 boxes = np.zeros((H, W), dtype=bool)
-rv = {"dots": road_dots, "px": {}, "inside": {}, "off_same": bool((road_off == road_off2).all())}
+off_d = (road_off != road_off2).any(axis=2)
+oy, ox = np.nonzero(off_d)
+rv = {"dots": road_dots, "px": {}, "inside": {}, "off_same": bool((road_off == road_off2).all()),
+      "off_diff": [int(off_d.sum())] + ([int(ox.min()), int(oy.min()), int(ox.max()), int(oy.max())] if len(ox) else [])}
 for d in road_dots:
   x, y, k = int(d["x"]), int(d["y"]), int(math.ceil(d["r"] + RD.RIM)) + 1
   box = (slice(max(y - k, 0), y + k + 1), slice(max(x - k, 0), x + k + 1))
   boxes[box] = True
   rv["inside"][str(d["track_id"])] = int(changed[box].sum())
   rv["px"][str(d["track_id"])] = {"center": road_on[y, x].tolist(), "ring": road_on[y, int(d["x"] + d["r"] - RD.RING / 2)].tolist(),
-                                  "fade": int(rl.get_image_color(fade, x, y).a)}
+                                  "fade": int(fade[y - int(view._content_rect.y), x - int(view._content_rect.x), 3])}
 rv["outside"] = int((changed & ~boxes).sum())
 res["road"] = rv
 print("RESULT " + json.dumps(res), flush=True)
@@ -675,6 +698,6 @@ class TestRadarDotsRender(OpenpilotTestCase):
     assert r < 60 and g > 150 and b > 200, f"a held track at 9 m: a full cyan ring {px['12']}"
     r, g, b = px["13"]["center"]
     assert r < 60 and g > 150 and b > 200, f"the second lead at 30 m: cyan {px['13']}"
-    assert rv["off_same"], "the view drew the same frame twice with the dots off"
+    assert rv["off_same"], f"the view drew the same frame twice with the dots off: {rv['off_diff']}"
     assert rv["outside"] == 0, f"on vs off: {rv['outside']} pixels changed away from the dots"
     assert all(n > 0 for n in rv["inside"].values()), rv["inside"]

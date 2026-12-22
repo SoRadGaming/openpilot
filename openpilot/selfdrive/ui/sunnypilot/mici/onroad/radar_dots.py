@@ -35,7 +35,9 @@ at most once a second). On, it reads radarTracks from its own conflated socket w
 update(0) costs ~0.1 ms a frame on a PC even with nothing new; this read ~0.2 us), takes the points out of each message
 once, projects them again only when the tracks, the leads, the model path, the camera transform or the rect changed,
 and draws two circles a dot (at most ~13 ELESYS points). Off again closes the socket. No message for STALE_S (what a
-SubMaster's alive would allow radarTracks), or a message card marked invalid (a radar error): no dots.
+SubMaster's alive would allow radarTracks), a message card marked invalid (a CAN error), or one whose errors name any
+other radar error (a radar fault, a wrong config, the radar unavailable for now): no dots. Since sync1207 card marks
+only CAN errors invalid (commaai #39185), so the rest are read here, once per message (radar_error).
 """
 import math
 import time
@@ -44,7 +46,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import messaging
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettingsReader, hud_settings
@@ -151,12 +153,20 @@ def layout(points, marks: dict[int, int], transform: np.ndarray, path: np.ndarra
   return place(*track_arrays(points), marks, transform, path, z_offset, camera_offset, rect)
 
 
+def radar_error(tracks) -> bool:
+  """Any of the radar's own errors in a radarTracks message (RadarData.errors): what made card mark it invalid
+  before commaai #39185."""
+  e = tracks.errors
+  return bool(e.canError or e.radarFault or e.wrongConfig or e.radarUnavailableTemporary)
+
+
 def draw_dot(center, r: float, mark: int) -> None:
-  rl.draw_circle_sector(center, r + RIM, 0.0, 360.0, SEGMENTS, RIM_COLOR)
+  # (a ring with no inner radius is raylib's circle sector: raylib_nb has no DrawCircleSector of its own)
+  rl.draw_ring(center, 0.0, r + RIM, 0.0, 360.0, SEGMENTS, RIM_COLOR)
   if mark == HELD:   # a ring on the dark disc: hollow
     rl.draw_ring(center, r - RING, r, 0.0, 360.0, SEGMENTS, FILL[HELD])
   else:
-    rl.draw_circle_sector(center, r, 0.0, 360.0, SEGMENTS, FILL[mark])
+    rl.draw_ring(center, 0.0, r, 0.0, 360.0, SEGMENTS, FILL[mark])
 
 
 class TracksSocket:
@@ -183,6 +193,7 @@ class RadarDots:
     self._clock = clock
     self._sock = None
     self._tracks = None              # the message track_arrays() last read
+    self._error = False              # ... and whether it named a radar error (radar_error)
     self._arrays: tuple[Any, Any, Any] = ([], None, None)
     self._inputs: tuple = ()
     self.dots: list[Dot] = []
@@ -195,6 +206,7 @@ class RadarDots:
 
   def _clear(self) -> None:
     self._tracks, self._arrays, self._inputs, self.dots, self._draw = None, ([], None, None), (), [], []
+    self._error = False
 
   def update(self, rect, transform, path, z_offset: float, camera_offset: float, radar_state) -> list[Dot]:
     self._fresh = True
@@ -213,7 +225,12 @@ class RadarDots:
         self._clear()
       return self.dots
     if sock.tracks is not self._tracks:
-      self._tracks, self._arrays = sock.tracks, track_arrays(sock.tracks.points)
+      self._tracks, self._error = sock.tracks, radar_error(sock.tracks)
+      if not self._error:   # (a message with an error is never laid out: its points are not read)
+        self._arrays = track_arrays(sock.tracks.points)
+    if self._error:   # a radar error: no dots, as when card marked the message invalid for it (sync1207, S-A27)
+      self._inputs, self.dots, self._draw = (), [], []
+      return self.dots
     # the messages, the transform and the path are new objects whenever they change: compared by identity
     inputs = (sock.tracks, radar_state, transform, path, (z_offset, camera_offset, rect.x, rect.y, rect.width, rect.height))
     if not self._inputs or any(a is not b for a, b in zip(inputs[:4], self._inputs[:4], strict=True)) or \

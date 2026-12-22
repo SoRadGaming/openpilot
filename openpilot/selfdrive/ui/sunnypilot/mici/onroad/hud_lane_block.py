@@ -19,8 +19,8 @@ this tile shows the block instead:
     DesireHelper lets come at most once in 2 s, so the flash and the chime are always a pair;
   * when the block clears and the stock 'steer left / right' or 'changing lanes' alert comes, the tile goes on the frame
     and that alert's green arrow takes the same place (never a struck-through arrow over a green one); a block that
-    clears with no alert to follow (the blinker off) fades out in 0.15 s. Meanwhile the turn-intent arrow over the wheel
-    stays up (BlockTurnIntent).
+    clears with no alert to follow (the blinker off) fades out in 0.15 s. (Until sync1207 the turn-intent arrow over the
+    wheel was kept up under it; upstream removed that arrow with the side panel's move, #39317.)
 
 Truthful only: it is drawn while modelV2 says the change is waiting (preLaneChange) and the block selfdrived acts on
 is set - carState's blind spot first, then modelDataV2SP's road edge, selfdrived's own order - never predicted. Any
@@ -33,11 +33,10 @@ face, the stock MAX number, the coming limit and the confirm's box make way whil
 """
 from dataclasses import dataclass
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.selfdrive.ui.mici.onroad.hud_renderer import TurnIntent
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw as hd
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import event_name
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -233,24 +232,3 @@ def draw_tile(x: float, y: float, side: str, word: str, alpha: float = 1.0, lit:
   size, sx = hd._fit(word, WORD_SIZE, TILE_W - 16)
   hd.text_ink(word, size, cx, y + WORD_CY, hd.a(TEXT, alpha), sx=sx, w=FontWeight.BOLD)
   return x, y, x + TILE_W, y + TILE_H
-
-
-class BlockTurnIntent(TurnIntent):
-  """The stock turn-intent arrow over the wheel, kept up while the tile's block holds the change: upstream it shows only
-  on preLaneChangeLeft/Right, which selfdrived does not raise while a block is up."""
-  def __init__(self, tile: LaneBlockTile):
-    super().__init__()
-    self._tile = tile
-
-  def _update_state(self) -> None:
-    b = self._tile.block
-    if b is None:
-      super()._update_state()
-      return
-    left = b.side == LEFT
-    if not self._pre:
-      self._turn_intent_rotation_filter.x = self.FADE_IN_ANGLE if left else -self.FADE_IN_ANGLE
-    self._pre = True
-    self._turn_intent_direction = -1 if left else 1
-    self._turn_intent_alpha_filter.update(1)
-    self._turn_intent_rotation_filter.update(0)

@@ -4,7 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): the comma 4's right rail - the top of the 60 px strip that holds the confidence ball. ONE item at a time:
+FORK(HUD): the comma 4's right rail - the top of the 72 px strip that holds the confidence ball. ONE item at a time:
 
     PLANNED STOP   an arrow down onto a stop line, and how far ahead the model's speed plan comes to a stop ('20 m').
                    White with a solid line while openpilot is driving the speed on that plan; grey with a dashed line
@@ -27,27 +27,28 @@ ball eases down out of its way (a 90 px jump in one frame read like a sudden dro
 the ball eases back. With both settings off nothing is drawn and the ball is not touched: the strip is the stock one,
 pixel for pixel.
 """
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import started_frame
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (CloseFollowCue, RailFrame, RailState, RAIL_NONE,
                                                                      RAIL_STOP)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings, hud_settings
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
 
-# layout, device pixels from the strip's top-left corner (the strip is SIDE_PANEL_WIDTH = 60 wide)
+# layout, device pixels from the strip's top-left corner (the strip is SIDE_PANEL_WIDTH = 72 wide)
 GLYPH = 48
 TOP = 6
 FIG_CAP = 18            # the figures' ink height
 FIG_GAP = 4
 FIG_MAX_W = 56
 ITEM_BOTTOM = TOP + GLYPH + FIG_GAP + FIG_CAP   # 76
-BALL_R = 24             # the stock ball's radius (mici/onroad/confidence_ball.py)
-BALL_GAP = 14           # clear space between the item and the ball's top; > 11 px, so the ball's black corner ring
-                        # (radius 35) never reaches the item either
-BALL_FLOOR = ITEM_BOTTOM + BALL_GAP + BALL_R    # 114: the ball's center is never above this while an item shows
+BALL_R = 16             # the stock ball's radius (mici/onroad/confidence_ball.py: status_dot_radius, since sync1207)
+BALL_GAP = 14           # clear space between the item and the ball's top; > 5 px, so the ball's drop shadow (its widest
+                        # disc 6 px larger and 2 px lower) never reaches the item either
+BALL_FLOOR = ITEM_BOTTOM + BALL_GAP + BALL_R    # 106: the ball's center is never above this while an item shows
 FADE_S = 0.15           # an item fades in (out) over this while the ball eases down (back up), on the UI's clock
 # FORK(CLOSE-FOLLOW): the mark at the strip's foot
 CUE_W = 34              # px: the two-car mark's width (0.9 x as tall)
@@ -82,10 +83,10 @@ class HudRail(Widget):
     self._dt = 0.0 if self._t is None else min(max(now - self._t, 0.0), 0.1)  # a stalled frame does not skip the fade
     self._t = now
     self.settings = hud_settings.get()
-    self.frame = self._state.update(ui_state.sm, self.settings, started_frame=ui_state.started_frame, now=now,
+    self.frame = self._state.update(ui_state.sm, self.settings, started_frame=started_frame(), now=now,
                                     is_metric=ui_state.is_metric)
     # FORK(CLOSE-FOLLOW)
-    self.cue_on = self._cue.update(ui_state.sm, self.settings, started_frame=ui_state.started_frame, now=now)
+    self.cue_on = self._cue.update(ui_state.sm, self.settings, started_frame=started_frame(), now=now)
 
   def _step_presence(self, shown: bool) -> float:
     """One frame of the fade; returns the eased presence, 0..1."""
