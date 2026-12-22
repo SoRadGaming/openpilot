@@ -124,6 +124,8 @@ class DesireHelper:
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
     self.prev_one_blinker = False
+    self.prev_steering_pressed = False
+    self.steering_pressed = False
     self.desire = log.Desire.none
     self.alc = AutoLaneChangeController(self)
     self.lane_turn_controller = LaneTurnController(self)
@@ -144,6 +146,13 @@ class DesireHelper:
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     below_lane_change_speed = v_ego < self.lane_change_speed_min  # FORK(HONDA_ACCORD_9G_AU): LANE_CHANGE_SPEED_FLOOR
     below_lane_change_drop_speed = v_ego < self.lane_change_speed_drop  # FORK(HONDA_ACCORD_9G_AU): its hysteresis
+
+    # only count steering presses that start after engaging
+    # FORK(LKAS-GATEWAY): steeringPressed reads False while the torque is stale (carstate_ext.py). That is unknown, not
+    # released: a wheel held through engage must not count as a new press when the torque comes back.
+    steering_pressed = self.prev_steering_pressed if driver_torque_stale else carstate.steeringPressed
+    self.steering_pressed = lateral_active and steering_pressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = steering_pressed
 
     # Lane turn controller update
     self.lane_turn_controller.update_lane_turn(blindspot_left=carstate.leftBlindspot, blindspot_right=carstate.rightBlindspot,
@@ -176,7 +185,7 @@ class DesireHelper:
         # the first frame of preLaneChange, and every lane change the other way impossible.
         # Measured on routes dd/de/df: 14 of 17 confirmations landed in a single 0.05 s
         # sample, and all 10 failures were the direction the latched sign opposed.
-        torque_applied = carstate.steeringPressed and not driver_torque_stale and \
+        torque_applied = self.steering_pressed and not driver_torque_stale and \
                          ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
                           (carstate.steeringTorque < 0 and self.lane_change_direction == LaneChangeDirection.right))
 

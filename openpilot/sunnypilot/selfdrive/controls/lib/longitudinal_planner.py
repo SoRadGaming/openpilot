@@ -8,6 +8,7 @@ import time
 
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
+from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HONDA_ACCORD_9G_AU): NoStopHold
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
@@ -17,6 +18,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.bend_ease 
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.change_hold import SpeedLimitChangeHold  # FORK(SPEED-LIMIT)
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
+from openpilot.sunnypilot.selfdrive.controls.lib.stop_hold import StopHold
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
@@ -30,6 +32,15 @@ class NoCurveSpeed:
 
   def update(self, model, roll) -> float:
     return 0.0
+
+
+class NoStopHold:
+  """FORK(HONDA_ACCORD_9G_AU): StopHold's interface with no debounce: a release is passed on in the frame it comes."""
+  should_stop = False
+
+  def update(self, should_stop: bool) -> bool:
+    self.should_stop = should_stop
+    return self.should_stop
 
 
 class LongitudinalPlannerSP:
@@ -50,6 +61,19 @@ class LongitudinalPlannerSP:
 
     self.output_v_target = 0.
     self.output_a_target = 0.
+    # FORK(HONDA_ACCORD_9G_AU): StopHold (sunnypilot #2178) keeps a stop 0.1 s past its release. Bypassed on HONDA_ELESYS
+    # so the stop release, and with it the red-light stop (e2e_stop.py, stop_gap.py, elesys_stop.py), stays exactly as it
+    # was before sync1207. To take upstream's debounce on this car, drop this condition. Every other car has it.
+    self.stop_hold = NoStopHold() if CP.carFingerprint in HONDA_ELESYS else StopHold()
+
+  # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
+  @property
+  def output_should_stop(self) -> bool:
+    return self.stop_hold.should_stop
+
+  @output_should_stop.setter
+  def output_should_stop(self, should_stop: bool) -> None:
+    self.stop_hold.update(should_stop)
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']

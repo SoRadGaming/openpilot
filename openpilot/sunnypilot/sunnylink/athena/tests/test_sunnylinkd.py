@@ -93,3 +93,10 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     sunnylinkd.params.put_bool("IsOffroad", True, block=True)
     sunnylinkd.saveParams(dict.fromkeys(keys, "MQ=="))
     assert sorted(p[0] for p in self.saved_params) == sorted(keys)
+
+  def test_toggleLogUpload_survives_session_process(self):
+    sunnylinkd.DISALLOW_LOG_UPLOAD.clear()
+    session = sunnylinkd.fork(sunnylinkd.toggleLogUpload, False)
+    session.join()
+    assert sunnylinkd.DISALLOW_LOG_UPLOAD.is_set()
+    sunnylinkd.DISALLOW_LOG_UPLOAD.clear()

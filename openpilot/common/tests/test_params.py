@@ -120,7 +120,24 @@ class TestParams(OpenpilotTestCase):
     assert b"CarParams" in keys
 
   def test_params_all_keys_by_flag(self):
-    # FORK(UPSTREAM-FIX): the by-flag path returned dangling pointers, and sunnylink backup/restore decodes these keys
+    all_keys = set(self.params.all_keys())
+
+    for flag in (ParamKeyFlag.BACKUP, ParamKeyFlag.PERSISTENT, ParamKeyFlag.CLEAR_ON_MANAGER_START):
+      flagged = self.params.all_keys(flag)
+      assert len(flagged) > 0
+      assert len(flagged) == len(set(flagged))
+      for k in flagged:
+        k.decode("utf-8")
+        assert k in all_keys
+        self.params.check_key(k)
+
+    backup_keys = set(self.params.all_keys(ParamKeyFlag.BACKUP))
+    assert b"LongitudinalPersonality" in backup_keys
+    assert b"Mads" in backup_keys
+    assert b"CarParams" not in backup_keys
+
+  def test_params_all_keys_by_flag_matches_registry(self):
+    # FORK(UPSTREAM-FIX): upstream fixed the by-flag path's dangling pointers in #2186; the exact set, against params_keys.h
     with open(PARAMS_KEYS_H) as f:
       registered = {m.group("key"): {flag.strip() for flag in m.group("flags").split("|")}
                     for m in PARAM_ENTRY_RE.finditer(f.read())}
