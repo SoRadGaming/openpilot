@@ -392,7 +392,7 @@ class MaxCard:
   kind: int
   value: int                  # the coming limit, or the set speed the confirm sets (display units)
   lower: bool | None          # lower (a down chevron, the '-' key), higher (up, '+'); None: no key
-  current: str                # the set speed now, as the stock MAX number shows it ('110'; '–' with none, or while
+  current: str                # the set speed now, as the stock MAX number shows it ('110'; an en dash with none, or while
   #                             openpilot is not engaged, when the stock MAX is not drawn at all)
   text: str = ""              # 'in 300 m', 'now', 'press - to set 100'
   note: str = ""              # 'limit 50 +5': the limit, when the target is not the limit itself

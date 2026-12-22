@@ -934,7 +934,7 @@ def _sends(CP, CP_SP, bars, frames=100):
     cc.hudControl.speedVisible = cc.hudControl.leadVisible = True
     cc.hudControl.setSpeed = 25.0
     cc.hudControl.leadDistanceBars = bars
-    _, sends = CI.CC.update(cc.as_reader(), structs.CarControlSP(), cs, i * int(1e7))  # ty: ignore[invalid-argument-type]
+    _, sends = CI.CC.update(cc.as_reader(), structs.CarControlSP(), cs, i * int(1e7))
     out.append([(m[0], bytes(m[1]), m[2]) if isinstance(m, tuple) else (m.address, bytes(m.dat), m.src) for m in sends])
   return out
 

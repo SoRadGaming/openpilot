@@ -27,6 +27,7 @@ The EPS side is pinned elsewhere, unchanged: test_eps_lkas_flasher.py, including
 import ast
 import dataclasses
 import io
+import itertools
 import os
 import random
 import re
@@ -827,7 +828,7 @@ class TestBundledBlrImage(unittest.TestCase):
   def test_bundled_blr_image_is_an_app_slot_image(self):
     d = BLR_IMAGE.read_bytes()
     assert len(d) < 120 * 1024, "check_added_large_files --maxkb=120"
-    magic, origin, _git, flags = struct.unpack("<4I", d[0x100:0x110])
+    magic, origin, _git, _flags = struct.unpack("<4I", d[0x100:0x110])
     assert magic == BLR1, f"marker is {magic:#010x}, not BLR1"
     assert origin == APP_ORIGIN, f"linked for {origin:#010x}"
     sp, pc = struct.unpack("<II", d[0:8])
@@ -865,8 +866,8 @@ class TestBlrUpdate(unittest.TestCase):
     the countdown, BEGIN, the chunks, FINISH, REBOOT, then the new image's HELLO with its commit AND its VARIANT."""
     old = make_image(variant=2, git=0x11111111, seed=2)
     new = make_image(variant=3, git=0x22222222, size=6 * 1024 + 4, seed=3)
-    mod, clock, sim = _setup(old)
-    ok, msg, phases, logs, traces = _run(mod, sim, new)
+    mod, _clock, sim = _setup(old)
+    ok, msg, phases, logs, _traces = _run(mod, sim, new)
     assert ok and msg == "22222222", msg
     assert bytes(sim.slot[:len(new)]) == new and sim.installs == 1 and sim.mode == "app"
     names = [p["p"] for i, p in enumerate(phases) if i == 0 or phases[i - 1]["p"] != p["p"]]
@@ -884,12 +885,12 @@ class TestBlrUpdate(unittest.TestCase):
   def test_pacing_is_at_most_400_data_frames_a_second(self):
     """DESIGN B.1/R5: a BLR update shares bus 0 with the EPS board, which forwards it. 2.51 ms apart at least, and
     never more than 400 in any second - here over 20 KB and its trailer, 2562 DATA frames."""
-    mod, clock, sim = _setup(make_image(git=0x1))
+    mod, _clock, sim = _setup(make_image(git=0x1))
     ok, msg, *_ = _run(mod, sim, make_image(variant=2, git=0x2, size=20 * 1024, seed=9))
     assert ok, msg
     t = _data(sim, mod)
     assert len(t) == -(-(20 * 1024 + 4 + 12) // 8), "20 KB, 0xFF to a double word and the trailer: 2562 frames"
-    assert min(b - a for a, b in zip(t, t[1:], strict=False)) >= 1.0 / 400
+    assert min(b - a for a, b in itertools.pairwise(t)) >= 1.0 / 400
     j = worst = 0
     for i in range(len(t)):                         # frames in any (t - 1 s, t]
       while t[j] <= t[i] - 1.0:
@@ -900,7 +901,7 @@ class TestBlrUpdate(unittest.TestCase):
 
   def test_a_hello_from_another_board_class_is_abort_before_enter(self):
     """Layer 3 (DESIGN 7.2): positive identification. Whatever answers 0x629 must say class 2."""
-    mod, clock, sim = _setup(make_image(git=0x1), cls=0)
+    mod, _clock, sim = _setup(make_image(git=0x1), cls=0)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and msg.startswith("wrong board answered on 0x629"), msg
     host = _host(sim, mod)
@@ -908,7 +909,7 @@ class TestBlrUpdate(unittest.TestCase):
     assert not _data(sim, mod) and sim.installs == 0
 
   def test_an_enter_ack_from_another_board_class_is_abort_before_a_byte(self):
-    mod, clock, sim = _setup(make_image(git=0x1), ack_cls=0)
+    mod, _clock, sim = _setup(make_image(git=0x1), ack_cls=0)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and "wrong board answered on 0x629: ENTER ACK byte 7 is 0" in msg, msg
     cmds = [h[0] for h in _host(sim, mod)]
@@ -919,7 +920,7 @@ class TestBlrUpdate(unittest.TestCase):
     old = make_image(git=0x1)
     for where in ("check", "baseline"):
       mod, clock, sim = _setup(old)
-      ok, msg, phases, *_ = _run(mod, sim, make_image(git=0x2), cancel_in=where)
+      ok, msg, _phases, *_ = _run(mod, sim, make_image(git=0x2), cancel_in=where)
       assert not ok and msg == mod.CANCELLED and sim.sent == [], where
     # in the countdown: ABORT, never BEGIN; the board goes back to the app it has
     mod, clock, sim = _setup(old)
@@ -947,21 +948,21 @@ class TestBlrUpdate(unittest.TestCase):
     assert ok, msg
 
   def test_the_engine_gate_is_the_eps_one(self):
-    mod, clock, sim = _setup(make_image(git=0x1), rpm=695)
+    mod, _clock, sim = _setup(make_image(git=0x1), rpm=695)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and msg == mod.ENGINE_RUNNING and sim.sent == []
-    mod, clock, sim = _setup(make_image(git=0x1))
+    mod, _clock, sim = _setup(make_image(git=0x1))
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2),
                        on_phase=lambda d, s: setattr(s, "rpm", 700) if d["p"] == "stock" and d.get("left") == 3 else None)
     cmds = [h[0] for h in _host(sim, mod)]
     assert not ok and msg == mod.ENGINE_RUNNING and mod.CMD_ABORT in cmds and mod.CMD_BEGIN not in cmds
-    mod, clock, sim = _setup(make_image(git=0x1), rpm=None)
+    mod, _clock, sim = _setup(make_image(git=0x1), rpm=None)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and msg == mod.NO_ENGINE_DATA and sim.sent == []
-    mod, clock, sim = _setup(make_image(git=0x1), ignition=False)
+    mod, _clock, sim = _setup(make_image(git=0x1), ignition=False)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and msg == mod.IGNITION_OFF and sim.sent == []
-    mod, clock, sim = _setup(make_image(git=0x1), speed=500)
+    mod, _clock, sim = _setup(make_image(git=0x1), speed=500)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and "moving" in msg and sim.sent == []
 
@@ -970,7 +971,7 @@ class TestBlrUpdate(unittest.TestCase):
     else happens: no reset, no session, the lamps keep what they had."""
     for kw, why in (({"board_moving": True}, "refused: the car is not stationary"),
                     ({"output_on": True}, "refused: lamp output is on")):
-      mod, clock, sim = _setup(make_image(git=0x1), **kw)
+      mod, _clock, sim = _setup(make_image(git=0x1), **kw)
       ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
       assert not ok and msg == why, (kw, msg)
       assert _host(sim, mod) == [KNOCK] and sim.boots == 0 and sim.mode == "app"
@@ -980,7 +981,7 @@ class TestBlrUpdate(unittest.TestCase):
     NAK 8 and closes the session. The flasher stops THERE, with the board's reason: no retry, no FINISH, no REBOOT,
     exactly two chunks of DATA, and nothing staged or installed."""
     old = make_image(git=0x33333333, seed=6)
-    mod, clock, sim = _setup(old)
+    mod, _clock, sim = _setup(old)
     mod.check_app_slot_image = lambda image, target=None: None
     ok, msg, *_ = _run(mod, sim, eps_image(size=12 * 1024))
     assert not ok and msg == "chunk 1: board refused CEND: image is not for this board", msg
@@ -996,7 +997,7 @@ class TestBlrUpdate(unittest.TestCase):
     trailer at its end and refuses it, NAK 8, the session closed. No header is written: nothing staged, nothing to
     install on the next boot, the old app kept."""
     old = make_image(git=0x44444444, seed=8)
-    mod, clock, sim = _setup(old)
+    mod, _clock, sim = _setup(old)
     mod.check_app_slot_image = lambda image, target=None: None
     cut = make_image(git=0x55555555, size=6 * 1024, seed=9)[:-40]
     ok, msg, *_ = _run(mod, sim, cut)
@@ -1011,18 +1012,18 @@ class TestBlrUpdate(unittest.TestCase):
     """Review round 1 (BOOT-2): a page a power cut left half-written reads back with an ECC error; the bootloader
     erases it on the next boot - the staging header first, which cancels a staged image - and says so in HELLO (bit
     6). The flasher logs it, and when it is why the new image is not there after the REBOOT, it says so."""
-    mod, clock, sim = _setup(make_image(git=0x1), ecc_boots={1})
-    ok, msg, phases, logs, traces = _run(mod, sim, make_image(git=0x2))
+    mod, _clock, sim = _setup(make_image(git=0x1), ecc_boots={1})
+    ok, msg, _phases, logs, _traces = _run(mod, sim, make_image(git=0x2))
     assert ok and msg == "00000002", msg
     assert any("HELLO" in x and "ECC page repaired this boot" in x for x in logs), logs
-    mod, clock, sim = _setup(make_image(git=0x1), ecc_boots={2})
+    mod, _clock, sim = _setup(make_image(git=0x1), ecc_boots={2})
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and msg == ("board reports 00000001 after installing 00000002 - its bootloader repaired a flash " +
                               "page this boot, which cancels a staged image"), msg
     assert sim.installs == 0
 
   def test_not_dual_bank(self):
-    mod, clock, sim = _setup(make_image(git=0x1), dual_bank=False)
+    mod, _clock, sim = _setup(make_image(git=0x1), dual_bank=False)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2))
     assert not ok and msg == "board refused BEGIN: board flash is not dual-bank", msg
     assert not _data(sim, mod)
@@ -1030,7 +1031,7 @@ class TestBlrUpdate(unittest.TestCase):
   def test_a_lost_data_frame_and_a_lost_ack_are_recovered(self):
     """NAK 6 (a DATA frame lost) is a chunk sent again. A lost CEND ACK is asked about once (the BLR answers that
     with NAK 1, its chunk closed), then the chunk is sent again and ACKed as already in flash."""
-    mod, clock, sim = _setup(make_image(git=0x1))
+    mod, _clock, sim = _setup(make_image(git=0x1))
     n = {"data": 0, "ack": 0}
 
     def lose_data(can_id, d):
@@ -1060,7 +1061,7 @@ class TestBlrUpdate(unittest.TestCase):
     mod, clock, sim = _setup(None, resident=True)
     img = make_image(git=0x5, seed=5)
     t0 = clock.now
-    ok, msg, phases, logs, _ = _run(mod, sim, img)
+    ok, msg, _phases, logs, _ = _run(mod, sim, img)
     assert ok and msg == "00000005", msg
     assert bytes(sim.slot[:len(img)]) == img and sim.boots == 2   # resident, then the REBOOT: no session timeout
     assert any("took the knock as ENTER" in x for x in logs), logs
@@ -1090,7 +1091,7 @@ class TestBlrUpdate(unittest.TestCase):
 
   def test_a_resident_bootloader_of_another_class_is_abort(self):
     """The ENTER ACK the knock got carries the class too: whatever answered with another is ABORTed, before INFO."""
-    mod, clock, sim = _setup(None, resident=True, ack_cls=0)
+    mod, _clock, sim = _setup(None, resident=True, ack_cls=0)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x5))
     assert not ok and msg.startswith("wrong board answered on 0x629: ENTER ACK byte 7 is 0"), msg
     assert [h[0] for h in _host(sim, mod)] == [mod.CMD_ENTER, mod.CMD_ABORT] and not _data(sim, mod)
@@ -1101,7 +1102,7 @@ class TestBlrUpdate(unittest.TestCase):
     FINISH is asked again after 4 s, inside the session; the board ACKs it again and writes nothing twice. A lost
     FINISH frame is the same silence and the same cure."""
     for lose in ("ack", "frame"):
-      mod, clock, sim = _setup(make_image(git=0x1))
+      mod, _clock, sim = _setup(make_image(git=0x1))
       n = {"lost": 0}
       if lose == "ack":
         def drop_tx(d, n=n):
@@ -1118,14 +1119,14 @@ class TestBlrUpdate(unittest.TestCase):
           return False
         sim.drop_rx = drop_rx
       img = make_image(git=0x2, seed=13)
-      ok, msg, phases, logs, _ = _run(mod, sim, img)
+      ok, msg, _phases, logs, _ = _run(mod, sim, img)
       assert ok and msg == "00000002" and n["lost"] == 1, (lose, msg)
       finishes = [t for t, a, d in sim.sent if a == mod.BLR_ID_HOST and d[0] == mod.CMD_FINISH]
       assert len(finishes) == 2 and 3.9 < finishes[1] - finishes[0] < 10.0, (lose, finishes)
       assert sim.installs == 1 and sim.boots == 2, "the knock and the REBOOT: installed by the REBOOT, no session timeout"
       assert any("FINISH again" in x for x in logs), logs
     # both lost: a failure after the second, never a third FINISH
-    mod, clock, sim = _setup(make_image(git=0x1))
+    mod, _clock, sim = _setup(make_image(git=0x1))
     sim.drop_tx = lambda d: d[0] == 0x80 and d[1] == 0x07
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2, seed=13))
     assert not ok and msg == "no ACK for FINISH within 4.0s", msg
@@ -1149,7 +1150,7 @@ class TestBlrUpdate(unittest.TestCase):
       return False
 
     sim.drop_tx = lose_first_hello
-    ok, msg, phases, logs, traces = _run(mod, sim, new)
+    ok, msg, _phases, logs, traces = _run(mod, sim, new)
     assert ok and msg == "00000002" and lost["n"] == 1, msg
     assert bytes(sim.slot[:len(new)]) == new and sim.installs == 1 and sim.mode == "app"
     assert sim.boots == 3, "the first knock (its HELLO lost, back to the app), the second, the REBOOT"
@@ -1170,7 +1171,7 @@ class TestBlrUpdate(unittest.TestCase):
     # a knock the app let pass (INIT, the model's first seconds): the second one lands
     mod, clock, sim = _setup(old)
     sim.app_since = clock.now - sim.app_init_s + mod.PRE_CAPTURE_S + 3.0   # INIT until just after the first knock
-    ok, msg, phases, logs, _ = _run(mod, sim, new)
+    ok, msg, _phases, logs, _ = _run(mod, sim, new)
     assert ok and msg == "00000002" and sim.installs == 1, msg
     assert sum("knocking once more" in x for x in logs) == 1, logs
 
@@ -1186,7 +1187,7 @@ class TestBlrUpdate(unittest.TestCase):
       return False
 
     sim.drop_tx = lose_first_enter_ack
-    ok, msg, phases, logs, _ = _run(mod, sim, new)
+    ok, msg, _phases, logs, _ = _run(mod, sim, new)
     assert ok and msg == "00000002" and lost["n"] == 1, msg
     assert not any("knocking once more" in x for x in logs), logs
     knocks = [t for t, a, d in sim.sent if a == mod.BLR_ID_HOST and d == KNOCK]
@@ -1197,7 +1198,7 @@ class TestBlrUpdate(unittest.TestCase):
     that time is the gate's own answer, and there is no second knock. The board is in its app: nothing was sent to
     its flash."""
     for what in ("engine", "ignition", "no_0x17c"):
-      mod, clock, sim = _setup(make_image(git=0x1))
+      mod, _clock, sim = _setup(make_image(git=0x1))
       sim.drop_tx = lambda d: d[0] == 0x83
 
       def change(d, s, what=what):
@@ -1229,7 +1230,7 @@ class TestBlrUpdate(unittest.TestCase):
     one this image was checked for. ABORT, before the countdown and before BEGIN - the board goes back to its app."""
     old = make_image(git=0x1)
     for kb in (96, 128, 0):
-      mod, clock, sim = _setup(old, slot_kb=kb)
+      mod, _clock, sim = _setup(old, slot_kb=kb)
       ok, msg, phases, *_ = _run(mod, sim, make_image(git=0x2))
       assert not ok and msg.startswith(f"the board reports a {kb} KB app slot, not 112 KB"), msg
       cmds = [h[0] for h in _host(sim, mod)]
@@ -1239,7 +1240,7 @@ class TestBlrUpdate(unittest.TestCase):
 
   def test_a_dry_run(self):
     old = make_image(git=0x1)
-    mod, clock, sim = _setup(old)
+    mod, _clock, sim = _setup(old)
     ok, msg, *_ = _run(mod, sim, make_image(git=0x2), dry_run=True)
     assert ok and msg == "dry run: reached the bootloader, installed 00000001, nothing written", msg
     cmds = [h[0] for h in _host(sim, mod)]
@@ -1248,7 +1249,7 @@ class TestBlrUpdate(unittest.TestCase):
   def test_the_variant_is_read_back_after_the_install(self):
     """Shadow and live built from one commit share a hash, so the commit alone cannot say the install happened. Here
     the boot copy refuses: the board comes back with the old shadow image of the same commit."""
-    mod, clock, sim = _setup(make_image(variant=2, git=0xABCDEF01, seed=2))
+    mod, _clock, sim = _setup(make_image(variant=2, git=0xABCDEF01, seed=2))
     sim.fail_copy = True
     ok, msg, *_ = _run(mod, sim, make_image(variant=3, git=0xABCDEF01, seed=3))
     assert not ok and msg == "board reports a shadow image after installing live", msg
@@ -1256,8 +1257,8 @@ class TestBlrUpdate(unittest.TestCase):
   def test_the_trace_says_what_both_boards_did(self):
     """The BLR trace: the engine gate's 0x17C, the lamp board's 0x620 and the EPS board's 0x706/0x70B, per phase; the
     BLR's own block never in the census; and the verdict on the lamps."""
-    mod, clock, sim = _setup(make_image(git=0x1))
-    ok, msg, phases, logs, traces = _run(mod, sim, make_image(git=0x2))
+    mod, _clock, sim = _setup(make_image(git=0x1))
+    ok, msg, _phases, _logs, traces = _run(mod, sim, make_image(git=0x2))
     assert ok, msg
     (s,) = traces
     assert s["verdict"] == "lamp output off throughout" and s["n"] > 0 and s["d"] > 10

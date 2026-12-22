@@ -291,7 +291,7 @@ class NowConfirm:
     a = self.coming.update(now, map_frame=map_frame, limit=limit, map_ok=map_ok, car_ok=car_ok, standstill=standstill,
                            v_ego=v_ego, ahead_valid=ahead_valid, ahead_ms=ahead_ms, ahead_dist=ahead_dist,
                            nsw_state=nsw_state, is_metric=is_metric)
-    now_limit = a.limit if is_now(a, is_metric) else 0
+    now_limit = a.limit if a is not None and is_now(a, is_metric) else 0
     self.now_limit = now_limit
 
     if self.armed:

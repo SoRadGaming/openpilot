@@ -269,7 +269,7 @@ class TestOsmAutoUpdater(unittest.TestCase):
   def test_a_submaster_error_never_raises(self):
     def boom(_timeout):
       raise RuntimeError("msgq")
-    self.sm.update = boom  # ty: ignore[invalid-assignment]
+    self.sm.update = boom
     for _ in range(3):
       self.step()
     self.assertTrue(self.up._sm_failed)
@@ -277,7 +277,7 @@ class TestOsmAutoUpdater(unittest.TestCase):
   def test_never_raises_into_mapd_manager(self):
     def boom(*_a, **_k):
       raise RuntimeError("UnknownKeyName")
-    self.params.get_bool = boom  # ty: ignore[invalid-assignment]
+    self.params.get_bool = boom
     for _ in range(3):
       self.assertFalse(self.step())
     self.assertTrue(self.up.done, "an error must stop the checks for this boot, not repeat every second")
@@ -285,7 +285,7 @@ class TestOsmAutoUpdater(unittest.TestCase):
   def test_completion_error_never_raises(self):
     def boom(*_a, **_k):
       raise RuntimeError("UnknownKeyName")
-    self.mem.get = boom  # ty: ignore[invalid-assignment]
+    self.mem.get = boom
     for _ in range(3):
       self.step()
     self.assertTrue(self.up._completion_failed)
@@ -403,11 +403,11 @@ class TestRequestGate(unittest.TestCase):
         raise RuntimeError("UnknownKeyName")
       return real_get(key)
 
-    self.params.get = boom  # ty: ignore[invalid-assignment]
+    self.params.get = boom
     self.assertTrue(self.answer())
     self.assertNotIn("OsmDbUpdatesCheck", self.params.values)
     # every later request is refused for the rest of the boot, however offroad the car is
-    self.params.get = real_get  # ty: ignore[invalid-assignment]
+    self.params.get = real_get
     self.params.values["OsmDbUpdatesCheck"] = True
     self.assertTrue(self.answer())
     self.assertNotIn("OsmDbUpdatesCheck", self.params.values)

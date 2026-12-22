@@ -214,7 +214,7 @@ class TestLaneChangeSpeedFloor(OpenpilotTestCase):
   def test_the_auto_lane_change_waits_for_the_floor_too(self):
     for kph_wait, starts in ((51.5, False), (45, False), (53, True)):
       d = Drive()
-      d.dh.alc.update_params = lambda: None  # ty: ignore[invalid-assignment]  # the test sets the mode itself
+      d.dh.alc.update_params = lambda: None  # the test sets the mode itself
       d.dh.alc.lane_change_set_timer = AutoLaneChangeMode.NUDGELESS
       d.step(53 if kph_wait == 51.5 else kph_wait).step(kph_wait, n=40)   # 2 s, well past the 0.05 s timer
       assert (d.state == STARTING) == starts, kph_wait

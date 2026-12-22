@@ -92,15 +92,15 @@ class TestCardWritesItsReport(GraceTestBase):
     cc = messaging.new_message('carControl').carControl
     cc.enabled = True
     sm = _SM({'longitudinalPlanSP': alive, 'carControl': True}, longitudinalPlanSP=_plan(-1, 50), carControl=cc)
-    c.sm = sm  # ty: ignore[invalid-assignment]
+    c.sm = sm
     self._events: list = []
 
     def ci_update(_can):
       cs = car.CarState(cruiseState={"available": True}, vEgo=60 * CV.KPH_TO_MS)
       cs.buttonEvents = list(self._events)
       return cs, structs.CarStateSP()
-    c.CI = SimpleNamespace(update=ci_update)  # ty: ignore[invalid-assignment]
-    c.RI = SimpleNamespace(update=lambda _can: None)  # ty: ignore[invalid-assignment]
+    c.CI = SimpleNamespace(update=ci_update)
+    c.RI = SimpleNamespace(update=lambda _can: None)
     mocker.patch.object(card_mod.messaging, 'drain_sock_raw', lambda *_a, **_k: [])
     return c
 

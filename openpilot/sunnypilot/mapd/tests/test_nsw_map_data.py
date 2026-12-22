@@ -322,7 +322,7 @@ class TestNswMapData(NswMapDataHarness):
 
     def boom(**_kw):
       raise ValueError("geometry")
-    md.matcher = SimpleNamespace(update=boom, reset=lambda: None)  # ty: ignore[invalid-assignment]
+    md.matcher = SimpleNamespace(update=boom, reset=lambda: None)
     for n in range(1, 4):
       lmd = self.tick(md)
       assert lmd.nswZone.state == nmd.STATE_ERROR and lmd.nswZone.errors == n

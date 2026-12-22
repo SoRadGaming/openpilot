@@ -82,8 +82,8 @@ try:  # package import (the car) or standalone by path (build_index.py self-test
   from . import school_days as _school_days
   from .index import load_index, read_meta
 except ImportError:  # loaded by path (build_index._sibling registers the siblings under these names)
-  import nsw_zones_school_days as _school_days  # type: ignore[no-redef]
-  from nsw_zones_index import load_index, read_meta  # type: ignore[no-redef]
+  import nsw_zones_school_days as _school_days  # ty: ignore[import-not-found]
+  from nsw_zones_index import load_index, read_meta  # ty: ignore[import-not-found]
 
 ATTRIBUTION = "Contains data from Transport for NSW, CC BY 4.0, modified"
 
@@ -282,8 +282,8 @@ def default_calendar(arrays=None):
   def fn(d, division=None):
     return cal.is_school_zone_day(d, division)
 
-  fn.coverage_end = _calendar_end(cal)
-  fn.coverage_first_end = min(c[1] for c in cal.coverage.values())  # the division whose coverage ends first
+  fn.coverage_end = _calendar_end(cal)  # ty: ignore[missing-attribute]
+  fn.coverage_first_end = min(c[1] for c in cal.coverage.values())  # ty: ignore[missing-attribute]  # the division whose coverage ends first
   return fn, f'{desc}, valid to {_calendar_end(cal)}'
 
 
@@ -553,7 +553,7 @@ class Matcher:
     sv, sp, ax, ay, bx, by, kx, ky = seg
     # the segment frame is centered on the ROUNDED point
     qx, qy = (lon_e6 - round(lon_e6)) * kx, (lat_e6 - round(lat_e6)) * ky
-    dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by, qx, qy)
+    dx, dy, slen, traw, _tcl, px, py, d = self._project(ax, ay, bx, by, qx, qy)
     mine = np.nonzero(sp == part)[0]
     if len(mine):
       # measure from the point ON `part` (a dead-reckoned path can run a few meters beside its line, e.g. on the
@@ -562,7 +562,7 @@ class Matcher:
       shx, shy = float(px[j]) - qx, float(py[j]) - qy
       qx, qy = float(px[j]), float(py[j])
       lat_e6, lon_e6 = lat_e6 + shy / ky, lon_e6 + shx / kx
-      dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by, qx, qy)
+      dx, dy, slen, traw, _tcl, px, py, d = self._project(ax, ay, bx, by, qx, qy)
     pv0 = L['part_v0']
     first = sv == pv0[sp]
     last = (sv + 2) == pv0[sp + 1]
@@ -809,7 +809,7 @@ class Matcher:
       return
     sv, sp, ax, ay, bx, by, kx, ky = seg
     ox, oy = (qlon - round(qlon)) * kx, (qlat - round(qlat)) * ky
-    dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by, ox, oy)
+    dx, dy, slen, _traw, _tcl, _px, _py, d = self._project(ax, ay, bx, by, ox, oy)
     sb = np.degrees(np.arctan2(dx, dy)) % 360.0
     best_cost = min((h['cost'] for h in D['hyps'] if math.isfinite(h['cost'])), default=0.0)
     covered = set()
@@ -895,7 +895,7 @@ class Matcher:
     seen = set()
     if seg is not None:
       sv, sp, ax, ay, bx, by, _, _ = seg
-      dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by)
+      dx, dy, slen, _traw, _tcl, px, py, d = self._project(ax, ay, bx, by)
       sb = np.degrees(np.arctan2(dx, dy)) % 360.0
       for i in np.argsort(d):
         if d[i] > P['dr_seed_r_m']:
@@ -1087,7 +1087,7 @@ class Matcher:
       ax, ay, bx, by = ax - ox, ay - oy, bx - ox, by - oy
       if arr is None:
         arr = math.degrees(math.atan2((end_lon - prev_lon) * kx, (end_lat - prev_lat) * ky)) % 360.0
-      dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by)
+      _dx, _dy, _slen, traw, _tcl, _px, _py, d = self._project(ax, ay, bx, by)
       dA = np.hypot(ax, ay)
       dB = np.hypot(bx, by)
       for i in range(len(sv)):
@@ -1179,7 +1179,7 @@ class Matcher:
       if seg is not None:
         sv, sp, ax, ay, bx, by, kx, ky = seg
         ox, oy = (qlon - round(qlon)) * kx, (qlat - round(qlat)) * ky
-        dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by, ox, oy)
+        dx, dy, slen, _traw, tcl, px, py, d = self._project(ax, ay, bx, by, ox, oy)
         # the walked path near here (-30 .. +ahead+30 m), in D's frame
         j0 = max(int(np.searchsorted(cum, s - 30.0)) - 1, 0)
         j1 = min(int(np.searchsorted(cum, s + ahead + 30.0)) + 1, len(cum) - 1)
@@ -1859,8 +1859,8 @@ class Matcher:
     seg = self._segments(L, clat, clon, P['ov_tol_m'] + P['ov_slack_m'])
     if seg is None:
       return []
-    sv, part, ax, ay, bx, by, _, _ = seg
-    dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by)
+    _sv, part, ax, ay, bx, by, _, _ = seg
+    dx, dy, slen, traw, _tcl, px, py, d = self._project(ax, ay, bx, by)
     slack = P['ov_slack_m'] / np.maximum(slen, 1e-6)
     within = (traw >= -slack) & (traw <= 1 + slack)
     with np.errstate(invalid='ignore', divide='ignore'):
@@ -1901,8 +1901,8 @@ class Matcher:
     seg = self._segments(B, clat, clon, d_own + 1.0)
     if seg is None:
       return False
-    sv, sp, ax, ay, bx, by, _, _ = seg
-    dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by, ox, oy)
+    _sv, sp, ax, ay, bx, by, _, _ = seg
+    dx, dy, slen, _traw, _tcl, _px, _py, d = self._project(ax, ay, bx, by, ox, oy)
     with np.errstate(invalid='ignore', divide='ignore'):
       par = np.abs(dx * ux + dy * uy) / np.maximum(slen, 1e-9) >= math.cos(math.radians(25.0))
     closer = sorted({int(q) for q in sp[(sp != own_part) & par & (d <= d_own - P['ov_other_margin_m'])]})
@@ -2364,7 +2364,7 @@ class Matcher:
       return None, 'no unique line beyond the end of the held one (nothing there)'
     sv, sp, ax, ay, bx, by, kx, ky = seg
     arr = math.degrees(math.atan2((end_lon - prev_lon) * kx, (end_lat - prev_lat) * ky)) % 360.0
-    dx, dy, slen, traw, tcl, px, py, d = self._project(ax, ay, bx, by)
+    _dx, _dy, _slen, traw, _tcl, _px, _py, d = self._project(ax, ay, bx, by)
     dA = np.hypot(ax, ay)
     dB = np.hypot(bx, by)
     opts = []  # (part, next vertex, forward?, bearing)
@@ -2418,7 +2418,7 @@ class Matcher:
     slat = np.interp(s, cum, la)
     slon = np.interp(s, cum, lo)
     # cheap prefilter: which samples fall in (or next to) an overlay grid cell
-    lat0, lon0, dla, dlo, ncol, pad = self._g
+    lat0, lon0, dla, dlo, ncol, _pad = self._g
     r = ((slat - lat0) // dla).astype(np.int64)
     c = ((slon - lon0) // dlo).astype(np.int64)
     gk = self.L['o']['grid_keys']

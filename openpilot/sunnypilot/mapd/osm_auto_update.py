@@ -327,7 +327,7 @@ class OsmAutoUpdater:
       self._offroad_since = None
     offroad_for = now_mono - self._offroad_since if self._offroad_since is not None else -1.
 
-    due, why = auto_update_due(
+    due, _why = auto_update_due(
       enabled=self.params.get_bool(AUTO_UPDATE_PARAM),
       location=self.params.get("OsmLocationName") or "",
       requested_at=parse_downloaded_date(self.params.get("OsmDownloadedDate")),

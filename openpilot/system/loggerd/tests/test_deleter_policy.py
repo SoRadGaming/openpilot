@@ -384,7 +384,7 @@ class TestRemoveDir(DeleterCase):
 
   def test_the_exit_event_stops_it(self):
     seg = self.segment(self.seg_dir, sizes=self.SIZES)
-    nbytes, files, complete = policy.remove_dir(str(seg), policy.ONROAD_FILE_PACE_S, lambda t: True)
+    _nbytes, files, complete = policy.remove_dir(str(seg), policy.ONROAD_FILE_PACE_S, lambda t: True)
     assert (files, complete) == (1, False)
     assert sorted(os.listdir(seg)) == ["ecamera.hevc", "qcamera.ts", "qlog.zst"]  # the qlog stays to the last
 
@@ -402,7 +402,7 @@ class TestRemoveDir(DeleterCase):
         (seg / "late.bin").write_bytes(b"x" * 4096)  # after the listing: rmdir finds the directory not empty
       return False
 
-    nbytes, files, complete = policy.remove_dir(str(seg), policy.ONROAD_FILE_PACE_S, wait)
+    _nbytes, files, complete = policy.remove_dir(str(seg), policy.ONROAD_FILE_PACE_S, wait)
     assert (files, complete) == (4, True)
     assert not seg.exists()
 
@@ -625,7 +625,7 @@ class TestDeleterThread(DeleterCase):
       if self.clock >= drive_at:
         self.set_onroad(True)
 
-    ev, events = self.run_thread(20, hook, grace=None)
+    _ev, events = self.run_thread(20, hook, grace=None)
     assert [e.kwargs["segment"] for e in events] == [p.name for p in done] and waiting.exists()
     self.log.exception.assert_not_called()
     (c,) = self.summaries()
@@ -658,7 +658,7 @@ class TestDeleterThread(DeleterCase):
       if n == 3:
         self.set_onroad(True)
 
-    ev, events = self.run_thread(6, hook)
+    ev, _events = self.run_thread(6, hook)
     assert ev.waits[:3] == [policy.ROUTINE_SEGMENT_PACE_S, policy.IDLE_S, policy.IDLE_S] and bookmark.exists()
     (c,) = self.summaries()
     assert c.kwargs["deleted"][policy.ROUTINE] == 1 and c.kwargs["waiting_for_upload"] is False
@@ -667,7 +667,7 @@ class TestDeleterThread(DeleterCase):
     self.set_onroad(True)
     self.free_pct = 9.2
     seg = self.segment(self.seg_format.format(0), uploaded=False)
-    ev, events = self.run_thread(1)  # the exit event, set at the first wait: inside the paced segment
+    _ev, events = self.run_thread(1)  # the exit event, set at the first wait: inside the paced segment
     (e,) = events
     assert (e.kwargs["files"], e.kwargs["complete"], e.kwargs["why"]) == (1, False, policy.CRITICAL)
     assert sorted(os.listdir(seg)) == ["qcamera.ts", "qlog.zst"]

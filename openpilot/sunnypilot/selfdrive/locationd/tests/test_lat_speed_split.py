@@ -214,7 +214,7 @@ class TestLatSpeedSplit(OpenpilotTestCase):
     for _ in range(2000):
       r = float(rng.normal(0.3, 0.2))
       c.add_ctl(0.05 - 0.4 * r + float(rng.normal(0, 0.01)), r)
-    mi, si, mr, slope = ls.ctl_stats(*c.ctl())
+    mi, _si, mr, slope = ls.ctl_stats(*c.ctl())
     self.assertAlmostEqual(mr, 0.3, delta=0.02)
     self.assertAlmostEqual(mi, 0.05 - 0.4 * mr, delta=0.01)
     self.assertAlmostEqual(slope, -0.4, delta=0.02)

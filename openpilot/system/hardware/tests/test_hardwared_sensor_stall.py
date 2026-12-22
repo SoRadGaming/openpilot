@@ -12,6 +12,7 @@ opens the other end. The receive times go through cereal's own FrequencyTracker 
 * The thermal status never falls on old readings, and does once they are new.
 """
 import contextlib
+import itertools
 import math
 import os
 import queue
@@ -125,7 +126,7 @@ class Run:
 
   def gaps(self):
     ts = self.times()
-    return [(a, b - a) for a, b in zip(ts, ts[1:], strict=False)]
+    return [(a, b - a) for a, b in itertools.pairwise(ts)]
 
 
 def run_hardware_thread(cfg: ThermalConfig, run_s: float, script, ignition: bool = True, patches=(),
@@ -315,7 +316,7 @@ class TestHardwaredSensorStall(OpenpilotTestCase):
     # battery power the worker read, loop by loop, the held reading through the stall: each loop's reading times the
     # time since the loop before
     pts = [(t, m["power"], m["uwh"]) for t, m in r.recv]
-    expect = sum(p1 * (t1 - t0) for (t0, _, _), (t1, p1, _) in zip(pts, pts[1:], strict=False)) / 3600. * 1e6
+    expect = sum(p1 * (t1 - t0) for (t0, _, _), (t1, p1, _) in itertools.pairwise(pts)) / 3600. * 1e6
     got = pts[-1][2] - pts[0][2]
     assert expect > 5000. and abs(got - expect) <= 0.1 * expect, (got, expect)
 

@@ -1051,7 +1051,7 @@ def self_test(arrays, path, n=300, seed=20260929, log=print):
     seg = m._segments(L, int(round(lat_e6)), int(round(lon_e6)), 3.0)
     near = set()
     if seg is not None:
-      sv, sp, ax, ay, bx, by, _, _ = seg
+      _sv, sp, ax, ay, bx, by, _, _ = seg
       d = m._project(ax, ay, bx, by)[-1]
       near = {int(L['part_speed'][int(sp[i])]) for i in np.nonzero(d <= 3.0)[0]}
     if r['limit_kph'] == eff or r['limit_kph'] in near:
@@ -1128,7 +1128,7 @@ def camera_arrays(arrays, rows, origin, osm_base=None, log=print):
     seg = m._segments(L, lat_e6, lon_e6, CAM_SNAP_R_M)
     cand = []
     if seg is not None:
-      sv, sp, ax, ay, bx, by, kx, ky = seg
+      _sv, sp, ax, ay, bx, by, _kx, _ky = seg
       dx, dy, slen, _, _, px, py, d = m._project(ax, ay, bx, by)
       best: dict[int, int] = {}
       for i in np.nonzero((d <= CAM_SNAP_R_M) & (slen > 0))[0]:
@@ -1165,7 +1165,7 @@ def camera_arrays(arrays, rows, origin, osm_base=None, log=print):
     if kind == cameras.KIND_SPEED:
       oseg = m._segments(O, lat_e6, lon_e6, CAM_SCHOOL_R_M)
       if oseg is not None:
-        osv, osp, oax, oay, obx, oby, _, _ = oseg
+        _osv, osp, oax, oay, obx, oby, _, _ = oseg
         sdx, sdy, oslen, _, _, _, _, od = m._project(oax, oay, obx, oby)
         for i in np.nonzero((od <= CAM_SCHOOL_R_M) & (oslen > 0))[0]:
           ob = math.degrees(math.atan2(sdx[i], sdy[i])) % 360.0

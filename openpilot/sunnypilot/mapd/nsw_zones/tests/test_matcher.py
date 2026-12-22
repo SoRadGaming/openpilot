@@ -117,7 +117,7 @@ class TestParsing(unittest.TestCase):
 
   def test_school_records_guesses_reported(self):
     gates = []
-    rows, guesses, opcal_s, opcal_e, desc = bi.build_schools(synthetic_schools(), gates, print)
+    rows, guesses, opcal_s, _opcal_e, _desc = bi.build_schools(synthetic_schools(), gates, print)
     self.assertEqual(gates, [])
     by = {r['zone_id']: r for r in rows}
     self.assertEqual(by[222]['times'], [480, 570, 870, 960])
@@ -206,11 +206,11 @@ class TestCalendarPlug(unittest.TestCase):
     later = str(int(last[:4]) + 1) + last[4:]
     doc['coverage'] = {k: {'first': v['first'], 'last': later} for k, v in doc['coverage'].items()}
     arrays = {'calendar_json': np.frombuffer(json.dumps(doc).encode(), np.uint8)}
-    fn, desc = nz.default_calendar(arrays)
+    _fn, desc = nz.default_calendar(arrays)
     self.assertTrue(('index calendar') in (desc))
     self.assertTrue((later) in (desc))
     # a broken embedded calendar is ignored, never fatal
-    fn, desc = nz.default_calendar({'calendar_json': np.frombuffer(b'{not json', np.uint8)})
+    _fn, desc = nz.default_calendar({'calendar_json': np.frombuffer(b'{not json', np.uint8)})
     self.assertTrue(('school_days.py') in (desc))
 
 

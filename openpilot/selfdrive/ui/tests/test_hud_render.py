@@ -314,7 +314,7 @@ def unstock(saved):
 
 def frame_once(view):
   reset_calls()
-  # one UI frame, as ui_state.update() steps the SubMaster's: since sync1207 the status colours (the ball, the wheel)
+  # one UI frame, as ui_state.update() steps the SubMaster's: since sync1207 the status colors (the ball, the wheel)
   # fade by it (mici status.StatusFade, commaai #39336) and would stay transparent on a frame that never moves
   sm.frame += 1
   rl.begin_drawing()
@@ -551,7 +551,7 @@ def cluster_left(arr):
   return int(cols.min()) + 200 if len(cols) else CONTENT_R
 
 
-# sync1207: the wheel, bottom of the left column on the Elesys layout (D8 (a)): upstream colours it for the alert itself
+# sync1207: the wheel, bottom of the left column on the Elesys layout (D8 (a)): upstream colors it for the alert itself
 # (orange on a steerRequired / non-normal alert while engaged, commaai #39441) - not the compact banner's doing, so each
 # alert image keeps the no-alert wheel for the comparisons below
 WHEEL = (0, 170, 92, 240)

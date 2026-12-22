@@ -613,7 +613,7 @@ struct CarStateSP @0xb86e6369214c01c8 {
     epsAck @10 :Bool;           # the EPS is acknowledging LKAS on
     # The board is inside its refusal hold -- RECOVERABLE, not a key-cycle latch. It is the
     # board's `refusing` flag (gw_active.c:1391): 60 s for an EPS error state, but only 3 s
-    # for a missing acknowledgement. retryIn == 255 is the key-cycle latch; see below.
+    # for a missing acknowledgment. retryIn == 255 is the key-cycle latch; see below.
     epsLatched @11 :Bool;
     epsErrorState @12 :UInt8;   # 4 is this EPS's refusal code
     epsFresh @13 :Bool;         # the board is hearing the EPS at all

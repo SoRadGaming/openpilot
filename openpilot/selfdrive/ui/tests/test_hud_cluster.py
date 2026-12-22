@@ -1190,7 +1190,7 @@ def pre_active_alerts():
         for mici in (True, False):
           saved, ev_sp.IS_MICI = ev_sp.IS_MICI, mici
           try:
-            out.append(ev_sp.speed_limit_pre_active_alert(cp, cs, sm, metric, 0, None))  # ty: ignore[invalid-argument-type]
+            out.append(ev_sp.speed_limit_pre_active_alert(cp, cs, sm, metric, 0, None))
           finally:
             ev_sp.IS_MICI = saved
   return out

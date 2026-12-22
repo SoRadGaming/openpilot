@@ -182,9 +182,9 @@ class TestBuilderCli(unittest.TestCase):
       self.assertEqual(bi.feature_count_gate(100, tmp)[0], ok, prev)
 
   def test_calendar_gate(self):
-    ok, cov, msg = bi.calendar_gate(__import__('datetime').date(2026, 9, 29))
+    ok, _cov, msg = bi.calendar_gate(__import__('datetime').date(2026, 9, 29))
     self.assertTrue(ok, msg)
-    ok, cov, msg = bi.calendar_gate(__import__('datetime').date(2028, 1, 20))
+    ok, _cov, msg = bi.calendar_gate(__import__('datetime').date(2028, 1, 20))
     self.assertFalse(ok)
     self.assertTrue(('update school_days.py') in (msg))
     self.assertEqual(self.main(today='2028-01-20'), 2)

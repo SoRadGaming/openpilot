@@ -183,6 +183,7 @@ def write_stored_aligned(arrays, path, align=64):
   `arrays` are DECODED arrays (load_index output)."""
   tmp = path + '.tmp'
   with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as z:
+    assert z.fp is not None
     for k in sorted(arrays):
       data = _npy_bytes(arrays[k])
       name = k + '.npy'

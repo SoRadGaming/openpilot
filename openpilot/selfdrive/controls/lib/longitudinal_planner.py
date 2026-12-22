@@ -82,7 +82,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.v_ego_stopping = STOPPING_SPEED.get(CP.carFingerprint)
     # FORK(HONDA_ACCORD_9G_AU): the red-light stop entry at STOPPING_SPEED (e2e_stop.py); None on every other car, in stock
     # ACC mode and with HondaDynamicTuningEnabled off (no soft stop), which keeps upstream's e2e stop (v_ego < 0.3) bit for bit
-    self.e2e_stop = E2EStopEntry(self.v_ego_stopping) if e2e_stop_applies(CP, CP_SP) else None
+    self.e2e_stop = E2EStopEntry(self.v_ego_stopping) if self.v_ego_stopping is not None and e2e_stop_applies(CP, CP_SP) else None
     # FORK(HONDA_ACCORD_9G_AU): the ramp-in after the driver lifts off the gas (reentry_ramp.py); None on every other
     # car and in stock ACC mode, which keeps upstream's plan bit for bit.
     self.reentry_ramp = ReentryRamp(dt) if reentry_ramp_applies(CP, CP_SP) else None

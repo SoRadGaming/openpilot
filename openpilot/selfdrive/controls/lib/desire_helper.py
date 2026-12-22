@@ -37,7 +37,7 @@ LANE_CHANGE_START_TIME = 0.5
 #
 # Counts are this car's STEER_TORQUE_SENSOR units, or the gateway's mirror of
 # the same quantity scaled to them, so the table is per fingerprint and every
-# car not in it keeps the upstream single-frame behaviour.
+# car not in it keeps the upstream single-frame behavior.
 NUDGE_FIRM = {
   "HONDA_ACCORD_9G_AU": 1500.,
 }
@@ -104,7 +104,7 @@ TURN_DESIRES = {
 
 class DesireHelper:
   def __init__(self, car_fingerprint: str = ""):
-    # None keeps the upstream behaviour: any steeringPressed in the wanted
+    # None keeps the upstream behavior: any steeringPressed in the wanted
     # direction confirms at once. See NUDGE_FIRM.
     self.nudge_firm = NUDGE_FIRM.get(car_fingerprint)
     self.nudge_frames = 0
@@ -180,7 +180,7 @@ class DesireHelper:
 
         # A latched steeringTorque cannot confirm anything. On HONDA_ELESYS the EPS stops
         # updating it while it is under LKAS control, so the reading is the driver's torque
-        # from the moment the gateway engaged and it never changes again. Honouring it makes
+        # from the moment the gateway engaged and it never changes again. Honoring it makes
         # every lane change in whichever direction that stale value happens to point fire on
         # the first frame of preLaneChange, and every lane change the other way impossible.
         # Measured on routes dd/de/df: 14 of 17 confirmations landed in a single 0.05 s

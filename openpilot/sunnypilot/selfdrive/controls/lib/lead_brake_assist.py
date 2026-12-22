@@ -74,6 +74,7 @@ customReserved13 messages, 100 of them active, every one compared. The first ver
 card on routes d5 (15-26) and 142 (10-18) against push12, longitudinalPlan, controlsState, carControl and sendcan
 identical message for message.
 """
+import itertools
 import math
 from typing import cast
 from collections import deque
@@ -429,7 +430,7 @@ class LeadBrakeAssist:
         win2 = [s for s in tr.samples if s[0] >= t - cfg.raw_win2 - 0.025]
         tr.slope2 = ls_slope([s[0] for s in win2], [s[1] for s in win2]) if len(win2) >= cfg.raw_min_samples + 2 else 0.0
       vs = [s[1] for s in tr.samples][-(cfg.raw_mono_n + 1):]
-      tr.mono = len(vs) == cfg.raw_mono_n + 1 and all(b - a <= cfg.raw_mono_dv for a, b in zip(vs[:-1], vs[1:], strict=True))
+      tr.mono = len(vs) == cfg.raw_mono_n + 1 and all(b - a <= cfg.raw_mono_dv for a, b in itertools.pairwise(vs))
       if not cfg.raw_frames:
         thr2 = cfg.raw_thr if cfg.raw_thr2 is None else cfg.raw_thr2
         under = tr.slope < cfg.raw_thr and (cfg.raw_win2 <= 0.0 or tr.slope2 < thr2)
@@ -661,6 +662,7 @@ class LeadBrakePlanner:
     """Did something change the MPC's candidate after its solve (close follow's live blend, once merged)? The planner
     computes it exactly like this from the MPC's solution, so without such a layer the two are equal bit for bit."""
     m = self._mpc_ref
+    assert m is not None  # before_mpc() has stored it
     t_idx = ModelConstants.T_IDXS[:CONTROL_N]
     own = get_accel_from_plan(np.interp(t_idx, T_IDXS, m.v_solution), np.interp(t_idx, T_IDXS, m.a_solution), t_idx,
                               action_t=action_t)

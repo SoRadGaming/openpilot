@@ -38,6 +38,7 @@ bars it is shadow, every planner output and published plan bit for bit, and the 
 Big outputs are compared with assert_same_frames(): unittest's assertEqual on two 400-frame lists builds a difflib diff
 that takes minutes, so a shadow leak would look like a hang rather than a failure.
 """
+import itertools
 import math
 import random
 from typing import Any, cast
@@ -146,7 +147,7 @@ class TestSchedule(OpenpilotTestCase):
       ts = [close_t_follow(v, t_p) for v in vs]
       for v, t in zip(vs[1:], ts[1:], strict=True):
         self.assertAlmostEqual(t, min(t_p, max(schedule_t_follow(v), t_p - cf.GAP_DEFICIT_MAX / v)), places=12)
-      self.assertTrue(all(b >= a - 1e-12 for a, b in zip(ts, ts[1:], strict=False)), "the gap only grows with speed")
+      self.assertTrue(all(b >= a - 1e-12 for a, b in itertools.pairwise(ts)), "the gap only grows with speed")
       self.assertTrue(all(t <= t_p + 1e-12 for t in ts), "never longer than the personality's")
       self.assertAlmostEqual(close_t_follow(CF_FADE_SPEED, t_p), t_p)
       self.assertAlmostEqual(close_t_follow(30., t_p), t_p)
@@ -445,7 +446,7 @@ class TestGapGuard(OpenpilotTestCase):
     self.assertEqual(g.inhibit, Inhibit.pullAway)
     np.testing.assert_allclose(outs[:10], [1. - cf.PULL_AWAY_FALL * DT_MDL * (k + 1) for k in range(10)], atol=1e-12)
     self.assertEqual(outs[-1], 0.)
-    self.assertTrue(all(b <= a for a, b in zip(outs, outs[1:], strict=False)), "never rises")
+    self.assertTrue(all(b <= a for a, b in itertools.pairwise(outs)), "never rises")
     outs = [g.update(inputs(), True, False, 1., False) for _ in range(HOLD + 2)]
     self.assertEqual(outs[:HOLD], [0.] * HOLD)
     self.assertAlmostEqual(outs[HOLD], cf.GAP_RISE * DT_MDL)

@@ -7,6 +7,7 @@ included) through a gas override and a lift-off. It checks that the published aT
 1.5 s on this car and nowhere else, that every frame outside the window is bit-identical to the planner without the
 ramp, and that an engagement, a hard-braking lead and an MPC trajectory under -2.0 get upstream's plan at once.
 """
+import itertools
 import math
 from types import SimpleNamespace
 from typing import Any, cast
@@ -66,7 +67,7 @@ class TestReentryRamp(OpenpilotTestCase):
     want = [max(-1.6, -0.2 - STEP * (k + 1)) for k in range(WINDOW + 5)]
     for k, (o, w) in enumerate(zip(out, want, strict=True)):
       self.assertAlmostEqual(o, w, places=9, msg=f"frame {k}")
-    steps = [b - a for a, b in zip(out, out[1:], strict=False)]
+    steps = [b - a for a, b in itertools.pairwise(out)]
     self.assertGreaterEqual(min(steps), -STEP - 1e-9)
 
   def test_a_driver_still_accelerating_starts_the_ramp_at_zero(self):

@@ -68,7 +68,7 @@ GATEWAY_SILENT_RESUME_FRAMES = 300
 # distribution overlap so badly that nine EPS upsets on record range from 7 to 150 counts.
 #
 # Two frames because one sample at 200 deg/s with nothing either side of it is a decode
-# glitch, not a driver. 20 ms costs nothing against a manoeuvre that sustains hundreds.
+# glitch, not a driver. 20 ms costs nothing against a maneuver that sustains hundreds.
 #
 # FORK(LKAS-GATEWAY): a setting since 2026-09-30. MadsEmergencySteerDisable (default on) turns
 # the takeover off entirely; MadsEmergencySteerRate picks the threshold from EMERGENCY_STEER_RATES.
@@ -321,7 +321,7 @@ class ModularAssistiveDrivingSystem:
 
     # EMERGENCY TAKEOVER FIRST: a fast wheel outranks everything below. See
     # EMERGENCY_STEER_RATE. MADS goes OFF here, not paused - a swerve is not something to
-    # resume out of 300 ms later, and the driver asked for stock behaviour, which is off.
+    # resume out of 300 ms later, and the driver asked for stock behavior, which is off.
     # FORK(LKAS-GATEWAY): with MadsEmergencySteerDisable off the counter never runs, so
     # `emergency` stays False and the gateway block below behaves exactly as without it.
     if self.emergency_steer_disable and abs(CS.steeringRateDeg) >= self.emergency_steer_rate:
@@ -396,7 +396,7 @@ class ModularAssistiveDrivingSystem:
                        gw.grantReason == LINBUS_REASON_DRIVER_OVERRIDE)
     # FORK(LKAS-GATEWAY): did a 0x70B frame arrive since the last MADS frame?
     gw_seq = int(gw.grantSeq) if gw is not None and gw.present else None
-    gw_fresh = gw_seq is not None and gw_seq != self._gw_grant_seq and bool(gw.grantValid)
+    gw_fresh = gw is not None and gw_seq is not None and gw_seq != self._gw_grant_seq and bool(gw.grantValid)
     self._gw_grant_seq = gw_seq
     self._gw_silent = 0 if gw_fresh else min(self._gw_silent + 1, GATEWAY_SILENT_RESUME_FRAMES)
     if gw_override and (self.enabled or self.state_machine.check_contains(ET.ENABLE)) and not emergency:

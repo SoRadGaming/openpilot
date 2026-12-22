@@ -115,7 +115,7 @@ class E2EStopEntry:
     if self.latched and not was_latched:
       try:                                 # the log line only: it cannot change the latch
         self.log_line = (f"e2estop on v={float(v_ego):.2f} a={float(a_target_e2e):.2f} " +
-                         f"deg={math.degrees(float(pitch)):.2f} model={int(bool(model_should_stop))}")
+                         f"deg={math.degrees(float(pitch or 0.0)):.2f} model={int(bool(model_should_stop))}")
       except Exception:
         self.log_line = None
     return bool(model_should_stop or self.latched)

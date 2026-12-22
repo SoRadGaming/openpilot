@@ -563,7 +563,7 @@ class TestUpdater(FetchTestBase):
       self.mono += 1
       if self.up.update():
         break
-    self.up._cancel = SimpleNamespace(is_set=lambda: False, set=lambda: None)  # ty: ignore[invalid-assignment]  # past where it can stop
+    self.up._cancel = SimpleNamespace(is_set=lambda: False, set=lambda: None)  # past where it can stop
     self.sm.ds.started = True
     self.sm.panda.ignitionLine = True
     gate.set()
@@ -591,7 +591,7 @@ class TestUpdater(FetchTestBase):
     def boom(*_a, **_k):
       raise RuntimeError("UnknownKeyName")
 
-    self.params.get_bool = boom  # ty: ignore[invalid-assignment]
+    self.params.get_bool = boom
     for _ in range(3):
       self.assertFalse(self.step())
     self.assertTrue(self.up.disabled)
@@ -621,8 +621,8 @@ class TestSunnylinkReportRealParams(unittest.TestCase):
     with OpenpilotPrefix():
       p = Params()
       up = SimpleNamespace(params=p)
-      dl.NswZonesUpdater._report(up, "offroad only")  # ty: ignore[invalid-argument-type]
-      dl.NswZonesUpdater._report(up)  # ty: ignore[invalid-argument-type]
+      dl.NswZonesUpdater._report(up, "offroad only")
+      dl.NswZonesUpdater._report(up)
       self.assertEqual(p.get(dl.PARAMS_VERSION_PARAM), 2)
       self.assertTrue(p.get(dl.STATUS_PARAM).startswith("offroad only · "), p.get(dl.STATUS_PARAM))
 
@@ -711,7 +711,7 @@ class TestSunnylinkReport(TestUpdater):
         raise RuntimeError("disk full")
       real_put(key, val, **kw)
 
-    self.params.put = put  # ty: ignore[invalid-assignment]
+    self.params.put = put
     self.run_until_idle()
     self.assertFalse(self.up.disabled)
     self.assertEqual(self.installed, [1])

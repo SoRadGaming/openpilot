@@ -317,6 +317,7 @@ class HudRendererSP(HudRenderer):
       return False
     u = (now - self._done_t0) / CARD_DONE_S
     p = self._pending
+    assert p is not None  # _done_due(): only with a target pending
     done = ease_in_out(u)
     self._draw_card(rect, MaxCard(CARD_DONE, p.value, p.lower, self._done_from, text=p.text, note=p.note,
                                   alpha=self._done_alpha0 + (1.0 - self._done_alpha0) * done,

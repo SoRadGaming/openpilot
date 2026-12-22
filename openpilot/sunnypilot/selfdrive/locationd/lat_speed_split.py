@@ -121,7 +121,7 @@ def band_of(v_ego: float) -> str:
 
 
 class Cell:
-  __slots__ = ("n", "sx", "sy", "sxx", "sxy", "syy", "bins", "cn", "si", "sr", "sii", "srr", "sir")
+  __slots__ = ("bins", "cn", "n", "si", "sii", "sir", "sr", "srr", "sx", "sxx", "sxy", "sy", "syy")
 
   def __init__(self):
     self.n = 0
@@ -169,7 +169,7 @@ class Cell:
   def valid_percent(self) -> int:
     """torqued's PointBuckets.get_valid_percent()."""
     total = min(self.n / MIN_POINTS_TOTAL * 100, 100)
-    each = min(min(b / m * 100 for b, m in zip(self.bins, MIN_BUCKET_POINTS, strict=True)), 100)
+    each = min(*(b / m * 100 for b, m in zip(self.bins, MIN_BUCKET_POINTS, strict=True)), 100)
     return int((total + each) / 2)
 
 

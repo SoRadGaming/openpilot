@@ -122,7 +122,7 @@ class ControlsExt(ModelStateBase):
     # to refuse its first engagement while |i| is large. Only torque/PID states carry an
     # integrator; the angle controller's log has no such field and reports zero.
     fields = lac_log.schema.fieldnames if (lac_log is not None and hasattr(lac_log, 'schema')) else ()
-    if 'i' in fields:
+    if lac_log is not None and 'i' in fields:
       CC_SP.lateralControl.integrator = float(lac_log.i)
       CC_SP.lateralControl.saturated = bool(lac_log.saturated)
     # FORK(LKAS-GATEWAY): what 0x500 OP_SATURATED carries - selfdrived's steerSaturated decision, not the raw

@@ -201,6 +201,7 @@ Changes from it: the ceiling is close follow's MPC candidate; hard trips cut it 
 lead is no lead; it is zero wherever close follow's follow time is the personality's; its constants are inlined
 (zoompilot's set-speed nudge is not here).
 """
+import itertools
 import math
 import time
 from collections import Counter, deque
@@ -330,8 +331,8 @@ def personality_t_follow(personality) -> float:
 
 
 # the schedule rises with speed (np.interp needs an increasing x), and every personality hands back below its end
-assert all(b > a for a, b in zip(CF_T_FOLLOW_BP, CF_T_FOLLOW_BP[1:], strict=False))
-assert all(b >= a for a, b in zip(CF_T_FOLLOW_V, CF_T_FOLLOW_V[1:], strict=False))
+assert all(b > a for a, b in itertools.pairwise(CF_T_FOLLOW_BP))
+assert all(b >= a for a, b in itertools.pairwise(CF_T_FOLLOW_V))
 assert CF_T_FOLLOW_V[-1] >= personality_t_follow(Personality.relaxed) and abs(CF_FADE_KPH - CF_FADE_SPEED * CV.MS_TO_KPH) < 0.01
 assert CF_FADE_SPEED > LIFT_SPEED_BP[1] > LIFT_SPEED_BP[0] >= LEAD_MIN_SPEED
 
@@ -1084,7 +1085,7 @@ class CloseFollow:
     self.pull_frames = (self.pull_frames + 1 if same_car else 1) if pulling else 0
     self.pull_away = self.pull_frames >= self._pull_n
     self.jerk = close_jerk_factor(j_personality)
-    v_traj, a_traj, j_traj = trajectories
+    v_traj, a_traj, _j_traj = trajectories
     self.a_mpc = float(get_accel_from_plan(v_traj, a_traj, control_t_idxs, action_t=action_t))
 
     self.eligible = (self.requested and inp.engaged and _finite(v_ego) and v_ego < CF_FADE_SPEED + CF_MPC_MARGIN and

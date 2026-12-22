@@ -35,7 +35,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, fields
-from typing import Protocol
+from typing import Any, Protocol
 
 from openpilot.common.hardware.base import ThermalConfig
 from openpilot.common.swaglog import cloudlog
@@ -209,7 +209,7 @@ def thermal_reads(cfg) -> list[tuple[str, Callable[[], float]]]:
   return reads
 
 
-def thermal_msg(cfg, values: dict) -> dict:
+def thermal_msg(cfg, values: dict) -> Any:
   """What cfg.get_msg() returns, from a sweep of thermal_reads(cfg)."""
   ret = {}
   for f in fields(ThermalConfig):  # get_msg()'s fields

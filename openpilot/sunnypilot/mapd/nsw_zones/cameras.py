@@ -489,7 +489,7 @@ def main(argv=None):
       print(f'::error::{e}', file=sys.stderr)
       return 1
     return 0
-  rows, rep = parse_overpass(load_overpass(a.path))
+  _rows, rep = parse_overpass(load_overpass(a.path))
   print(json.dumps(rep, indent=1))
   return 0
 

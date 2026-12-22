@@ -46,6 +46,7 @@ Run it by hand, from the repo root:
 # and dataclasses resolves a STRING annotation through sys.modules[__module__]
 # - so with postponed annotations the Target dataclass below raises
 # AttributeError at import there. Every annotation here is valid at runtime.
+import itertools
 import os
 import struct
 import time
@@ -1520,7 +1521,7 @@ class Flasher:
     base = marks[0][0]
     health = dict(self._health)
     out = []
-    for (a, label), (b, _next) in zip(marks, marks[1:], strict=False):
+    for (a, label), (b, _next) in itertools.pairwise(marks):
       seg = [(t, y) for t, y in grid if a <= t < b]
       r = [v for t, v in rpm if a <= t < b]
       ld = [v for t, v in load if a <= t < b]

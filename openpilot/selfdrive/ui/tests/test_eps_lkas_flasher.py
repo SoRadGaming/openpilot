@@ -550,7 +550,7 @@ class TestEpsLkasFlasher(unittest.TestCase):
     f.mark("end")
     # the marks are real monotonic times a few microseconds apart; give the
     # phases their nominal 5 s durations so the rates mean something
-    (a, _), (b, _), (c, _) = f._marks
+    (a, _), (b, _), (_c, _) = f._marks
     f._marks = [(0.0, "start"), (5.0, "data"), (10.0, "end")]
     f._census_phase = {0.0: f._census_phase[a], 5.0: f._census_phase[b]}
 
@@ -738,7 +738,7 @@ class TestFlashScreen(unittest.TestCase):
       assert "click" not in [ph["p"] for ph in phases]
 
   def test_cancel_in_the_countdown_is_abort_before_anything_is_erased(self):
-    ok, msg, board, phases, mod = _sim_run(cancel_in="stock")
+    ok, msg, board, _phases, mod = _sim_run(cancel_in="stock")
     assert not ok and msg == mod.CANCELLED, msg
     cmds = [d[0] for _, a, d in board.sent if a == mod.ID_HOST]
     assert mod.CMD_ABORT in cmds, "the session was left to time out"
@@ -761,7 +761,7 @@ class TestFlashScreen(unittest.TestCase):
       def cancel(phases, clock, after_s=after_s, hold=hold):
         return "t" in hold and clock.now >= hold["t"] + after_s
 
-      ok, msg, board, phases, mod = _sim_run(should_cancel=cancel, on_phase=started)
+      ok, msg, board, _phases, mod = _sim_run(should_cancel=cancel, on_phase=started)
       cmds = [d[0] for _, a, d in board.sent if a == mod.ID_HOST]
       assert not ok and msg == mod.CANCELLED, (after_s, msg)
       assert mod.CMD_ABORT in cmds and mod.CMD_BEGIN not in cmds, after_s
@@ -772,17 +772,17 @@ class TestFlashScreen(unittest.TestCase):
     def start_engine(d, board, clock):
       if d["p"] == "stock" and d["left"] == 3:
         board.rpm = 700
-    ok, msg, board, phases, mod = _sim_run(on_phase=start_engine)
+    ok, msg, board, _phases, mod = _sim_run(on_phase=start_engine)
     cmds = [d[0] for _, a, d in board.sent if a == mod.ID_HOST]
     assert not ok and msg == mod.ENGINE_RUNNING, msg
     assert mod.CMD_ABORT in cmds and mod.CMD_BEGIN not in cmds
     assert board.state == "app", "the bootloader did not go back to the installed firmware"
     # started during the click / HELLO wait: caught at the countdown's first look
-    ok, msg, board, phases, mod = _sim_run(on_phase=lambda d, b, c: setattr(b, "rpm", 700) if d["p"] == "click" else None)
+    ok, msg, board, _phases, mod = _sim_run(on_phase=lambda d, b, c: setattr(b, "rpm", 700) if d["p"] == "click" else None)
     cmds = [d[0] for _, a, d in board.sent if a == mod.ID_HOST]
     assert not ok and msg == mod.ENGINE_RUNNING and mod.CMD_BEGIN not in cmds, msg
     # cranking (32-188 rpm) is not running: the countdown goes on
-    ok, msg, board, phases, mod = _sim_run(on_phase=lambda d, b, c: setattr(b, "rpm", 150) if d["p"] == "click" else None)
+    ok, msg, board, _phases, mod = _sim_run(on_phase=lambda d, b, c: setattr(b, "rpm", 150) if d["p"] == "click" else None)
     assert ok, msg
 
   def test_the_gate_going_blind_in_the_countdown_is_abort(self):
@@ -802,29 +802,29 @@ class TestFlashScreen(unittest.TestCase):
 
     # 0x17C gone, in the car (the panda reads the ignition) and on any transport whose gate saw it
     for ignition in (True, None):
-      ok, msg, board, phases, mod = _sim_run(ignition=ignition, on_phase=at_3(lambda b: setattr(b, "rpm", None)))
+      ok, msg, board, _phases, mod = _sim_run(ignition=ignition, on_phase=at_3(lambda b: setattr(b, "rpm", None)))
       assert not ok
       stopped(msg, board, mod, mod.NO_ENGINE_DATA)
     # the ignition reading off - before the 0x17C it takes with it has been gone ENGINE_LOST_S
     def ign_off(b):
       b.ignition = lambda: False
       b.rpm = None
-    ok, msg, board, phases, mod = _sim_run(ignition=True, on_phase=at_3(ign_off))
+    ok, msg, board, _phases, mod = _sim_run(ignition=True, on_phase=at_3(ign_off))
     assert not ok
     stopped(msg, board, mod, mod.IGNITION_OFF)
     # an ignition that cannot be read is not off (as at the gate): the countdown goes on
-    ok, msg, board, phases, mod = _sim_run(ignition=True, on_phase=at_3(lambda b: setattr(b, "ignition", lambda: None)))
+    ok, msg, board, _phases, mod = _sim_run(ignition=True, on_phase=at_3(lambda b: setattr(b, "ignition", lambda: None)))
     assert ok, msg
 
     def raises():
       raise OSError("usb")
-    ok, msg, board, phases, mod = _sim_run(ignition=True, on_phase=at_3(lambda b: setattr(b, "ignition", raises)))
+    ok, msg, board, _phases, mod = _sim_run(ignition=True, on_phase=at_3(lambda b: setattr(b, "ignition", raises)))
     assert ok, msg
 
   def test_the_bench_and_a_short_gap_go_on(self):
     """The bench stays as it was: no 0x17C from the start is allowed at the gate and is not watched in the countdown -
     there is nothing there to lose. In the car a gap shorter than ENGINE_LOST_S (100 frames) is not a lost gate."""
-    ok, msg, board, phases, mod = _sim_run(rpm=None)
+    ok, msg, board, _phases, mod = _sim_run(rpm=None)
     assert ok, msg
     assert mod.CMD_BEGIN in [d[0] for _, a, d in board.sent if a == mod.ID_HOST]
     assert mod.ENGINE_LOST_S > 0.8 and mod.ENGINE_LOST_S < mod.HOLD_BEFORE_DATA_S
@@ -840,7 +840,7 @@ class TestFlashScreen(unittest.TestCase):
         gap["b"].rpm = 0
       return False
 
-    ok, msg, board, phases, mod = _sim_run(ignition=True, on_phase=drop, should_cancel=back)
+    ok, msg, board, _phases, mod = _sim_run(ignition=True, on_phase=drop, should_cancel=back)
     assert ok, msg
     assert "t" in gap and gap["b"].rpm == 0
 
@@ -859,12 +859,12 @@ class TestFlashScreen(unittest.TestCase):
     assert any("ABORT" in x for x in logs), logs
 
   def test_no_cancel_once_the_erase_has_begun(self):
-    ok, msg, board, phases, mod = _sim_run(cancel_in="write")
+    ok, msg, _board, _phases, _mod = _sim_run(cancel_in="write")
     assert ok, f"a Cancel in the write phase must be ignored: {msg}"
 
   def test_the_engine_running_is_refused_before_a_single_frame(self):
     """0x17C at warm idle (695 rpm, route 134) refuses with the screen's words, and nothing reaches the board."""
-    ok, msg, board, phases, mod = _sim_run(rpm=695)
+    ok, msg, board, _phases, mod = _sim_run(rpm=695)
     assert not ok and msg == mod.ENGINE_RUNNING, msg
     assert board.sent == []
     assert msg == "Turn the engine off - leave the ignition on - then update"
@@ -872,24 +872,24 @@ class TestFlashScreen(unittest.TestCase):
     assert 188 < mod.ENGINE_OFF_MAX_RPM < 637
 
   def test_no_engine_frame_is_allowed_and_ignition_off_is_refused(self):
-    ok, msg, board, phases, mod = _sim_run(rpm=None)
+    ok, msg, board, _phases, mod = _sim_run(rpm=None)
     assert ok, msg   # the bench: no car, no 0x17C
     # in the car (a transport that reads the ignition: the panda) no 0x17C is a blind gate - refused, nothing sent
-    ok, msg, board, phases, mod = _sim_run(rpm=None, ignition=True)
+    ok, msg, board, _phases, mod = _sim_run(rpm=None, ignition=True)
     assert not ok and msg == mod.NO_ENGINE_DATA and board.sent == [], msg
-    ok, msg, board, phases, mod = _sim_run(ignition=False)
+    ok, msg, board, _phases, mod = _sim_run(ignition=False)
     assert not ok and msg == mod.IGNITION_OFF and board.sent == []
-    ok, msg, board, phases, mod = _sim_run(ignition=True)
+    ok, msg, board, _phases, mod = _sim_run(ignition=True)
     assert ok, msg
 
   def test_moving_is_still_refused_first(self):
-    ok, msg, board, phases, mod = _sim_run(speed=500)
+    ok, msg, board, _phases, _mod = _sim_run(speed=500)
     assert not ok and "moving" in msg and board.sent == []
 
   def test_nothing_new_reaches_the_board(self):
     """Backward compatible by construction: every frame sent is one the bootloader protocol v1 already has, so an old
     board updates exactly as before."""
-    ok, msg, board, phases, mod = _sim_run()
+    ok, msg, board, _phases, mod = _sim_run()
     assert ok, msg
     known = {mod.CMD_ENTER, mod.CMD_INFO, mod.CMD_BEGIN, mod.CMD_CHUNK, mod.CMD_CEND, mod.CMD_FINISH,
              mod.CMD_REBOOT, mod.CMD_ABORT}

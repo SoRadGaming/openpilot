@@ -167,7 +167,7 @@ class TestShadowLearnReport(OpenpilotTestCase):
     assert "pump=v6" in text
 
   def test_tags_parse_as_text_and_untagged_lines_are_their_own_build(self):
-    tag, d = rep.parse_line(shadow_line(build={"commit": "123456789", "pump": "v5", "blaw": "v2", "tuner": "0"}, gas_law="v2"))
+    _tag, d = rep.parse_line(shadow_line(build={"commit": "123456789", "pump": "v5", "blaw": "v2", "tuner": "0"}, gas_law="v2"))
     self.assertEqual((d["commit"], d["gaslaw"], d["cap"], d["pump"], d["blaw"], d["tuner"]), ("123456789", "v2", "1", "v5", "v2", "0"))
     self.assertEqual(rep.build_key(d), ("123456789", "v2", "1", "v5", "v2", "0"))
     old = " ".join(t for t in shadow_line().split() if t.split("=")[0] not in rep.BUILD_KEYS).replace(" v=2 ", " v=1 ")
@@ -240,7 +240,7 @@ class TestShadowLearnReportLatsplitV2(OpenpilotTestCase):
         fit = rep._fit_row(mom)
         self.assertAlmostEqual(fit[0], cell.fit()[0], places=4)
         self.assertEqual(bins, [float(x) for x in cell.bins])
-        mi, _, mr, slope = rep._ctl_stats(ctl)
+        _mi, _, _mr, slope = rep._ctl_stats(ctl)
         self.assertAlmostEqual(slope, -0.4, places=3)
     out = io.StringIO()
     with redirect_stdout(out):

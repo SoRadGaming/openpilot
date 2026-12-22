@@ -124,7 +124,7 @@ class TestLaneChangeNudge(OpenpilotTestCase):
     assert _frames_to_confirm(_armed(CAR), [4773, 0]) == 0
 
   def test_direction_still_matters(self):
-    # right-hand torque while signalling left: never, however firm or long
+    # right-hand torque while signaling left: never, however firm or long
     assert _frames_to_confirm(_armed(CAR, left=True), [-4000] * 10, left=True) is None
     assert _frames_to_confirm(_armed(CAR, left=False), [-4000], left=False) == 0
 

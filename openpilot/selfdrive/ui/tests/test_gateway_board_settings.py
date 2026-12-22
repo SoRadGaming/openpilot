@@ -164,7 +164,7 @@ class TestGatewayBoardSettings(unittest.TestCase):
         value = node.args[1]
         bad = (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
                and value.func.attr == "dumps")
-        assert not bad, f"card.py line {node.lineno}: {node.args[0].value} is JSON-typed; pass the object, not json.dumps(...) - Params serialises it"
+        assert not bad, f"card.py line {node.lineno}: {node.args[0].value} is JSON-typed; pass the object, not json.dumps(...) - Params serializes it"
         assert not (isinstance(value, ast.Constant) and isinstance(value.value, str)), \
           f"card.py line {node.lineno}: {node.args[0].value} is JSON-typed but given a str"
 

@@ -121,7 +121,7 @@ class GuardCase(OpenpilotTestCase):
 class TestRoutes(GuardCase):
   def test_normal_drives_never_latch(self):
     for name in ("r143", "r129"):
-      t, car, s = route_samples(name)
+      _t, car, s = route_samples(name)
       assert car.sum() > 8000, f"{name}: the car mode is most of the route"
       out = run(s)
       assert "L" not in out and oracle(s) is None, name

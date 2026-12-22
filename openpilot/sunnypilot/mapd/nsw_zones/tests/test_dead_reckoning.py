@@ -209,10 +209,10 @@ class TestDeadReckoning(unittest.TestCase):
       for q in range(len(L['part_speed']))
       if int(L['part_speed'][q]) == 80 and int(L['part_dir'][q]) == 0 and abs(int(L['vlat'][int(L['part_v0'][q])]) - lat * 1e6) < 5
     )
-    kph, src = m._effective_limit(part, lat * 1e6, lon * 1e6, 1.0, 0.0)  # eastbound
+    kph, _src = m._effective_limit(part, lat * 1e6, lon * 1e6, 1.0, 0.0)  # eastbound
     self.assertTrue(m._wrong_way)
     self.assertEqual(kph, 80)
-    kph, src = m._effective_limit(part, lat * 1e6, lon * 1e6, -1.0, 0.0)  # westbound: the Variable applies
+    kph, _src = m._effective_limit(part, lat * 1e6, lon * 1e6, -1.0, 0.0)  # westbound: the Variable applies
     self.assertFalse(m._wrong_way)
     self.assertEqual(kph, 90)
 

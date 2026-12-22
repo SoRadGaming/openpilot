@@ -166,7 +166,7 @@ class TestCarStateSPToCapnp(unittest.TestCase):
   def test_firmware_identity(self):
     """Written by a decoder in the opendbc submodule and read by a UI page in this repo, so nothing else makes the two
     halves meet. fwGitHash is UInt32: about half of all commits have the top bit set, and an Int32 would make those
-    negative on the wire and unrecognisable against git log."""
+    negative on the wire and unrecognizable against git log."""
     cs_sp = structs.CarStateSP()
     cs_sp.linbusGateway.fwValid = True
     cs_sp.linbusGateway.fwGitHash = 0xF1234567

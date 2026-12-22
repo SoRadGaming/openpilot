@@ -200,7 +200,7 @@ class TestRoute191MadsOnly(OpenpilotTestCase):
 
   def test_push19_without_the_flag_frame_for_frame(self, mocker):
     # unconfirmed ESP_DISABLED (no button seen, or a VSA fault): the helper changes nothing, and that is route 191's
-    # push18/19 behaviour - TAKE CONTROL IMMEDIATELY with warningSoft and steerRequired, then MADS disabled
+    # push18/19 behavior - TAKE CONTROL IMMEDIATELY with warningSoft and steerRequired, then MADS disabled
     runs = []
     for helper in (False, True):
       d = Drive(mocker, mads=True, helper=helper)

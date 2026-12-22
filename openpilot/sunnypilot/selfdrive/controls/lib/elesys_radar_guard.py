@@ -216,7 +216,7 @@ def slope(samples) -> float:
 
 
 class _TrackState:
-  __slots__ = ('updates', 'run_ahead', 'run_now', 'history')
+  __slots__ = ('history', 'run_ahead', 'run_now', 'updates')
 
   def __init__(self):
     self.updates = 0     # radar updates seen

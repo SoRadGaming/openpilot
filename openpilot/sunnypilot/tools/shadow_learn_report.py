@@ -39,6 +39,7 @@ Nothing the shadow learners log is used by the car. This script only reads.
 """
 import argparse
 import glob
+import itertools
 import json
 import math
 import os
@@ -169,7 +170,7 @@ def launch_usable(d: dict) -> bool:
 
 def _bands(edges, unit, open_last=True):
   e = [f"{x:g}" for x in edges]
-  out = [f"{a}-{b}" for a, b in zip(e[:-1], e[1:], strict=True)]
+  out = [f"{a}-{b}" for a, b in itertools.pairwise(e)]
   if open_last:
     out.append(f">{e[-1]}")
   return [s + unit for s in out]
@@ -242,20 +243,20 @@ def combine_long(per_route: dict) -> dict | None:
   m = np.array(out["be"])
   out["bsd"] = np.where(n > 1, np.sqrt(np.maximum(ss / np.maximum(n, 1) - np.nan_to_num(m) ** 2, 0)), np.nan).tolist()
   out["bcorr"] = [min(max(-e, -0.5), 0.0) if (c >= MIN_CELL_SAMPLES and math.isfinite(e)) else 0.0 for e, c in zip(m, n, strict=True)]
-  cn = sum(np.array(d["cn"]) for d in ds)
+  cn = np.asarray(sum(np.array(d["cn"]) for d in ds))
   out["cn"] = cn.tolist()
   for k in ("cacc", "cerr"):
     s = sum(np.nan_to_num(np.array(d[k])) * np.array(d["cn"]) for d in ds)
     out[k] = np.where(cn > 0, s / np.maximum(cn, 1), np.nan).tolist()
   for k in ("ln", "lra", "lrr"):
-    out[k] = sum(np.array(d[k]) for d in ds).tolist()
+    out[k] = np.asarray(sum(np.array(d[k]) for d in ds)).tolist()
   out["lratio"] = [ra / rr if rr > 0 else float("nan") for ra, rr in zip(out["lra"], out["lrr"], strict=True)]
   out["lep"] = sum(d["lep"] for d in ds)
   ln, ra, rr = sum(out["ln"]), sum(out["lra"]), sum(out["lrr"])
   out["lmult"] = 1.0 if (ln < 100 or ra <= 0 or rr <= 0) else min(max(rr / ra, 0.6), 1.0)
   if all("lnl" in d for d in ds):
     for k in ("lnl", "lral", "lrrl"):
-      out[k] = sum(np.array(d[k]) for d in ds).tolist()
+      out[k] = np.asarray(sum(np.array(d[k]) for d in ds)).tolist()
     out["lratiol"] = [ra / rr if rr > 0 else float("nan") for ra, rr in zip(out["lral"], out["lrrl"], strict=True)]
     out["lepl"] = sum(d["lepl"] for d in ds)
   if all("bgain" in d for d in ds):
@@ -384,7 +385,7 @@ def _cell_valid(n, bins) -> tuple[int, int]:
   """torqued's is_valid() and get_valid_percent() for a cell's count and steer bins."""
   valid = int(n >= LAT_MIN_POINTS_TOTAL and all(b >= m for b, m in zip(bins, LAT_MIN_BUCKET_POINTS, strict=True)))
   total = min(n / LAT_MIN_POINTS_TOTAL * 100, 100)
-  each = min(min(b / m * 100 for b, m in zip(bins, LAT_MIN_BUCKET_POINTS, strict=True)), 100)
+  each = min(*(b / m * 100 for b, m in zip(bins, LAT_MIN_BUCKET_POINTS, strict=True)), 100)
   return valid, int((total + each) / 2)
 
 

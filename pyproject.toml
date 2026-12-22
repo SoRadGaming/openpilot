@@ -179,7 +179,52 @@ exclude = [
 # pycapnp is a Cython extension without stubs
 replace-imports-with-any = ["capnp", "capnp.**"]
 # optional dependencies: the sim, the webcam, and UP-only tools
-allowed-unresolved-imports = ["metadrive.**", "panda3d.**", "av", "cv2", "evdev", "ultimate_provisioning"]
+allowed-unresolved-imports = ["metadrive.**", "panda3d.**", "av", "cv2", "evdev", "ultimate_provisioning",
+  # FORK: the bench flasher's CAN adapter and the route report tools
+  "can", "usb.**", "pyarrow.**", "pandas"]
+
+# FORK: these tests stand small fakes in for the real objects and read optional state they have just set up
+[[tool.ty.overrides]]
+include = [
+  "openpilot/selfdrive/car/tests/test_car_control_sp_seam.py",
+  "openpilot/selfdrive/ui/tests/test_blr_flasher.py",
+  "openpilot/selfdrive/ui/tests/test_eps_lkas_flasher.py",
+  "openpilot/selfdrive/ui/tests/test_hud_camera.py",
+  "openpilot/selfdrive/ui/tests/test_hud_cluster.py",
+  "openpilot/selfdrive/ui/tests/test_hud_lane_block.py",
+  "openpilot/sunnypilot/mapd/nsw_zones/tests/test_downloader.py",
+  "openpilot/sunnypilot/mapd/nsw_zones/tests/test_matcher.py",
+  "openpilot/sunnypilot/mapd/tests/test_nsw_map_data.py",
+  "openpilot/sunnypilot/selfdrive/car/tests/test_brake320_log.py",
+  "openpilot/sunnypilot/selfdrive/car/tests/test_honda_stock_acc.py",
+  "openpilot/sunnypilot/selfdrive/car/tests/test_torque_v0.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/tests/test_speed_limit_now_wiring.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_close_follow.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_distance_bars.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_elesys_radar_guard.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lead_brake_assist.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lead_brake_close_follow.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_steer_saturated.py",
+  "openpilot/sunnypilot/selfdrive/controls/lib/tests/test_stop_gap.py",
+  "openpilot/sunnypilot/selfdrive/selfdrived/tests/test_brake_lamp_alert.py",
+  "openpilot/sunnypilot/selfdrive/selfdrived/tests/test_car_stock_alert.py",
+  "openpilot/sunnypilot/selfdrive/selfdrived/tests/test_eps_latch_alert.py",
+  "openpilot/sunnypilot/selfdrive/selfdrived/tests/test_lane_block_alert.py",
+  "openpilot/sunnypilot/selfdrive/selfdrived/tests/test_vsa_fault_alert.py",
+  "openpilot/sunnypilot/selfdrive/selfdrived/tests/test_vsa_off_alert.py",
+  "openpilot/sunnypilot/system/tests/test_sched_diag.py",
+  "openpilot/sunnypilot/system/tests/test_sensor_snapshot.py",
+  "openpilot/system/hardware/tests/comm_issue/fault_injection.py",
+]
+
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
+invalid-assignment = "ignore"
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
+no-matching-overload = "ignore"
+not-iterable = "ignore"
+unsupported-operator = "ignore"
 
 [tool.ty.environment]
 extra-paths = ["opendbc_repo", "tinygrad_repo", "rednose_repo", "teleoprtc_repo"]
