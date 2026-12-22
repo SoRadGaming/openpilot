@@ -5,6 +5,8 @@ would do on this car, and whether to take it now, take it with the next sync, or
 format of `docs/fork/UPSTREAM-2026-09.md`. Every repo was read-only: no checkout, merge or commit. Merge previews are
 `git merge-tree` runs in a throwaway bare clone (`forkmap/mt/sp.git`, merged tree `091a09e1e`).
 
+**Superseded:** the sync was done in December, onto openpilot 1.0. See [UPSTREAM-2026-12.md](UPSTREAM-2026-12.md).
+
 | | sunnypilot | opendbc | panda |
 |---|---|---|---|
 | fork now | `558016374` push17 (2026-10-29) | `469d12c7` (sp-master) | `74a0adce` |

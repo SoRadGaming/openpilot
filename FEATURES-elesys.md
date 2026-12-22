@@ -411,6 +411,7 @@ over the steering, steering stays manual until key-off; ACC, CMBS and AEB still 
 ## The planner: three changes from comma (October 2026)
 
 Three of comma's planner changes, taken ahead of the next upstream sync. They are on for every car, with no toggle.
+(December 2026: that sync is openpilot 1.0. What it changes for you is in `docs/fork/UPSTREAM-2026-12.md`.)
 
 **Lowering the set speed while openpilot is already braking now acts at once.** openpilot weighs three accelerations:
 one for the car ahead, one for the set speed and, in experimental mode, the model's. It drives on the lowest. The
@@ -429,7 +430,7 @@ If bend ease is live, it now gets 0.5 m/s² instead of its 0.6. Map-based curve 
 the old -1.2 and would now reach mapped curves too fast, so leave it off. (Comma #39060; upstream sunnypilot already has
 it.)
 
-**The gas boost (experimental mode only).** When the model is what holds the car back (it asks for noticeably less than
+**The gas boost (experimental mode only). Gone since the December 2026 update: comma removed it.** What it did: when the model is what holds the car back (it asks for noticeably less than
 both the car ahead and the set speed allow) and you press the gas, openpilot learns you wanted more. Each press adds up to
 0.05 m/s² to the model's acceleration, built over about 2 s of pressing, up to 0.2 in all. It lasts until openpilot
 disengages, then starts again from nothing. It does nothing below 16 km/h and is at full strength from 32 km/h. It fades

@@ -15,6 +15,14 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-23 — openpilot 1.0 (branch `sync1207-merge`, not pushed, not driven; boards unchanged)
+
+The fork is on upstream sunnypilot `fa0c401a4`, which is openpilot 1.0, with opendbc `4cae2ae0`. What you will notice, what
+stays as push20 had it, what to do before the first drive and how to go back are in
+[fork/UPSTREAM-2026-12.md](fork/UPSTREAM-2026-12.md). For steering and the board nothing changes: `0x0E4`, `0x500` and the
+stand-down `0x1A6` are byte-identical to push20 on every replayed drive, the V0 controller stays, and both boards keep
+their firmware.
+
 ## 2026-11-18 — push20: pressing VSA OFF no longer sets off the alarm; lane keeping pauses and comes back, the brake ceiling comes back (boards unchanged)
 
 You pressed VSA OFF on route 191 (Tue 17 Nov, about 1:00 am, braking for a red light) and "the car freaks out". It was
