@@ -516,7 +516,7 @@ def _stock_shadow(w: FontWeight, txt: str, size: int, x: float, y: float, alpha:
   rl.cpu.target_raylib()
   rl.cpu.blit(shadow, sw, h, sw, True, rl.Rectangle(0, 0, sw, h),
               rl.Rectangle(x - pad * s * sx, y + (off - pad) * s, sw * s * sx, h * s), rl.Vector2(0, 0), 0.0,
-              rl.Color(0, 0, 0, int(255 * max(0.0, min(1.0, alpha)))), True)
+              rl.Color(0, 0, 0, int(255 * stock.SHADOW_ALPHA * max(0.0, min(1.0, alpha)))), True)
 
 
 def _stock_max_label(x0: float, y0: float, alpha: float):

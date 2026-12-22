@@ -1580,12 +1580,14 @@ class TestUpstreamHunks(OpenpilotTestCase):
                  "rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4)",
                  "engaged = 1 - self._status.weight(UIStatus.DISENGAGED)",
                  "self._personality_alpha_filter = ", "self._show_personality = ",
-                 "_text_shadows: dict", "def _text_shadow(", "SHADOW_PAD = ", "import SHADOW_OFFSET"):
+                 "_text_shadows: dict", "def _text_shadow(", "SHADOW_PAD = ",
+                 "import SHADOW_ALPHA, SHADOW_OFFSET", "int(255 * SHADOW_ALPHA * alpha)"):
       assert name in up, f"upstream HudRenderer changed: {name!r}"
     draw = (Path(HM.__file__).parent / "hud_draw.py").read_text(encoding="utf-8")
     sizes = draw[draw.index("def max_sizes"):draw.index("def _max_ink")]
     assert "FONT_SIZES.set_speed, FONT_SIZES.max_speed, FONT_SIZES.set_speed - 7 + 4" in sizes, "the stock sizes, not copies"
-    assert "stock._text_shadows" in draw and "stock._text_shadow(" in draw and "stock.SHADOW_PAD" in draw, \
+    assert "stock._text_shadows" in draw and "stock._text_shadow(" in draw and "stock.SHADOW_PAD" in draw and \
+      "stock.SHADOW_ALPHA" in draw, \
       "the card turning into MAX brings in the stock MAX number's own shadow"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
     cur = src[src.index("  def _current_text"):src.index("  def _draw_card")]
