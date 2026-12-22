@@ -18,8 +18,8 @@ SOFTWARE = ROOT / "selfdrive/ui/mici/layouts/settings/software.py"
 
 CHILD = r'''
 import json, sys
-import pyray as rl
-from openpilot.system.ui.lib.application import gui_app
+import raylib_nb as rl
+from openpilot.system.ui.lib.application import gui_app, MousePos
 gui_app.init_window("software-button-test")
 print("INIT_OK", flush=True)
 
@@ -67,7 +67,7 @@ def step(name, **params):
 
 
 step("download_ready", UpdaterState="idle", UpdateFailedCount=0, UpdaterFetchAvailable=True)
-b._handle_mouse_release(rl.Vector2(10, 10))
+b._handle_mouse_release(MousePos(10, 10))
 out["tap_signal"] = signals[-1] if signals else None
 
 b._state = software.UpdaterState.UPDATER_RESPONDING

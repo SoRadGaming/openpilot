@@ -408,8 +408,9 @@ class TestGatewayBoardSettings(unittest.TestCase):
     The update screen's board words come from the flasher's targets (BLR-v1),
     so those are checked too, with the BLR variant names the card shows."""
     import importlib.util
-    extra = re.search(r'EXTRA_FONT_CHARS\s*=\s*"([^"]*)"',
-                      APPLICATION.read_text(encoding="utf-8")).group(1)
+    m = re.search(r'EXTRA_FONT_CHARS\s*=\s*"([^"]*)"', APPLICATION.read_text(encoding="utf-8"))
+    assert m, "EXTRA_FONT_CHARS not found in application.py"
+    extra = m.group(1)
     allowed = set(map(chr, range(32, 127))) | set(extra)
     for path in (BOARD_PANEL, VEHICLE_PANEL):
       for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

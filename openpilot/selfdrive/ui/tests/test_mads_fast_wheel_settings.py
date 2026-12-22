@@ -176,7 +176,9 @@ class TestFastWheelMiciPage(OpenpilotTestCase):
       assert len(f"{rate}°/s") <= 8
 
   def test_no_glyphs_the_baked_font_does_not_have(self):
-    extra = re.search(r'EXTRA_FONT_CHARS\s*=\s*"([^"]*)"', APPLICATION.read_text(encoding="utf-8")).group(1)
+    m = re.search(r'EXTRA_FONT_CHARS\s*=\s*"([^"]*)"', APPLICATION.read_text(encoding="utf-8"))
+    assert m, "EXTRA_FONT_CHARS not found in application.py"
+    extra = m.group(1)
     allowed = set(map(chr, range(32, 127))) | set(extra)
     src = MICI_PANEL.read_text(encoding="utf-8")
     # tr() strings, and f-strings that are drawn (the rate labels); \w before f" would be the end of a word

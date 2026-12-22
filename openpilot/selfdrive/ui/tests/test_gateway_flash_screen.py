@@ -62,7 +62,7 @@ class TestFlashView(unittest.TestCase):
     'writing' and 'done'. From the erase on the screen says it was too late."""
     b = _board()
     for p in ("erase", "install", "restart"):
-      title, line, _, can = b.flash_view("running", {"p": p, "cancel": False}, False, True)
+      _, line, _, can = b.flash_view("running", {"p": p, "cancel": False}, False, True)
       assert line == "too late to cancel" and not can, p
     assert b.flash_view("running", {"p": "write", "cancel": False, "pct": 40}, False, True) == \
       ("writing 40%", "too late to cancel", 40, False)

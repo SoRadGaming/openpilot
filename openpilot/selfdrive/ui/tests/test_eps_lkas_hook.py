@@ -129,7 +129,6 @@ def _hook(test: unittest.TestCase, params: FakeParams):
   assert spec2 is not None and spec2.loader is not None
   mod = importlib.util.module_from_spec(spec2)
   spec2.loader.exec_module(mod)
-  mod._saved = saved
   return mod
 
 

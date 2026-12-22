@@ -1,0 +1,301 @@
+"""
+FORK(CLOSE-FOLLOW): the comma 4's Settings > driving page (mici driving.py) with the fork's lines that lived in its
+toggles.py before upstream renamed the page (ef9a8d4a6, sync1207):
+
+  close follow   the "close follow at 1 bar" switch (CloseFollow), shown on the Elesys Accord with openpilot
+                 longitudinal only
+  radar dots     the "radar dots" switch (HudRadarDots), on every car
+  a pick leaves  a personality picked here clears CloseFollowOneBar, on the toggle's own Params handle, before the
+                 toggle writes the personality (distance_bars.py "ONLY THE BUTTON ENTERS IT")
+  D10            bar 1 - aggressive with the 1-bar mode in effect - reads "close follow" under the personality, as the
+                 dash (one bar) and the driving-personality popup show it
+
+The rule and the name are tested in-process (driving.py imports without a window). The page itself is driven in a
+headless raylib window in a child process (the test_software_update_button.py pattern): no window at all is a skip,
+anything after the window opened is a real result.
+"""
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+from openpilot.cereal import custom
+from opendbc.car.structs import car
+from opendbc.car.honda.values import HONDA_ELESYS
+from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
+
+ELESYS = sorted(HONDA_ELESYS)[0]
+
+
+def _cp(fingerprint=ELESYS, brand="honda", op_long=True):
+  return car.CarParams.new_message(brand=brand, carFingerprint=fingerprint, openpilotLongitudinalControl=op_long).as_reader()
+
+
+def _cp_sp(stock_acc=False):
+  return custom.CarParamsSP.new_message(flags=HondaFlagsSP.ELESYS_STOCK_ACC.value if stock_acc else 0).as_reader()
+
+
+class _Params:
+  def __init__(self, **v):
+    self.v = v
+
+  def get(self, key, block=False, return_default=False):
+    if key not in self.v and return_default:
+      return {"CloseFollow": True, "CloseFollowOneBar": False, "LongitudinalPersonality": 1}.get(key)
+    return self.v.get(key)
+
+
+class _Broken:
+  def get(self, *a, **k):
+    raise OSError("no params")
+
+
+class TestTheOneBarRule(unittest.TestCase):
+  """close_follow_one_bar(): DistanceBars.one_bar() read from params, for the offroad page."""
+
+  def test_in_effect(self):
+    from openpilot.selfdrive.ui.mici.layouts.settings.driving import close_follow_one_bar as rule
+    on = {"CloseFollow": True, "CloseFollowOneBar": True, "LongitudinalPersonality": 0}
+    assert rule(_Params(**on), _cp(), _cp_sp())
+    assert rule(_Params(CloseFollowOneBar=True, LongitudinalPersonality=0), _cp(), _cp_sp()), "the switch's default is on"
+
+  def test_not_in_effect(self):
+    from openpilot.selfdrive.ui.mici.layouts.settings.driving import close_follow_one_bar as rule
+    on = {"CloseFollow": True, "CloseFollowOneBar": True, "LongitudinalPersonality": 0}
+    assert not rule(_Params(**{**on, "CloseFollow": False}), _cp(), _cp_sp()), "the switch is the master"
+    assert not rule(_Params(**{**on, "CloseFollowOneBar": False}), _cp(), _cp_sp())
+    assert not rule(_Params(**{k: v for k, v in on.items() if k != "CloseFollowOneBar"}), _cp(), _cp_sp()), "default off"
+    for p in (1, 2):
+      assert not rule(_Params(**{**on, "LongitudinalPersonality": p}), _cp(), _cp_sp()), "only aggressive is bar 1"
+    assert not rule(_Params(**on), _cp(op_long=False), _cp_sp()), "stock longitudinal"
+    assert not rule(_Params(**on), _cp(), _cp_sp(stock_acc=True)), "stock ACC mode"
+    assert not rule(_Params(**on), _cp("TOYOTA_RAV4", brand="toyota"), _cp_sp()), "another car"
+    assert not rule(_Params(**on), None, None), "no CarParams yet"
+    assert not rule(_Broken(), _cp(), _cp_sp()), "unreadable is off"
+
+  def test_the_name(self):
+    from openpilot.selfdrive.ui.mici.layouts.settings.driving import personality_shown
+    from openpilot.sunnypilot.selfdrive.controls.lib.distance_bars import ONE_BAR_NAME
+    assert ONE_BAR_NAME == "close follow"
+    assert personality_shown("aggressive", True) == "close follow"
+    assert personality_shown("aggressive", False) == "aggressive"
+    for v in ("standard", "relaxed"):
+      assert personality_shown(v, True) == v and personality_shown(v, False) == v
+
+
+CHILD = r'''
+import json
+from types import SimpleNamespace
+import raylib_nb as rl
+from openpilot.system.ui.lib.application import gui_app, MousePos
+gui_app.init_window("driving-settings-test")
+print("INIT_OK", flush=True)
+
+# A checkout without git-lfs objects has pointer files for some of upstream's icons (the cruise speed dial): such an
+# icon draws as a blank of its size here. Only a pointer: any other image that fails to load still fails the test.
+_texture = gui_app.texture
+def texture(path, width, height, *a, **k):
+  try:
+    return _texture(path, width, height, *a, **k)
+  except ZeroDivisionError:
+    from openpilot.system.ui.lib.application import ASSETS_DIR
+    if ASSETS_DIR.joinpath(path).read_bytes()[:24] == b"version https://git-lfs.":
+      return rl.Texture(0, round(width), round(height), 1, 7)
+    raise
+gui_app.texture = texture
+
+from openpilot.cereal import custom, log
+from opendbc.car.structs import car
+from opendbc.car.honda.values import HONDA_ELESYS
+from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.mici.widgets import button
+from openpilot.selfdrive.ui.mici.layouts.settings import driving
+
+
+class FakeParams:
+  def __init__(self):
+    self.v = {}
+    self.log = []
+  def get(self, key, block=False, return_default=False):
+    if key not in self.v and return_default:
+      return {"CloseFollow": True, "LongitudinalPersonality": 1, "InitialCruiseSpeedKph": 0}.get(key)
+    return self.v.get(key)
+  def get_bool(self, key, block=False, default=False):
+    return bool(self.v.get(key, default))
+  def put(self, key, value, block=False):
+    self.log.append(["put", key, value])
+    self.v[key] = value
+  def put_bool(self, key, value, block=False):
+    self.log.append(["put_bool", key, bool(value)])
+    self.v[key] = bool(value)
+  def remove(self, key):
+    self.v.pop(key, None)
+
+
+class FakeSM:
+  def __init__(self):
+    self.updated = {"selfdriveState": False, "selfdriveStateSP": False}
+    self.sd = log.SelfdriveState.new_message(personality="aggressive")
+    self.sp = custom.SelfdriveStateSP.new_message()
+  def __getitem__(self, key):
+    return {"selfdriveState": self.sd, "selfdriveStateSP": self.sp}[key]
+
+
+P = FakeParams()
+button.Params = lambda: P          # every toggle's own handle is the page's params
+ui_state.params = P
+ui_state.update_params = lambda: None
+ui_state.started = False
+ui_state.has_longitudinal_control = True
+ELESYS = sorted(HONDA_ELESYS)[0]
+
+
+def cp(fingerprint=ELESYS, brand="honda", op_long=True):
+  return car.CarParams.new_message(brand=brand, carFingerprint=fingerprint, openpilotLongitudinalControl=op_long).as_reader()
+
+
+ui_state.CP = cp()
+ui_state.CP_SP = custom.CarParamsSP.new_message().as_reader()
+P.v.update({"CloseFollow": True, "CloseFollowOneBar": True, "LongitudinalPersonality": 0, "HudRadarDots": True})
+out = {}
+
+page = driving.DrivingLayoutMici()
+page.show_event()
+
+
+def frame():
+  rl.begin_drawing()
+  page.render(rl.Rectangle(0, 0, 536, 240))
+  rl.end_drawing()
+
+
+def view():
+  t = page._personality_toggle
+  return {"value": t.value, "shown": t._sub_label.text, "close_follow": bool(page._close_follow_toggle.is_visible)}
+
+
+for _ in range(3):
+  frame()
+items = page._scroller._items
+names = [getattr(w, "param", getattr(w, "_param", type(w).__name__)) for w in items]
+out["page"] = {"items": names, "radar_checked": bool(items[names.index("HudRadarDots")]._checked),
+               "radar_visible": bool(items[names.index("HudRadarDots")].is_visible),
+               "close_follow_checked": bool(page._close_follow_toggle._checked), **view()}
+
+# the switch off: no 1-bar mode, bar 2 is aggressive again
+P.v["CloseFollow"] = False
+page._update_one_bar(read_now=True)
+frame()
+out["switch_off"] = view()
+P.v["CloseFollow"] = True
+page._update_one_bar(read_now=True)
+out["switch_on"] = view()
+
+# a tap: the 1-bar mode is left, on the toggle's own handle, before the personality
+P.log.clear()
+page._personality_toggle._handle_mouse_release(MousePos(10, 10))
+frame()
+out["tap"] = {"log": list(P.log), "same_handle": page._personality_toggle._params is P, **view()}
+P.log.clear()
+page._personality_toggle._handle_mouse_release(MousePos(10, 10))
+out["tap_again"] = {"log": list(P.log), **view()}
+page._personality_toggle._handle_mouse_release(MousePos(10, 10))
+page._update_one_bar(read_now=True)
+out["back_to_aggressive"] = {"disk": [P.v["LongitudinalPersonality"], P.v["CloseFollowOneBar"]], **view()}
+
+# every other car: no switch, no 1-bar mode on the page
+P.v["CloseFollowOneBar"] = True
+ui_state.CP = cp("TOYOTA_RAV4", brand="toyota")
+page._update_toggles()
+frame()
+out["other_car"] = view()
+ui_state.CP = cp(op_long=False)
+ui_state.has_longitudinal_control = False
+page._update_toggles()
+out["stock_long"] = view()
+ui_state.CP = cp()
+ui_state.has_longitudinal_control = True
+ui_state.CP_SP = custom.CarParamsSP.new_message(flags=HondaFlagsSP.ELESYS_STOCK_ACC.value).as_reader()
+page._update_toggles()
+out["stock_acc"] = view()
+ui_state.CP_SP = custom.CarParamsSP.new_message().as_reader()
+page._update_toggles()
+out["elesys_again"] = view()
+
+# onroad: what selfdrived publishes, not the disk
+sm = FakeSM()
+ui_state.sm = sm
+ui_state.started = True
+P.v["CloseFollowOneBar"] = False
+sm.updated["selfdriveStateSP"] = True
+sm.sp.closeFollowOneBar = True
+frame()
+out["onroad_one_bar"] = view()
+sm.sp.closeFollowOneBar = False
+frame()
+out["onroad_two_bars"] = view()
+sm.updated["selfdriveStateSP"] = False
+P.v["CloseFollowOneBar"] = True
+frame()
+out["onroad_disk_ignored"] = view()
+print("RESULT " + json.dumps(out), flush=True)
+'''
+
+
+class TestTheDrivingPage(unittest.TestCase):
+  r: dict = {}
+  stdout = stderr = ""
+  returncode = -1
+
+  @classmethod
+  def setUpClass(cls):
+    env = {**os.environ, "RAYLIB_BACKEND": "headless", "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    p = subprocess.run([sys.executable, "-c", CHILD], env=env, capture_output=True, text=True, timeout=120)
+    cls.stdout, cls.stderr, cls.returncode = p.stdout, p.stderr, p.returncode
+    lines = [ln for ln in p.stdout.splitlines() if ln.startswith("RESULT ")]
+    cls.r = json.loads(lines[-1][len("RESULT "):]) if lines else {}
+
+  def setUp(self):
+    if "INIT_OK" not in self.stdout:
+      self.skipTest(f"no headless raylib window here: {self.stderr[-300:]}")
+    assert self.returncode == 0 and self.r, self.stderr[-2000:]
+
+  def test_the_fork_switches_are_on_the_page(self):
+    p = self.r["page"]
+    assert p["items"][:2] == ["LongitudinalPersonality", "CloseFollow"], p["items"]
+    assert "HudRadarDots" in p["items"] and p["items"][-1] == "OpenpilotEnabledToggle", p["items"]
+    assert p["radar_checked"] and p["radar_visible"], "radar dots: refreshed from params, on every car"
+    assert p["close_follow_checked"] and p["close_follow"], "close follow: shown on the Elesys Accord with op long"
+
+  def test_close_follow_only_where_it_runs(self):
+    assert self.r["other_car"]["close_follow"] is False
+    assert self.r["stock_long"]["close_follow"] is False
+    assert self.r["elesys_again"]["close_follow"] is True
+
+  def test_bar_1_reads_close_follow(self):
+    assert self.r["page"]["value"] == "aggressive" and self.r["page"]["shown"] == "close follow"
+    assert self.r["switch_off"]["shown"] == "aggressive", "the switch is the master"
+    assert self.r["switch_on"]["shown"] == "close follow"
+    for case in ("other_car", "stock_long", "stock_acc"):
+      assert self.r[case]["shown"] == "aggressive", case
+    assert self.r["elesys_again"]["shown"] == "close follow"
+
+  def test_a_pick_leaves_the_one_bar_mode_first(self):
+    t = self.r["tap"]
+    assert t["same_handle"], "the clear and the personality go through one Params handle"
+    assert t["log"] == [["put_bool", "CloseFollowOneBar", False], ["put", "LongitudinalPersonality", 1]], t["log"]
+    assert t["value"] == "standard" and t["shown"] == "standard"
+    assert self.r["tap_again"]["log"] == [["put", "LongitudinalPersonality", 2]], "nothing to clear: the pick alone"
+    b = self.r["back_to_aggressive"]
+    assert b["disk"] == [0, False] and b["shown"] == "aggressive", "a pick never enters the 1-bar mode"
+
+  def test_onroad_follows_selfdrived(self):
+    assert self.r["onroad_one_bar"]["shown"] == "close follow"
+    assert self.r["onroad_two_bars"]["shown"] == "aggressive"
+    assert self.r["onroad_disk_ignored"]["shown"] == "aggressive", "onroad the dash's mode, not the disk's"
+
+
+if __name__ == "__main__":
+  unittest.main()

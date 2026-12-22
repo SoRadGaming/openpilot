@@ -201,7 +201,7 @@ class TestBundledOffer(unittest.TestCase):
 
 CHILD = r'''
 import dataclasses, json, time
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 gui_app.init_window("gateway-lamp-board-test")
 print("INIT_OK", flush=True)

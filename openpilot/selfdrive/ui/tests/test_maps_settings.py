@@ -199,7 +199,9 @@ class TestMapsSettings(unittest.TestCase):
     assert m and len(m.group(1)) <= 18, "a toggle title over 18 chars drops to the smaller font"
 
   def test_no_glyphs_the_baked_font_does_not_have(self):
-    extra = re.search(r'EXTRA_FONT_CHARS\s*=\s*"([^"]*)"', APPLICATION.read_text(encoding="utf-8")).group(1)
+    m = re.search(r'EXTRA_FONT_CHARS\s*=\s*"([^"]*)"', APPLICATION.read_text(encoding="utf-8"))
+    assert m, "EXTRA_FONT_CHARS not found in application.py"
+    extra = m.group(1)
     allowed = set(map(chr, range(32, 127))) | set(extra)
     for path in (MAPS_PANEL, MICI_SETTINGS):
       src = path.read_text(encoding="utf-8")
