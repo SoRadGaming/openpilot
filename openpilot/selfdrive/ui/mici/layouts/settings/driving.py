@@ -6,11 +6,14 @@ from opendbc.car.honda.values import HONDA_ELESYS  # FORK(CLOSE-FOLLOW)
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
 # FORK(CLOSE-FOLLOW): sync1207 D10, the 1-bar mode on this page - the rule and the name distance_bars.py gives it
 from openpilot.sunnypilot.selfdrive.controls.lib.close_follow_gate import close_follow_applies, read_switch
+from openpilot.selfdrive.ui.mici.widgets.dialog import SettingDescriptionDialog  # FORK(HONDA_ACCORD_9G_AU)
+from openpilot.selfdrive.ui.sunnypilot.personality_text import elesys_personality_description  # FORK(HONDA_ACCORD_9G_AU)
 from openpilot.sunnypilot.selfdrive.controls.lib.distance_bars import AGGRESSIVE, ONE_BAR_NAME, PERSONALITY_PARAM, read_one_bar_param
 
 PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
@@ -47,6 +50,9 @@ class DrivingLayoutMici(NavScroller):
                                                                "Relaxed follows at the same distance as Standard, with gentler acceleration.\n" +
                                                                "Use the steering wheel distance button on supported cars.",
                                                    select_callback=self._on_personality)
+    # FORK(HONDA_ACCORD_9G_AU): the Elesys Accord's own description (personality_text.py), picked when it is opened
+    self._upstream_personality_description = self._personality_toggle._long_press_callback
+    self._personality_toggle.set_long_press_callback(self._show_personality_description)
     # FORK(CLOSE-FOLLOW): close follow in queues (close_follow.py), the master: on, the steering wheel's distance button
     # steps 4 -> 3 -> 2 -> 1 bar and at 1 bar it follows closer below ~20 km/h; off, the button steps 4 -> 3 -> 2 and
     # close follow only logs what it would do (push14, distance_bars.py). The Elesys Accord with openpilot longitudinal
@@ -143,6 +149,14 @@ class DrivingLayoutMici(NavScroller):
       item.set_checked(ui_state.params.get_bool(key))
 
     self._update_one_bar(read_now=True)  # FORK(CLOSE-FOLLOW)
+
+  def _show_personality_description(self):  # FORK(HONDA_ACCORD_9G_AU)
+    text = elesys_personality_description(ui_state.CP)
+    if text is None:
+      if self._upstream_personality_description is not None:
+        self._upstream_personality_description()
+    else:
+      gui_app.push_widget(SettingDescriptionDialog("driving personality", tr(text)))
 
   def _on_personality(self, value: str):
     # FORK(CLOSE-FOLLOW): a tap here picks one of the three personalities, so it leaves the 1-bar mode (a settings change;

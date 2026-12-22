@@ -7,6 +7,8 @@ toggles.py before upstream renamed the page (ef9a8d4a6, sync1207):
   radar dots     the "radar dots" switch (HudRadarDots), on every car
   a pick leaves  a personality picked here clears CloseFollowOneBar, on the toggle's own Params handle, before the
                  toggle writes the personality (distance_bars.py "ONLY THE BUTTON ENTERS IT")
+  description    the personality's long-press description is the Elesys Accord's own there (personality_text.py: relaxed
+                 has a longer gap, no personality has firmer gas), upstream's on every other car
   D10            bar 1 - aggressive with the 1-bar mode in effect - reads "close follow" under the personality, as the
                  dash (one bar) and the driving-personality popup show it
 
@@ -193,6 +195,25 @@ P.v["CloseFollow"] = True
 page._update_one_bar(read_now=True)
 out["switch_on"] = view()
 
+# the description a long press opens: this car's own, upstream's on every other car
+shown = []
+from openpilot.selfdrive.ui.mici.widgets import dialog
+
+
+def description(CP):
+  shown.clear()
+  ui_state.CP, was = CP, ui_state.CP
+  page._personality_toggle._long_press_callback()
+  ui_state.CP = was
+  return list(shown)
+
+
+# (the class the toggle took when it was built)
+dialog.SettingDescriptionDialog.__init__ = lambda self, title, text, icon=None: shown.extend([title, text])
+push, gui_app.push_widget = gui_app.push_widget, lambda w: None
+out["description"] = {"elesys": description(cp()), "other": description(cp("TOYOTA_RAV4", brand="toyota")), "none": description(None)}
+gui_app.push_widget = push
+
 # a tap: the 1-bar mode is left, on the toggle's own handle, before the personality
 P.log.clear()
 page._personality_toggle._handle_mouse_release(MousePos(10, 10))
@@ -290,6 +311,25 @@ class TestTheDrivingPage(unittest.TestCase):
     assert self.r["tap_again"]["log"] == [["put", "LongitudinalPersonality", 2]], "nothing to clear: the pick alone"
     b = self.r["back_to_aggressive"]
     assert b["disk"] == [0, False] and b["shown"] == "aggressive", "a pick never enters the 1-bar mode"
+
+  def test_the_description_is_true_on_this_car(self):
+    d = self.r["description"]
+    assert d["elesys"][0] == d["other"][0] == "driving personality", d
+    here, other = d["elesys"][1], d["other"][1]
+    assert "Relaxed keeps a longer gap than Standard" in here and "no firmer gas" in here, here
+    assert "same distance as Standard" not in here and "firmer gas and braking" not in here, here
+    # upstream's words, and no CarParams yet is upstream's too: if they change, read personality_text.py's again
+    assert "Aggressive follows closer, with firmer gas and braking." in other, other
+    assert "Relaxed follows at the same distance as Standard, with gentler acceleration." in other, other
+    assert d["none"] == d["other"]
+
+  def test_the_description_follows_what_the_planner_does(self):
+    from openpilot.cereal import log
+    from openpilot.selfdrive.controls.lib.longitudinal_planner import elesys_accel_boost_off
+    from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import elesys_follow_time, get_t_follow
+    P = log.LongitudinalPersonality
+    assert elesys_follow_time(_cp()) and elesys_accel_boost_off(_cp()), "the default: a longer relaxed gap, no boost"
+    assert get_t_follow(P.relaxed, True) > get_t_follow(P.standard, True) > get_t_follow(P.aggressive, True)
 
   def test_onroad_follows_selfdrived(self):
     assert self.r["onroad_one_bar"]["shown"] == "close follow"
