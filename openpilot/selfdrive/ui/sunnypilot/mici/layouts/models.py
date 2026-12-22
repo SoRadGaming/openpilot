@@ -10,7 +10,7 @@ import raylib_nb as rl
 
 from openpilot.cereal import custom
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
-from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle
+from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, set_model_reset_alert
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
 from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.selfdrive.ui.sunnypilot.model_info import (active_source, big_model_state, bundles_for_source, carrying_model,
@@ -176,6 +176,7 @@ class ModelsLayoutMici(NavScroller):
 
   def _select_default(self, source):
     ui_state.params.remove(ACTIVE_BUNDLE_KEYS[source])
+    set_model_reset_alert(False)  # FORK(MODELS)
     self._pop_to_main()
 
   def _confirm_clear_cache(self):

@@ -138,6 +138,16 @@ def resolve_bundle_by_ref(
   return None
 
 
+def set_model_reset_alert(show: bool, name: str | None = None) -> None:
+  """FORK(MODELS): tell the driver that the model they picked was dropped and the default drives. Up, across restarts, until
+  a model is picked again (a finished download, or the default selected in the settings)."""
+  try:
+    from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert  # here: modeld imports this module too
+    set_offroad_alert("Offroad_DrivingModelReset", show, name)
+  except Exception:
+    cloudlog.exception("model reset alert failed")
+
+
 def _validate_active_bundle(params: Params, source: str, available_bundles: list[custom.ModelManagerSP.ModelBundle] | None = None) -> None:
   key = ACTIVE_BUNDLE_KEYS[source]
   raw_bundle = params.get(key)
@@ -152,6 +162,9 @@ def _validate_active_bundle(params: Params, source: str, available_bundles: list
     cloudlog.warning(f"Active model bundle invalid for {source}; resetting to default")
     params.remove(key)
     _LAST_VALIDATED_RAW[key] = None
+    if source == get_active_source():
+      name = raw_bundle.get("displayName") if isinstance(raw_bundle, dict) else None
+      set_model_reset_alert(True, name or "The model you selected")
   else:
     _LAST_VALIDATED_RAW[key] = raw_bundle
 

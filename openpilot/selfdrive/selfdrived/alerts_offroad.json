@@ -69,6 +69,11 @@
     "severity": 0,
     "_comment": "FORK(NSW-ZONES): set by mapd_manager. Extra field: why (old data, or the school-day calendar ending)."
   },
+  "Offroad_DrivingModelReset": {
+    "text": "Driving model reset. %1 does not work with this version, so the default model will drive. Select a model in the models settings: yours again, or the default to clear this alert.",
+    "severity": 1,
+    "_comment": "FORK(MODELS): set by models_manager when it drops the selected model. Extra field: the model's name."
+  },
   "Offroad_DriverMonitoringUncertain": {
     "text": "Poor driver visibility. Ensure the device has a clear view of the driver, which can be checked in the device settings. Extreme lighting conditions or unconventional mounting positions may also trigger this alert.",
     "severity": 0
