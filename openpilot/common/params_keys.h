@@ -166,7 +166,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CarPlatformBundle", {PERSISTENT | BACKUP, JSON}},
     {"ChevronInfo", {PERSISTENT | BACKUP, INT, "4"}},
     // FORK(CLOSE-FOLLOW): close follow in queues (close_follow.py, HONDA_ELESYS with openpilot longitudinal), the user's
-    // switch (comma 4 Toggles 'close follow at 1 bar', sunnylink Vehicle > Honda): on (the default) live - since push14
+    // switch (comma 4 Settings > driving 'close follow at 1 bar', sunnylink Vehicle > Honda): on (the default) live - since push14
     // only in the dash's 1-bar mode (CloseFollowOneBar) - off shadow, computed and logged as customReserved15, the plan
     // untouched. plannerd re-reads it every 3 s and at every engage, selfdrived every 0.1 s. Replaces push13's
     // CloseFollowMode (0/1/2, never set by any UI), which is no longer registered.

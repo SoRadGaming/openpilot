@@ -2,7 +2,7 @@
 
 Since sunnypilot #2146 (sync1207) card hands CI.apply the capnp READER of carControlSP, as SubMaster gives it. push20
 first rebuilt it as a structs.CarControlSP dataclass by hand (convert_carControlSP(), now gone), and that conversion
-once missed a nested struct: when lateralControl was added (routes 15646e8515eda1a7 b5-b8) card died on
+once missed a nested struct: when lateralControl was added (routes b5-b8) card died on
 CC_SP.lateralControl.integrator every frame. With card down, the panda keeps blocking the stock SCM_BUTTONS (0x1A6)
 that only card re-sends to the Elesys radar, the radar loses the car, and it latches ACC and CMBS faults.
 

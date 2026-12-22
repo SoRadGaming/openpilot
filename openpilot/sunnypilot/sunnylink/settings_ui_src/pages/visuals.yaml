@@ -180,7 +180,7 @@ sections:
       is a track openpilot is not following; cyan is the car it is following (a second, smaller cyan dot is the next
       car it watches); a cyan ring is something on the radar that openpilot holds its speed back for without
       following it as a car. A car only the camera sees has no dot. Off by default. It only draws; it changes nothing
-      openpilot does. Also on the comma 4 under Settings > toggles.
+      openpilot does. Also on the comma 4 under Settings > driving.
 - id: developer_ui
   title: Developer UI Info
   description: Speedometer and debug display options

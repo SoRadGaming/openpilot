@@ -314,8 +314,7 @@ class TestSchedule(OpenpilotTestCase):
     assert "Only at 1 bar on the dash" in desc, desc
     assert "4 bars (relaxed), 3 (standard), 2 (aggressive) and 1 (aggressive with Close Follow)" in desc, desc
     assert "Off - the button steps 4, 3 and 2 only" in desc, desc
-    # sync1207: "holding the button still switches experimental mode" is no longer pinned - upstream removed experimental
-    # mode (#39097), so the sentence is due to leave settings_ui.json
+    assert 'experimental mode' not in desc, desc   # sync1207: upstream removed it, and the hold that switched it (#39097)
     assert "hands the gap back to aggressive's by about 17 km/h" in desc, desc   # (test_it_hands_back_by_itself: 17.2)
     assert "the dash shows 1 bar" in mark, mark
     # the push14 review: a personality picked in sunnylink leaves the 1-bar mode too (personality_picked), and the switch

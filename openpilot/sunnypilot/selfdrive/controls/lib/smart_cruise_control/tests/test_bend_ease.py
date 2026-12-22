@@ -423,7 +423,6 @@ def build_sm(v: float, radius: float | None, at: float = 0.0, lat=True, gas=Fals
   ctl.controlsState.longControlState = LongCtrlState.off if gas else LongCtrlState.pid
   services['controlsState'] = ctl.controlsState.as_reader()
   ss = messaging.new_message('selfdriveState')
-  ss.selfdriveState.experimentalMode = True
   ss.selfdriveState.enabled = True
   ss.selfdriveState.personality = log.LongitudinalPersonality.aggressive
   services['selfdriveState'] = ss.selfdriveState.as_reader()
@@ -437,8 +436,12 @@ def build_sm(v: float, radius: float | None, at: float = 0.0, lat=True, gas=Fals
   m.modelV2.orientationRate.z = [float(x) for x in rate]
   m.modelV2.velocity.x = [float(x) for x in vel]
   m.modelV2.position.x = [float(x) for x in pos]
+  m.modelV2.position.t = [float(x) for x in ModelConstants.T_IDXS]   # (another car's accel boost divides by it)
   m.modelV2.action.desiredAcceleration = e2e
   m.modelV2.meta.laneChangeState = lc
+  # sync1207: upstream's MPC reads the model's leads and takes their accel for a radar lead the model sees too (#39445)
+  for ml in m.modelV2.init('leadsV3', 3):
+    ml.a = [0.0] * 6
   services['modelV2'] = m.modelV2.as_reader()
   return _SM(services)
 
@@ -523,12 +526,16 @@ class TestBendEasePlanner(OpenpilotTestCase):
   def test_live_eases_through_scc_vision_at_0_6_at_most(self):
     Params().put(be.PARAM, 2)
     pl = planner()
-    out = drive(pl, ROUTE)
+    out, v_plan = [], []
+    for n, kw in ROUTE:
+      for _ in range(n):
+        out += drive(pl, [(1, kw)])
+        v_plan.append(float(pl.v_desired_filter.x))
     ref = drive(planner(without=True), ROUTE)
     self.assertEqual(out[:20], ref[:20], "straight: untouched")
     accels = [o[0] for o in out[20:100]]
     # it asks for its 0.6; the planner's cruise floor (A_CRUISE_MIN, -0.5 since commaai/openpilot#39060) gives it 0.5
-    from openpilot.selfdrive.controls.lib.longitudinal_planner import A_CRUISE_MIN
+    from openpilot.selfdrive.controls.lib.longitudinal_planner import A_CRUISE_MIN, J_CRUISE_BP, J_CRUISE_VALS
     floor = max(-be.ELESYS_TUNE.decel, A_CRUISE_MIN)
     self.assertGreaterEqual(min(accels), floor - 1e-6)
     self.assertLess(min(accels), floor + 0.05, "it gets to the planner's floor")
@@ -536,7 +543,11 @@ class TestBendEasePlanner(OpenpilotTestCase):
     self.assertTrue(int(LongitudinalPlanSource.sccVision) in {o[2] for o in out[20:100]}, "the planner's source")
     self.assertTrue(all(o[0] <= r[0] + 1e-9 for o, r in zip(out, ref, strict=True)), "it only ever lowers the plan")
     steps = np.diff([0.0] + accels)
-    self.assertGreaterEqual(steps.min(), -0.8 * DT_MDL - 1e-6, "the planner's cruise jerk limit shapes the onset")
+    # (0.8 m/s^3 at 25 m/s; a little more as the plan slows: since sync1207 the limit is the one at the plan's own speed,
+    # commaai/openpilot#39589, not the car's)
+    jerk = float(np.interp(min(v_plan[:100]), J_CRUISE_BP, J_CRUISE_VALS))
+    self.assertLess(jerk, 0.85)
+    self.assertGreaterEqual(steps.min(), -jerk * DT_MDL - 1e-6, "the planner's cruise jerk limit shapes the onset")
 
   def test_live_a_lower_scc_v_or_sla_target_stays(self):
     # SCC-V or SLA asking for less than the bend's speed: the planner's min() chose it, and the bend leaves the source
@@ -585,7 +596,9 @@ class TestBendEasePlanner(OpenpilotTestCase):
         ref += drive(ref_pl, [(1, kw)])
         vdf.append(float(pl.v_desired_filter.x))
         ref_vdf.append(float(ref_pl.v_desired_filter.x))
-    self.assertLess(min(o[0] - r[0] for o, r in zip(out, ref, strict=True)), -0.3, "it eases the plan")
+    # (-0.29 here, -0.39 before sync1207: the cruise law is run at the plan's own speed now, commaai/openpilot#39589, which
+    # in this open loop - the car keeps 25 m/s - falls with the eased plan while the car's does not)
+    self.assertLess(min(o[0] - r[0] for o, r in zip(out, ref, strict=True)), -0.25, "it eases the plan")
     raised = [i for i, (o, r) in enumerate(zip(out, ref, strict=True)) if o[0] > r[0] + 1e-6]
     self.assertTrue(raised, "the documented rise behind a lead (bend_ease.apply)")
     for i, (o, r) in enumerate(zip(out, ref, strict=True)):

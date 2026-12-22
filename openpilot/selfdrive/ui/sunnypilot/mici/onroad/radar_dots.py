@@ -6,7 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 
 FORK(HUD): radar dots (push13, 2026-10-24) - every track the car's radar reports (radarTracks, card's RadarData; the
 old liveTracks) as a small dot on the comma 4's road view, on the road under the object, with the track(s) radard
-picked as the lead marked. A diagnostic, OFF by default: HudRadarDots, Settings > toggles 'radar dots' on the comma 4
+picked as the lead marked. A diagnostic, OFF by default: HudRadarDots, Settings > driving 'radar dots' on the comma 4
 and sunnylink Visuals > HUD 'Radar Dots'. Display only: nothing that drives reads anything here.
 
 What the dots say:

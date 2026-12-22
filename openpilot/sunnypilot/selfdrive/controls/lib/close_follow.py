@@ -3,7 +3,7 @@ FORK(CLOSE-FOLLOW): close follow in queues (the owner's round-5 request: "close 
 in, gap grows back with speed"). push13 built it in shadow; release13 makes it LIVE (owner, 2026-10-24: "Automatic in
 queues", "Live now, with a safety limit", "Safe limit only").
 
-THE SWITCH: one user setting, CloseFollow (a BOOL, default ON; comma 4 Settings > Toggles 'close follow at 1 bar',
+THE SWITCH: one user setting, CloseFollow (a BOOL, default ON; comma 4 Settings > driving 'close follow at 1 bar',
 sunnylink Vehicle > Honda 'Close Follow'). ON: live - close follow shapes the plan - but since push14 (the four dash
 bars, distance_bars.py) only in the dash's 1-bar mode, the fourth step of the steering wheel's distance button
 (4 relaxed, 3 standard, 2 aggressive, 1 aggressive with close follow). OFF, or at 4, 3 or 2 bars: shadow - it computes
