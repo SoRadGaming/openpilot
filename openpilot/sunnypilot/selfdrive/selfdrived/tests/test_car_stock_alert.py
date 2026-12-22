@@ -817,8 +817,8 @@ def startup_cruise(cp, stock_acc=False, diag=False, bus_off=False, cruise_on=Tru
 
 
 class TestStartupCruise(OpenpilotTestCase):
-  """sync1207 D6: upstream's startupCruiseCanceled, silent on this car in stock ACC mode and while a diagnostic tool
-  keeps the car stock; upstream's everywhere else."""
+  """sync1207 D6: upstream's startupCruiseCanceled, silent on this car in stock ACC mode and while a diagnostic tool or
+  the bus-off fallback keeps the car stock; upstream's everywhere else."""
 
   def test_upstreams_alert_on_this_car_otherwise(self):
     self.assertEqual(startup_cruise(make_cp()), [True, False], "once, on the first frame")
@@ -831,13 +831,14 @@ class TestStartupCruise(OpenpilotTestCase):
     self.assertEqual(startup_cruise(make_cp(), diag=True), [False, False])
     self.assertEqual(startup_cruise(make_cp(), stock_acc=True, diag=True), [False, False])
 
-  def test_a_bus_off_is_not_a_reason(self):
-    """D6 names stock ACC mode and the diagnostic tool's hold only."""
-    self.assertEqual(startup_cruise(make_cp(), bus_off=True), [True, False])
+  def test_silent_while_the_bus_off_fallback_holds_the_car_stock(self):
+    """CarBusOffStock at selfdrived's start: the panda is in NO_OUTPUT until the ignition goes off and cancels nothing."""
+    self.assertEqual(startup_cruise(make_cp(), bus_off=True), [False, False])
+    self.assertEqual(startup_cruise(make_cp(), bus_off=True, diag=True, stock_acc=True), [False, False])
 
   def test_every_other_car_is_upstreams(self):
     for cp in (make_cp(fingerprint=CAR.HONDA_CIVIC), make_cp(passive=True)):
-      for kw in ({}, {"stock_acc": True}, {"diag": True}):
+      for kw in ({}, {"stock_acc": True}, {"diag": True}, {"bus_off": True}):
         with self.subTest(fingerprint=cp.carFingerprint, passive=cp.passive, **kw):
           self.assertEqual(startup_cruise(cp, **kw), [True, False])
 

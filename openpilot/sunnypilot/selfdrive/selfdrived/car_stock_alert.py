@@ -36,9 +36,11 @@ MADS reads both lists: the NO_ENTRY of our SP events keeps a paused MADS paused.
 STARTUP CRUISE (sync1207, owner decision D6). Upstream's startupCruiseCanceled ("Cruise Canceled / Cruise was on at
 startup", the disengage chime) is raised once, on selfdrived's first frame, when stock cruise is already on: openpilot
 is about to cancel it. On this car openpilot cancels nothing in stock ACC mode (the car's ACC drives, openpilot steers
-only) or while a diagnostic tool keeps the car stock, so there it stays silent (silences_startup_cruise); everywhere
-else it is upstream's. The diagnostic tool is read as for the note above, in params_thread, whose first read normally
-lands well before that first frame (selfdrived adds no events until every service is valid, or for 6 s).
+only) or while the car is stock for either reason above - a diagnostic tool, or the bus-off fallback (selfdrived
+restarting inside the key cycle it latched in: NO_OUTPUT sends no cancel) - so there it stays silent
+(silences_startup_cruise); everywhere else it is upstream's. The two reasons are read as for the notes above, in
+params_thread, whose first read normally lands well before that first frame (selfdrived adds no events until every
+service is valid, or for 6 s).
 """
 from openpilot.cereal import log, custom
 from opendbc.car import structs
@@ -90,8 +92,9 @@ class CarStockAlert:
       self.bus_off = params.get_bool("CarBusOffStock")
 
   def silences_startup_cruise(self, CP, CP_SP) -> bool:
-    """sync1207 D6: no startupCruiseCanceled in stock ACC mode or while a diagnostic tool keeps the car stock (above)."""
-    return self.armed and (self.diag or stock_acc_active(CP, CP_SP))
+    """sync1207 D6: no startupCruiseCanceled in stock ACC mode, or while a diagnostic tool or the bus-off fallback keeps
+    the car stock (above)."""
+    return self.armed and (self.diag or self.bus_off or stock_acc_active(CP, CP_SP))
 
   def update(self, events, panda_states, mismatch_counter: int, active: bool, mads_moving: bool = False) -> list[int]:
     """One selfdrived frame, after the pandaStates loop has raised controlsMismatch. Edits `events` (the mask and the
