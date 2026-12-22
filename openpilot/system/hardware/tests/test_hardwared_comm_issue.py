@@ -5,6 +5,7 @@ unpatched hardwared beside it) is comm_issue/fault_injection.py; these are its f
 """
 import contextlib
 import fcntl
+from itertools import pairwise
 import math
 import os
 import queue
@@ -177,7 +178,7 @@ class TestHardwareThreadNeverWaits(OpenpilotTestCase):
 
     assert hold_done.is_set()
     assert not hw.is_alive()
-    gaps = [b - a for a, b in zip(recv, recv[1:], strict=False)]
+    gaps = [b - a for a, b in pairwise(recv)]
     assert gaps and max(gaps) < 1.5, f"deviceState stopped for {max(gaps):.2f} s while the params lock was held"
     assert len(recv) >= 15, recv
 
@@ -191,8 +192,8 @@ class TestHardwareThreadNeverWaits(OpenpilotTestCase):
     assert len(tici) <= 1, tici  # was one remove() every loop
     metered = [w for w in writes if w[2] == "NetworkMetered"]
     assert len(metered) <= 1, metered  # on change (and once a minute), was every loop
-    # the same for GithubRunnerSufficientVoltage: False until the first peripheralState can be the one change
-    runner = [w[4] for w in writes if w[2] == "GithubRunnerSufficientVoltage"]
-    assert len(runner) <= 2 and all(a != b for a, b in zip(runner, runner[1:], strict=False)), runner
+    # GithubRunnerSufficientVoltage was the third on-change write here; upstream removed the key (61d3e421e, sync1207),
+    # and a write of an unregistered key raises, so hardwared must not write it at all any more
+    assert not [w for w in writes if w[2] == "GithubRunnerSufficientVoltage"]
     # the storage report ran - on a thread of its own: its 3 s are not in the gaps above
     assert report_threads and hw.ident not in report_threads, report_threads

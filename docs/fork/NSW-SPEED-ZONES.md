@@ -257,7 +257,11 @@ maps page shows.
 `nsw_zones/matcher.py`, fed by `NswZoneMapData` once per mapd tick (1 Hz, the rate that was validated). Its inputs:
 
 - position, course and accuracy from `gpsLocationExternal`, fresh within 1.5 s and with a fix. `gps_ok` also needs
-  `liveLocationKalman.gpsOK`.
+  `gpsLocationSP` (upstream's `gps_fuser`) fresh within 2 s with `hasFix` and `gpsOK`. Until sync1207 this was
+  `liveLocationKalman.gpsOK`; upstream removed `locationd_llk`. The position stays the raw fix's: in the offline
+  replay of 15 drives (four tunnel passes among them), push20's rule and this one gave the same zone sequence on every
+  drive, the only change being the first fix of a drive matched one tick sooner. Feeding the fuser's own position and
+  heading instead changed the sequence on 7 of 11 drives (ambiguous ticks, so silence, where push20 matched).
 - speed from `carState.vEgo`.
 - yaw from `degrees(deviceMotion.orientationNED.z)` while it is valid. `deviceMotion` is upstream's new name for
   `livePose`.

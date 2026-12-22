@@ -26,7 +26,11 @@ roadName is always OSM's: the resolver's GPS-return settle window watches it.
 
 INPUTS, once per tick (1 Hz, as validated on the owner's drives):
   position, course, accuracy   the GPS service (gpsLocationExternal on a u-blox device), fresh within 1.5 s, with a fix
-  gps_ok                       ... AND liveLocationKalman.gpsOK (fresh within 2 s): the P1 replay's rule
+  gps_ok                       ... AND gpsLocationSP (upstream's gps_fuser) fresh within 2 s with hasFix and gpsOK. Until
+                               sync1207 this was liveLocationKalman.gpsOK, the P1 replay's rule; upstream removed
+                               locationd_llk. The position, course and accuracy stay the raw fix's: replayed on 15 of the
+                               owner's drives (four tunnel passes among them), this gate gave push20's zone sequence on
+                               every one, while the fuser's own position and heading changed it on 7 of 11
   speed                        carState.vEgo (fresh), else the GPS speed; it drives the tunnel odometry
   yaw                          degrees(deviceMotion.orientationNED.z) while orientationNED.valid (deviceMotion is what
                                upstream renamed livePose to). Fed every tick: the pre-loss history seeds dead reckoning.
@@ -77,7 +81,7 @@ STALE_DATA_DAYS = 60  # the maps-data offroad alert: data older than this ...
 CALENDAR_WARN_DAYS = 60  # ... or a school calendar ending within this
 
 GPS_MAX_AGE_S = 1.5
-LLK_MAX_AGE_S = 2.0
+FUSER_MAX_AGE_S = 2.0  # gpsLocationSP, published at 20 Hz (was LLK_MAX_AGE_S, the same 2 s, for liveLocationKalman)
 CAR_STATE_MAX_AGE_S = 1.0
 MOTION_MAX_AGE_S = 1.0
 LOG_FIRST_ERRORS = 5
@@ -132,8 +136,8 @@ class NswZoneMapData(OsmMapData):
     self.cam_errors = 0
     try:
       self.gps_service = get_gps_location_service(self.params)
-      # replaces BaseMapData's liveLocationKalman-only SubMaster; liveLocationKalman stays first for OsmMapData
-      self.sm = messaging.SubMaster(['liveLocationKalman', 'carState', 'deviceMotion', self.gps_service])
+      # replaces BaseMapData's gpsLocationSP-only SubMaster; OsmMapData still reads gpsLocationSP from it
+      self.sm = messaging.SubMaster(['carState', 'deviceMotion', self.gps_service, 'gpsLocationSP'])
       self.dir = data_dir or downloader.data_dir()
       self.mode = read_mode(self.params)
       if load:
@@ -197,10 +201,11 @@ class NswZoneMapData(OsmMapData):
 
   def matcher_inputs(self) -> dict:
     now = time.monotonic()
-    llk = self.sm['liveLocationKalman']
+    fused = self.sm['gpsLocationSP']
     gps = self.sm[self.gps_service]
     have_fix = self._fresh(self.gps_service, GPS_MAX_AGE_S, now) and bool(gps.hasFix)
-    gps_ok = have_fix and self._fresh('liveLocationKalman', LLK_MAX_AGE_S, now) and bool(llk.gpsOK)
+    gps_ok = (have_fix and self._fresh('gpsLocationSP', FUSER_MAX_AGE_S, now) and bool(fused.hasFix)
+              and bool(fused.gpsOK))
 
     if self._fresh('carState', CAR_STATE_MAX_AGE_S, now):
       speed = float(self.sm['carState'].vEgo)

@@ -17,6 +17,7 @@
 #include "common/util.h"
 #include "common/hardware/hw.h"
 #include "selfdrive/pandad/car_bus_guard.h"  // FORK(HONDA_ACCORD_9G_AU)
+#include "selfdrive/pandad/log_rate.h"  // FORK(SWAGLOG)
 
 #define MAX_IR_PANDA_VAL 50
 #define CUTOFF_IL 400
@@ -68,6 +69,10 @@ void can_send_thread(Panda *panda, bool fake_send) {
   assert(subscriber != NULL);
   subscriber->setTimeout(100);
 
+  // FORK(SWAGLOG): "sendcan too old to send" once a second at most, with the count held back, and the rest of a burst
+  // counted once sending resumes (log_rate.h)
+  LogRate too_old_log(1000000000ULL);
+
   // run as fast as messages come in
   while (!do_exit) {
     std::unique_ptr<Message> msg(subscriber->receive());
@@ -79,10 +84,17 @@ void can_send_thread(Panda *panda, bool fake_send) {
     cereal::Event::Reader event = cmsg.getRoot<cereal::Event>();
 
     // Don't send if older than 1 second
-    if ((nanos_since_boot() - event.getLogMonoTime() < 1e9) && !fake_send) {
+    const uint64_t now = nanos_since_boot();  // FORK(SWAGLOG): one clock read, for the check and the log lines
+    if ((now - event.getLogMonoTime() < 1e9) && !fake_send) {
+      if (const uint64_t held = too_old_log.take_held(now)) {  // FORK(SWAGLOG)
+        LOGE("sendcan too old to send: %" PRIu64 " more held back, sending again", held);
+      }
       panda->can_send(event.getSendcan());
     } else {
-      LOGE("sendcan too old to send: %" PRIu64 ", %" PRIu64, nanos_since_boot(), event.getLogMonoTime());
+      if (too_old_log.allow(now)) {
+        LOGE("sendcan too old to send: %" PRIu64 ", %" PRIu64 " (%" PRIu64 " more held back since the last line)",
+             now, event.getLogMonoTime(), too_old_log.suppressed());
+      }
     }
   }
 }

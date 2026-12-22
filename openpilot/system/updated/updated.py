@@ -21,9 +21,12 @@ from openpilot.common.hardware import AGNOS, HARDWARE
 from openpilot.common.version import SP_BRANCH_MIGRATIONS
 # FORK(UPDATER): the download progress shown on the comma 4's software page
 from openpilot.sunnypilot.system.updated.download_progress import (DownloadProgress, git_fetch_with_progress,
-                                                                   PHASE_CODE, PHASE_CHECKOUT, PHASE_OS)
+                                                                   lfs_pull_with_progress, PHASE_CODE,
+                                                                   PHASE_CHECKOUT, PHASE_LFS, PHASE_OS)
 # FORK(UPDATER): no fresh 2.5 GB copy when FINALIZED already holds the commit and branch just fetched
 from openpilot.sunnypilot.system.updated.finalize_reuse import finalized_id, reuse_finalized
+# FORK(UPDATER): master left out of the software pages' branch list (sync1207 D16)
+from openpilot.sunnypilot.system.updated.branch_picker import picker_branches
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -270,7 +273,9 @@ class Updater:
 
     self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
     if len(self.branches):
-      self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
+      # FORK(UPDATER): the list the pages offer; Updater.branches keeps every head (branch_picker.py)
+      self.params.put("UpdaterAvailableBranches", ','.join(picker_branches(self.branches.keys(), self.target_branch)),
+                      block=True)
 
     last_uptime_onroad = self.params.get("UptimeOnroad", return_default=True)
     last_route_count = self.params.get("RouteCount", return_default=True)
@@ -401,7 +406,10 @@ class Updater:
     # Only checkouts with LFS files need a client, so release updates don't depend on git-lfs
     if run(["git", "ls-files", ":(attr:filter=lfs)"], OVERLAY_MERGED):
       lfs = os.path.join(OVERLAY_MERGED, "tools/lfs.sh")
-      run([lfs, "pull"] if os.path.isfile(lfs) else ["git", "lfs", "pull"], OVERLAY_MERGED)
+      # FORK(UPDATER): a phase, and a meter over the missing objects' bytes, for the pull (download_progress.py)
+      self.progress.set(PHASE_LFS)
+      lfs_pull_with_progress([lfs, "pull"] if os.path.isfile(lfs) else ["git", "lfs", "pull"], OVERLAY_MERGED,
+                             lambda pct: self.progress.set(PHASE_LFS, pct), run)
 
     # TODO: show agnos download progress
     if AGNOS:

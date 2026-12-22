@@ -37,7 +37,7 @@ V_EGO = 70 * CV.KPH_TO_MS
 
 
 class FakeSM:
-  """The four services the resolver reads, plus sm.valid (liveMapDataSP.valid is liveLocationKalman.gpsOK)."""
+  """The four services the resolver reads, plus sm.valid (liveMapDataSP.valid is gpsLocationSP.gpsOK)."""
   def __init__(self, map_limit_kph: float, gps_ok: bool = True, car_limit_kph: float = 0., road_name: str = ""):
     map_limit = map_limit_kph * CV.KPH_TO_MS
     self._msgs = {

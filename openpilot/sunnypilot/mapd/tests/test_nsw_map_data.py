@@ -13,6 +13,7 @@ FORK(NSW-ZONES): NswZoneMapData, the liveMapDataSP publisher with the NSW matche
   any mode: an exception in the matcher publishes OSM (state 5) and is counted; no data file is state 6
 """
 import datetime
+import json
 import math
 import os
 import shutil
@@ -22,6 +23,7 @@ from unittest import mock
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.constants import CV
+from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.mapd.live_map_data import nsw_map_data as nmd
 from openpilot.sunnypilot.mapd.live_map_data.nsw_map_data import NswZoneMapData
@@ -84,17 +86,18 @@ class FakePM:
 
 
 class FakeSM:
-  """The latest message of each service, with logMonoTime on the test clock."""
+  """The latest message of each service, with logMonoTime on the test clock and SubMaster's valid (msg.valid)."""
   def __init__(self, clock):
     self.clock = clock
-    self.msgs = {s: messaging.new_message(s) for s in ('liveLocationKalman', 'carState', 'deviceMotion', GPS)}
+    self.msgs = {s: messaging.new_message(s) for s in ('carState', 'deviceMotion', GPS, 'gpsLocationSP')}
     self.seen = dict.fromkeys(self.msgs, False)
+    self.valid = dict.fromkeys(self.msgs, False)
     self.logMonoTime = dict.fromkeys(self.msgs, 0)
 
   def update(self, _timeout=0):
     pass
 
-  def put(self, service, **fields):
+  def put(self, service, valid=True, **fields):
     msg = self.msgs[service]
     body = getattr(msg, service)
     for k, v in fields.items():
@@ -104,6 +107,7 @@ class FakeSM:
         obj = getattr(obj, p)
       setattr(obj, last, v)
     self.seen[service] = True
+    self.valid[service] = valid
     self.logMonoTime[service] = int(self.clock.monotonic() * 1e9)
 
   def __getitem__(self, s):
@@ -155,11 +159,14 @@ class NswMapDataHarness(OpenpilotTestCase):
     self.clock.t += 1.0
     self.y += speed
     lat, lon = latlon(0.0, self.y)
-    sm.put('liveLocationKalman', gpsOK=gps_ok)
     sm.put('carState', vEgo=speed)
     sm.put('deviceMotion', **{'orientationNED.z': 0.0, 'orientationNED.valid': True})
     if fresh_gps:
       sm.put(GPS, latitude=lat, longitude=lon, bearingDeg=0.0, horizontalAccuracy=3.0, hasFix=gps_ok, speed=speed)
+    # upstream's gps_fuser (sync1207; it replaced liveLocationKalman): gpsOK only with a fresh fix. Without one it keeps
+    # dead reckoning, a fused position with hasFix but not gpsOK
+    sm.put('gpsLocationSP', valid=gps_ok or not fresh_gps, gpsOK=gps_ok and fresh_gps, hasFix=gps_ok or not fresh_gps,
+           fused=not fresh_gps, latitude=lat, longitude=lon, bearingDeg=0.0, horizontalAccuracy=3.0, speed=speed)
 
   def tick(self, md, **kw):
     self.feed(md.sm, **kw)
@@ -402,7 +409,7 @@ class TestNswMapData(NswMapDataHarness):
     assert kw['gps_ok'] and kw['lat'] is not None and kw['h_accuracy_m'] == 3.0
     assert kw['speed_mps'] == 15.0 and kw['yaw_deg'] == 0.0 and kw['mono_time'] == self.clock.t
 
-    self.feed(md.sm, gps_ok=False)  # locationd says GPS is not OK / no fix
+    self.feed(md.sm, gps_ok=False)  # gps_fuser says GPS is not OK / no fix
     kw = md.matcher_inputs()
     assert not kw['gps_ok'] and kw['lat'] is None and kw['bearing_deg'] is None
 
@@ -420,6 +427,75 @@ class TestNswMapData(NswMapDataHarness):
     md.sm.seen['carState'] = False
     md.sm.put(GPS, speed=12.5)
     assert md.matcher_inputs()['speed_mps'] == 12.5
+
+  # -- sync1207: upstream's gps_fuser (gpsLocationSP) replaced liveLocationKalman -----------------------------------
+  def test_the_submaster_names_no_removed_service(self):
+    """liveLocationKalman left services.py with locationd_llk. A SubMaster naming it raised in the constructor, which
+    disabled NSW for the whole boot (OSM only, nswZone.state 0)."""
+    from openpilot.cereal.services import SERVICE_LIST
+    md = NswZoneMapData(data_dir=self.dir, load=False)
+    assert not md.disabled
+    assert md.sm.services == ['carState', 'deviceMotion', md.gps_service, 'gpsLocationSP']
+    assert all(s in SERVICE_LIST for s in md.sm.services)
+
+  def test_gps_ok_also_needs_the_fusers_gps_ok(self):
+    """gpsLocationSP.gpsOK is the gate liveLocationKalman.gpsOK was: a fresh raw fix alone is not enough."""
+    md = self.make(MODE_LIVE)
+    self.feed(md.sm)
+    assert md.matcher_inputs()['gps_ok']
+
+    md.sm.put('gpsLocationSP', gpsOK=False)  # the fuser has no fresh fix of its own
+    kw = md.matcher_inputs()
+    assert not kw['gps_ok'] and kw['lat'] is None and kw['h_accuracy_m'] is None
+
+    md.sm.put('gpsLocationSP', gpsOK=True, hasFix=False)
+    assert not md.matcher_inputs()['gps_ok']
+
+    self.feed(md.sm)
+    md.sm.logMonoTime['gpsLocationSP'] -= int((nmd.FUSER_MAX_AGE_S + 0.5) * 1e9)  # gps_fuser stopped publishing
+    assert not md.matcher_inputs()['gps_ok']
+
+    self.feed(md.sm)
+    md.sm.seen['gpsLocationSP'] = False  # never heard from
+    assert not md.matcher_inputs()['gps_ok']
+
+    self.feed(md.sm)
+    md.sm.put(GPS, hasFix=False)  # and the raw fix still has to have a fix of its own, as before
+    assert not md.matcher_inputs()['gps_ok']
+
+  def test_the_position_course_and_accuracy_are_the_raw_fixs(self):
+    """The matcher was tuned and validated on the raw fix. The fuser's own position and heading changed the zone
+    sequence on 7 of 11 replayed drives (ambiguous ticks where push20 matched), so they are not used."""
+    md = self.make(MODE_LIVE)
+    self.feed(md.sm)
+    lat, lon = latlon(30.0, self.y + 40.0)
+    md.sm.put('gpsLocationSP', latitude=lat, longitude=lon, bearingDeg=20.0, horizontalAccuracy=0.5, speed=3.0)
+    gps = md.sm[GPS]
+    kw = md.matcher_inputs()
+    assert kw['gps_ok']
+    assert (kw['lat'], kw['lon'], kw['bearing_deg'], kw['h_accuracy_m']) == \
+           (gps.latitude, gps.longitude, gps.bearingDeg, gps.horizontalAccuracy)
+    assert kw['speed_mps'] == 15.0, "carState, not the fuser's speed"
+
+  def test_dead_reckoning_by_the_fuser_is_gps_lost_here(self):
+    """In a tunnel gps_fuser keeps publishing a dead-reckoned position (hasFix, fused) without gpsOK: the matcher
+    must see GPS lost and dead-reckon along the tunnel line itself."""
+    md = self.make(MODE_LIVE)
+    self.until_matched(md)
+    self.feed(md.sm, fresh_gps=False)
+    fused = md.sm['gpsLocationSP']
+    assert fused.hasFix and fused.fused and not fused.gpsOK
+    assert self.clock.t - md.sm.logMonoTime[GPS] * 1e-9 <= nmd.GPS_MAX_AGE_S, "the last raw fix alone is still fresh"
+    assert not md.matcher_inputs()['gps_ok']
+
+  def test_the_last_position_is_seeded_from_the_fusers_param(self):
+    """BaseMapData (upstream) seeds last_position from LastGPSPositionFused, which gps_fuser writes (it was
+    LastGPSPositionLLK); NswZoneMapData inherits it, so the Go mapd gets a position before the first fix."""
+    lat, lon = latlon(0.0, 123.0)
+    Params().put("LastGPSPositionFused", json.dumps({"latitude": lat, "longitude": lon}))
+    md = NswZoneMapData(data_dir=self.dir, load=False)
+    assert md.last_position is not None
+    assert math.isclose(md.last_position.latitude, lat) and math.isclose(md.last_position.longitude, lon)
 
   def test_publishing_states_are_the_matchers(self):
     assert nz.STATE_CODES['matched'] == nmd.STATE_MATCHED and nz.STATE_CODES['dead_reckoning'] == nmd.STATE_DEAD_RECKONING

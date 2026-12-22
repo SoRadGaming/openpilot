@@ -20,7 +20,6 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from openpilot.common.test import OpenpilotTestCase
@@ -173,8 +172,7 @@ class Rig:
     with contextlib.ExitStack() as stack:
       for name, value in (("OVERLAY_MERGED", str(self.merged)), ("FINALIZED", str(self.finalized)),
                           ("STAGING_ROOT", str(self.staging)), ("BASEDIR", str(self.basedir)),
-                          ("AGNOS", agnos is not None),
-                          ("get_build_metadata", lambda: SimpleNamespace(tested_channel=False))):
+                          ("AGNOS", agnos is not None)):
         stack.enter_context(mock.patch.object(updated, name, value))
       if agnos is not None:
         stack.enter_context(mock.patch.object(updated, "handle_agnos_update", agnos))
@@ -674,6 +672,17 @@ class TestWiring(OpenpilotTestCase):
     assert body.count("set_consistent_flag(False)") == 1, "the flag is cleared during the fetch, as before"
     for i in (i_record, i_decide):
       assert body[:i].rstrip().splitlines()[-1].lstrip().startswith("# FORK(UPDATER): "), "marked like the fork's other lines"
+
+  def test_the_overlay_is_cleaned_before_the_decision(self):
+    """reuse_finalized assumes the overlay holds no untracked or ignored file at the top: git clean -xdff in the
+    checkout, before the LFS pull and the decision (finalize_reuse.py)."""
+    src = UPDATED.read_text(encoding="utf-8")
+    body = src[src.index("  def fetch_update(self)"):src.index("\ndef main()")]
+    i_clean = body.index('["git", "clean", "-xdff"],')
+    i_lfs = body.index('if run(["git", "ls-files", ":(attr:filter=lfs)"], OVERLAY_MERGED):')
+    i_decide = body.index("if not reuse_finalized(")
+    assert i_clean < i_lfs < i_decide
+    assert "r = [run(cmd, OVERLAY_MERGED) for cmd in cmds]" in body
 
   def test_main_still_clears_the_flag_at_every_start(self):
     """What makes a set flag mean "finalized by this process": without it a FINALIZED from before a restart could be

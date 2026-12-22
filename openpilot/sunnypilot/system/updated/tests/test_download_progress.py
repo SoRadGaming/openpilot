@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -22,7 +23,8 @@ from unittest import mock
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.system.updated import download_progress as dp
 from openpilot.sunnypilot.system.updated.download_progress import DownloadProgress, git_fetch_with_progress, \
-  download_label, PARAM, PHASE_CODE, PHASE_CHECKOUT, PHASE_OS, WRITE_INTERVAL
+  download_label, lfs_missing, lfs_pull_with_progress, PARAM, PHASE_CODE, PHASE_CHECKOUT, PHASE_LFS, PHASE_OS, \
+  WRITE_INTERVAL
 
 ROOT = Path(__file__).parents[4]   # openpilot/
 UPDATED = ROOT / "system/updated/updated.py"
@@ -127,6 +129,8 @@ class TestLabel(OpenpilotTestCase):
     assert download_label(d, {"phase": "code", "pct": 37}) == "downloading...\ncode 37%"
     assert download_label(d, {"phase": "code", "pct": None}) == "downloading...\ncode"
     assert download_label(d, {"phase": "checkout", "pct": None}) == "downloading...\nchecking out"
+    assert download_label(d, {"phase": "lfs", "pct": None}) == "downloading...\nlarge files"
+    assert download_label(d, {"phase": PHASE_LFS, "pct": 64}) == "downloading...\nlarge files 64%"
     assert download_label(d, {"phase": "os", "pct": 0}) == "downloading...\nos update 0%"
     assert download_label(d, {"phase": "os", "pct": 100}) == "downloading...\nos update 100%"
 
@@ -222,6 +226,111 @@ class TestGitFetch(OpenpilotTestCase):
       assert pcts and pcts[-1] == 100 and pcts == sorted(pcts), pcts
       assert "FETCH_HEAD" in out
       assert len(out.splitlines()) < 15, out
+
+
+def lfs_pointer(data: bytes) -> tuple[str, bytes]:
+  import hashlib
+  oid = hashlib.sha256(data).hexdigest()
+  return oid, f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(data)}\n".encode()
+
+
+class TestLfsPull(OpenpilotTestCase):
+  """The LFS pull's meter, on a real checkout whose LFS files are still pointers (as after updated's nolfs checkout)."""
+
+  def setup_method(self):
+    if shutil.which("git") is None:
+      self.skipTest("no git")
+    self._tmp = tempfile.TemporaryDirectory()
+    self.d = self._tmp.name
+    subprocess.check_output(["git", "init", "-q", self.d])
+    Path(self.d, ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+    self.store = Path(self.d, ".git/lfs/objects")
+    self.objects = {name: os.urandom(size) for name, size in (("a", 100), ("b", 300), ("c", 100))}
+    self.oids = {}
+    for name, data in self.objects.items():
+      self.oids[name], ptr = lfs_pointer(data)
+      Path(self.d, f"{name}.bin").write_bytes(ptr)
+    Path(self.d, "plain.txt").write_text("not lfs\n")
+    Path(self.d, "big.bin").write_bytes(os.urandom(2048))   # already materialized
+    subprocess.check_output(["git", "add", "-A"], cwd=self.d)
+
+  def teardown_method(self):
+    self._tmp.cleanup()
+
+  def store_object(self, name: str) -> None:
+    oid = self.oids[name]
+    path = self.store / oid[:2] / oid[2:4] / oid
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(self.objects[name])
+    os.replace(tmp, path)   # as both clients do: complete, then renamed in
+
+  def test_missing_is_the_pointers_whose_objects_are_not_stored(self):
+    self.store_object("a")
+    store, missing = lfs_missing(self.d)
+    assert store == self.store.resolve() or store == self.store
+    assert missing == {self.oids["b"]: 300, self.oids["c"]: 100}
+
+  def test_a_partial_object_is_not_stored(self):
+    oid = self.oids["b"]
+    path = self.store / oid[:2] / oid[2:4] / oid
+    path.parent.mkdir(parents=True)
+    path.write_bytes(self.objects["b"][:10])
+    assert oid in lfs_missing(self.d)[1]
+
+  def test_the_meter_counts_the_missing_bytes_only(self):
+    self.store_object("a")   # already there: not part of what this pull downloads
+    pcts: list[float] = []
+    seen = threading.Event()
+
+    def on_percent(p):
+      pcts.append(p)
+      if p >= 75:
+        seen.set()
+
+    def pull(cmd, cwd):
+      assert cmd == ["tools/lfs.sh", "pull"] and cwd == self.d
+      deadline = time.monotonic() + 5
+      while not pcts and time.monotonic() < deadline:
+        time.sleep(0.005)
+      self.store_object("b")
+      assert seen.wait(5), pcts
+      self.store_object("c")
+      return "pulled\n"
+
+    out = lfs_pull_with_progress(["tools/lfs.sh", "pull"], self.d, on_percent, pull, interval=0.01)
+    assert out == "pulled\n"
+    assert pcts[0] == 0 and 75 in pcts and pcts[-1] == 100 and pcts == sorted(pcts), pcts
+    assert not [t for t in threading.enumerate() if t.name == "lfs_progress"], "the meter outlived the pull"
+
+  def test_nothing_missing_is_just_the_pull(self):
+    for name in self.objects:
+      self.store_object(name)
+    pcts: list[float] = []
+    calls = []
+    assert lfs_pull_with_progress(["x"], self.d, pcts.append, lambda c, d: calls.append(c) or "ok") == "ok"
+    assert calls == [["x"]] and pcts == []
+
+  def test_a_failed_pull_raises_like_run_and_stops_the_meter(self):
+    pcts: list[float] = []
+
+    def pull(cmd, cwd):
+      raise subprocess.CalledProcessError(1, cmd, output="lfs.py: 404\n")
+
+    with self.assertRaises(subprocess.CalledProcessError) as e:
+      lfs_pull_with_progress(["x"], self.d, pcts.append, pull, interval=0.01)
+    assert e.exception.output == "lfs.py: 404\n"
+    assert 100 not in pcts
+    assert not [t for t in threading.enumerate() if t.name == "lfs_progress"]
+
+  def test_a_broken_meter_never_fails_the_pull(self):
+    def boom(p):
+      raise RuntimeError("params")
+
+    assert lfs_pull_with_progress(["x"], self.d, boom, lambda c, d: "ok", interval=0.01) == "ok"
+    # not a git checkout at all: no meter, the pull still runs
+    with tempfile.TemporaryDirectory() as nogit:
+      assert lfs_pull_with_progress(["x"], nogit, boom, lambda c, d: "ok") == "ok"
 
 
 class TestAgnosProgress(OpenpilotTestCase):
@@ -326,8 +435,19 @@ class TestWiring(OpenpilotTestCase):
       seen.append((where, Params().get(PARAM)))
 
     def fake_run(cmd, cwd=None):
-      if cmd[:2] == ["git", "checkout"]:
+      # upstream's checkout runs with the LFS client switched off: git -c filter.lfs.process= ... checkout
+      if cmd[0] == "git" and "checkout" in cmd:
         snap("checkout")
+      if cmd == ["git", "ls-files", ":(attr:filter=lfs)"]:
+        return "openpilot/selfdrive/modeld/models/x.onnx\n"
+      return ""
+
+    def fake_lfs(cmd, cwd, on_percent, run):
+      assert cmd[-1] == "pull" and cwd == updated.OVERLAY_MERGED and run is fake_run
+      snap("lfs start")
+      for pct in (20, 100):
+        on_percent(pct)
+      snap("lfs done")
       return ""
 
     def fake_fetch(cmd, cwd, on_percent):
@@ -351,6 +471,7 @@ class TestWiring(OpenpilotTestCase):
 
     with mock.patch.object(updated, "run", fake_run), \
          mock.patch.object(updated, "git_fetch_with_progress", fake_fetch), \
+         mock.patch.object(updated, "lfs_pull_with_progress", fake_lfs), \
          mock.patch.object(updated, "handle_agnos_update", fake_agnos), \
          mock.patch.object(updated, "finalize_update", fake_finalize), \
          mock.patch.object(updated, "set_consistent_flag", lambda consistent: None), \
@@ -364,10 +485,36 @@ class TestWiring(OpenpilotTestCase):
       ("fetch start", {"phase": "code", "pct": None}),
       ("fetch done", {"phase": "code", "pct": 100}),
       ("checkout", {"phase": "checkout", "pct": None}),
+      ("lfs start", {"phase": "lfs", "pct": None}),
+      ("lfs done", {"phase": "lfs", "pct": 100}),
       ("os", {"phase": "os", "pct": 30}),
       ("finalize", None),
       ("state", "finalizing update..."),
     ], seen
+
+  def test_a_checkout_without_lfs_files_has_no_lfs_phase(self):
+    """A release branch: upstream skips the LFS client, and the page goes from checking out to the next phase."""
+    from openpilot.common.params import Params
+    from openpilot.system.updated import updated
+    phases: list = []
+    lfs_calls: list = []
+
+    def fake_run(cmd, cwd=None):
+      phases.append((Params().get(PARAM) or {}).get("phase"))
+      return ""
+
+    with mock.patch.object(updated, "run", fake_run), \
+         mock.patch.object(updated, "git_fetch_with_progress", lambda cmd, cwd, on_percent: ""), \
+         mock.patch.object(updated, "lfs_pull_with_progress", lambda *a: lfs_calls.append(a)), \
+         mock.patch.object(updated, "finalize_update", lambda: None), \
+         mock.patch.object(updated, "set_consistent_flag", lambda consistent: None), \
+         mock.patch.object(updated, "setup_git_options", lambda cwd: None), \
+         mock.patch.object(updated, "AGNOS", False):
+      u = updated.Updater()
+      u.params.put("UpdaterTargetBranch", "sunnypilot", block=True)
+      u.fetch_update()
+    assert lfs_calls == [] and "lfs" not in phases, phases
+    assert Params().get(PARAM) is None
 
   def test_updated(self):
     src = UPDATED.read_text(encoding="utf-8")
@@ -381,9 +528,14 @@ class TestWiring(OpenpilotTestCase):
     i_code = src.index("self.progress.set(PHASE_CODE)")
     i_state = src.index('self.params.put("UpdaterState", "downloading..."')
     i_checkout = src.index("self.progress.set(PHASE_CHECKOUT)")
+    i_lfs = src.index("self.progress.set(PHASE_LFS)")
     i_os = src.index("self.progress.set(PHASE_OS")
     i_final = src.index('self.params.put("UpdaterState", "finalizing update..."')
-    assert i_code < i_state < i_checkout < i_os < i_final
+    assert i_code < i_state < i_checkout < i_lfs < i_os < i_final
+    # the LFS phase is inside upstream's "only checkouts with LFS files" branch, and the pull is still upstream's
+    i_branch = src.index('if run(["git", "ls-files", ":(attr:filter=lfs)"], OVERLAY_MERGED):')
+    assert i_checkout < i_branch < i_lfs
+    assert 'lfs_pull_with_progress([lfs, "pull"] if os.path.isfile(lfs) else ["git", "lfs", "pull"], OVERLAY_MERGED,' in src
     assert "self.progress.clear()" in src[i_os:i_final]
     assert re.search(r'updater\.progress\.clear\(\).*\n\s*params\.put\("UpdaterState", "idle", block=True\)', src)
 

@@ -19,3 +19,7 @@ openpilot/common/hardware/comma/updater filter=lfs diff=lfs merge=lfs -text
 # FORK(HUD): the fork's own PNGs are plain git objects. LFS here means sunnypilot's GitLab, which the fork cannot push
 # to (docs/fork/README.md pushes with GIT_LFS_SKIP_PUSH=1): a pointer would reach the car without its object.
 openpilot/sunnypilot/selfdrive/assets/icons_mici/gateway.png -filter binary
+# FORK(KTUNER): the same for the fork's ktuner fixtures, committed as plain .npz blobs. Under *.npz above, a clean filter
+# would turn them into pointers on the next add, and the LFS clients (lfs.py since sync1207) would look for them upstream.
+openpilot/sunnypilot/selfdrive/car/tests/fixtures/ktuner/*.npz -filter -diff -merge
+openpilot/sunnypilot/selfdrive/pandad/tests/fixtures/ktuner/*.npz -filter -diff -merge

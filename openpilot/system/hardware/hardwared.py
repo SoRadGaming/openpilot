@@ -302,7 +302,10 @@ def hardware_thread(end_event, hw_queue) -> None:
   is_unsupported_combo = COMMA_HARDWARE and HARDWARE.get_device_type() == "tici" and build_metadata.channel_type != "tici"
   startup_conditions["not_tici"] = not is_unsupported_combo
   onroad_conditions["not_tici"] = not is_unsupported_combo
-  set_offroad_alert_if_changed("Offroad_TiciSupport", is_unsupported_combo, extra_text=build_metadata.channel)
+  # FORK(COMM-ISSUE): off this thread. set_offroad_alert(..., False) is a Params remove(), which takes <params>/.lock even
+  # when the key is absent; upstream moved this call before the loop (once, not every loop), but a held lock here would
+  # still delay the first deviceState
+  set_alert("Offroad_TiciSupport", is_unsupported_combo, extra_text=build_metadata.channel)
 
   while not end_event.is_set():
     sm.update(PANDA_STATES_TIMEOUT)

@@ -199,9 +199,10 @@ class SpeedLimitResolver:
   def _map_strict_hold(self, sm: messaging.SubMaster) -> bool:
     """True while the map limit stays frozen, and sets _map_gps_ok for the carried-limit timer.
 
-    liveMapDataSP.valid is roughly liveLocationKalman.gpsOK (base_map_data.py): mapd_manager republishes the last LLK
-    message it received, so it can lag or stick when locationd_llk is not running. SubMaster stores msg.valid in sm.valid
-    even though plannerd lists liveMapDataSP in ignore_valid (that only affects all_valid()).
+    liveMapDataSP.valid is roughly gpsLocationSP.gpsOK (base_map_data.py; liveLocationKalman.gpsOK before sync1207):
+    mapd_manager republishes the last gpsLocationSP message it received, so it can lag or stick when gps_fuser is not
+    running. SubMaster stores msg.valid in sm.valid even though plannerd lists liveMapDataSP in ignore_valid (that only
+    affects all_valid()).
 
     GPS lost: frozen. GPS back: still frozen until mapd's road name changes or MAP_GPS_SETTLE_TIME passes, because the
     tick that first publishes valid=True still carries the limit matched from the dead-reckoned position (routes de and

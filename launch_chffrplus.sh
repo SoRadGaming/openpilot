@@ -16,8 +16,12 @@ function agnos_init {
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
     MANIFEST="$DIR/openpilot/system/hardware/comma/agnos.json"
+    # FORK(AGNOS): `sudo reboot` only queues the reboot and returns. Ask until it is queued, then replace the shell, so
+    # nothing below runs during the shutdown: the loop would start the flasher on the slot just switched to (MVL
+    # 3ef310c, BluePilot 863186f54; wait-only, sync1207 D13)
     if "$AGNOS_PY" --verify "$MANIFEST"; then
-      sudo reboot
+      until sudo reboot; do sleep 5; done
+      exec sleep infinity
     fi
     while true; do
       "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
@@ -52,7 +56,8 @@ function launch {
           mv "${STAGING_ROOT}/finalized" "$DIR"
           cd "$DIR"
           # releases before the openpilot/ move can't swap AGNOS on newer AGNOS, use ours
-          [ ! -L system/hardware/tici/agnos.json ] && /data/safe_staging/old_openpilot/openpilot/common/hardware/comma/agnos.py --verify system/hardware/tici/agnos.json && sudo reboot
+          # FORK(AGNOS): and wait for the reboot, as in agnos_init, instead of exec'ing the launcher during the shutdown
+          [ ! -L system/hardware/tici/agnos.json ] && /data/safe_staging/old_openpilot/openpilot/common/hardware/comma/agnos.py --verify system/hardware/tici/agnos.json && { until sudo reboot; do sleep 5; done; exec sleep infinity; }
 
           echo "Restarting launch script ${LAUNCHER_LOCATION}"
           unset AGNOS_VERSION

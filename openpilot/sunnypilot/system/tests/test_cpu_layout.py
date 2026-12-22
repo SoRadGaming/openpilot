@@ -2,9 +2,16 @@
 
 push16 moves card from core 4 to core 6 and keeps hardwared off cores 4 and 5. Route 157: card 48.4 %, selfdrived
 27.6 % and controlsd 23.4 % of core 4 (99.7 % busy), its per-CPU kernel workers starved for minutes. An upstream merge
-that puts card back, or anything real-time beside it on core 6, fails here.
+that puts card back on core 4 fails here.
+
+sync1207 (D14) takes upstream's d0800d005: plannerd and radard leave core 5, where the UI renders on the CPU since
+AGNOS 20.4 and runs above them (radarState under 16 Hz, commIssueAvgFreq), and join card on core 6 at CTRL_LOW, below
+card's CTRL_HIGH. Anything else real-time on core 6 fails here. Upstream has no HARDWARED_CORES: under AGNOS 20 it moved
+only IRQs and sensord off cores 0-1 (073e2a616), and its floating real-time daemons still take cores 0-3, so
+hardwared keeps them too.
 """
 import ast
+import re
 import threading
 from pathlib import Path
 from unittest import mock
@@ -14,6 +21,10 @@ from openpilot.common.realtime import Priority
 from openpilot.common.test import OpenpilotTestCase
 
 OP = Path(BASEDIR) / "openpilot"
+
+# the processes whose real-time cores hardwared must stay off
+CONTROL = ("selfdrive/controls/controlsd.py", "selfdrive/selfdrived/selfdrived.py", "selfdrive/car/card.py",
+           "selfdrive/controls/plannerd.py", "selfdrive/controls/radard.py")
 
 
 def _const(node: ast.AST):
@@ -53,20 +64,31 @@ class TestCpuLayout(OpenpilotTestCase):
     on4 = sorted(f for f, (cores, _) in realtime_layout().items() if 4 in cores)
     assert on4 == ["selfdrive/controls/controlsd.py", "selfdrive/selfdrived/selfdrived.py"], on4
 
+  def test_plannerd_and_radard_run_on_core_6_below_card(self):
+    layout = realtime_layout()
+    for f in ("selfdrive/controls/plannerd.py", "selfdrive/controls/radard.py"):
+      assert layout[f] == ([6], Priority.CTRL_LOW), (f, layout[f])
+    assert Priority.CTRL_LOW < Priority.CTRL_HIGH
+
   def test_nothing_else_real_time_on_core_6(self):
-    """card shares core 6 only with camerad, which is not real-time (isolcpus keeps the rest away)."""
+    """card, plannerd and radard share core 6 only with camerad, which is not real-time (isolcpus keeps the rest away)."""
     on6 = sorted(f for f, (cores, _) in realtime_layout().items() if 6 in cores)
-    assert on6 == ["selfdrive/car/card.py"], on6
+    assert on6 == ["selfdrive/car/card.py", "selfdrive/controls/plannerd.py", "selfdrive/controls/radard.py"], on6
     camerad = (OP / "system/camerad/main.cc").read_text()
     assert "set_core_affinity({6})" in camerad
     assert "setRealtimePriority" not in camerad and "set_realtime_priority" not in camerad
 
   def test_hardwared_cores_are_never_offlined_and_avoid_the_real_time_cores(self):
     from openpilot.system.hardware import hardwared
+    layout = realtime_layout()
     assert hardwared.HARDWARED_CORES == [0, 1, 2, 3]
-    rt = {c for f, (cores, prio) in realtime_layout().items() if prio >= Priority.CTRL_LOW for c in cores}
-    assert {4, 5} <= rt, rt  # controlsd and selfdrived; plannerd and radard (and the UI, which moves itself to 5)
-    assert not {4, 5} & set(hardwared.HARDWARED_CORES)
+    # the cores upstream gives its floating real-time daemons, AGNOS 20 included
+    assert layout["selfdrive/locationd/locationd.py"][0] == hardwared.HARDWARED_CORES
+    control = {c for f in CONTROL for c in layout[f][0]}
+    assert control == {4, 6}, control  # controlsd and selfdrived; card, plannerd and radard
+    # the UI renders on core 5 at SCHED_FIFO (it sets that itself, after its config_realtime_process call)
+    assert re.search(r"^  cores = \{5, ?\}$", (OP / "selfdrive/ui/ui.py").read_text(), re.M)
+    assert not (control | {5}) & set(hardwared.HARDWARED_CORES)
     # set_power_save takes the big cluster offline while parked; hardwared's cores must never all go
     tree = ast.parse((OP / "common/hardware/comma/hardware.py").read_text())
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "set_power_save")

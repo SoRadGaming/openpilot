@@ -25,6 +25,10 @@ still reaches the log: a "params writer slow write" line, inside the window, for
 
 Needs gcc and git. About four minutes, so it is not a unit test (test_hardwared_comm_issue.py is). From the repo root:
   python openpilot/system/hardware/tests/comm_issue/fault_injection.py [--baseline REV] [--only F1,F3] [--json OUT]
+
+RESULT.json beside this file is a recorded run (pre-sync1207) and is kept as recorded. Its key lists still name
+GithubRunnerSufficientVoltage, which upstream removed in sync1207 (61d3e421e) and hardwared no longer writes; read
+those entries as history, not as what the current hardwared writes.
 """
 import argparse
 import fcntl
@@ -39,6 +43,7 @@ import tempfile
 import threading
 import time
 from collections import deque
+from itertools import pairwise
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -162,7 +167,7 @@ def child_main(variant: str, baseline: str, out: str) -> None:
   finally:
     temp = [c for c in alert_calls if c[0] == "Offroad_TemperatureTooHigh"]
     info["temp_alert_calls"] = len(temp)
-    info["temp_text_changes"] = sum(1 for a, b in zip(temp, temp[1:], strict=False) if a[2] != b[2])
+    info["temp_text_changes"] = sum(1 for a, b in pairwise(temp) if a[2] != b[2])
     info["calls"] = calls
     info["log_events"] = log_events
     with open(out, "w") as f:
@@ -354,7 +359,7 @@ def analyze(variant, fault, spec: Fault, recv, live, window, t_first, shimlog, p
   tid = child["publishing_tid"]
   first_loop_done = recv[1]  # the second deviceState: the first loop's tail (its puts after pm.send) is behind it
 
-  gaps = [(b - a, a) for a, b in zip(recv, recv[1:], strict=False)]
+  gaps = [(b - a, a) for a, b in pairwise(recv)]
   max_gap = max(g for g, _ in gaps)
   w0, w1 = window
   in_window = [g for g, a in gaps if w0 - 1. <= a <= w1 + 1.]
