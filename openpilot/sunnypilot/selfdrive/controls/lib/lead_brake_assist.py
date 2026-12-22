@@ -561,10 +561,10 @@ class LeadBrakePlanner:
 
   # ---- planner hooks ----
   def before_mpc(self, radar_state, mpc, v_ego: float, personality, prev_accel_constraint: bool, model=None,
-                 radar_mono_time=None):
-    """model: modelV2 (the camera's lead, leadsV3[0]; since sync1207 also what the planner's MPC fuses with the radar
-    lead, upstream #39445/#39525 - the planner hands it the modelV2 its own MPC solves with, openpilot longitudinal being
-    part of this assist's gate); radar_mono_time: radarState's logMonoTime (ns)."""
+                 radar_mono_time=None, mpc_model=None):
+    """model: modelV2 (the camera's lead, leadsV3[0]); radar_mono_time: radarState's logMonoTime (ns); mpc_model: the
+    modelV2 the planner's own MPC solves with (upstream's model/radar lead fusion, #39445/#39525), which the comparison
+    solve must share - None on this car, whose MPC is radar-only (the planner's mpc_radar_only)."""
     self.t += self.dt
     self.frame += 1
     self._alt = None
@@ -580,7 +580,7 @@ class LeadBrakePlanner:
       if not self.proj.active:
         return radar_state
       view = _RadarView(radar_state, _LeadView(radar_state.leadOne, self.proj.a_lead, self.proj.tau))
-      self._snap = (_snapshot(mpc), prev_accel_constraint, personality, model, t_follow)
+      self._snap = (_snapshot(mpc), prev_accel_constraint, personality, mpc_model, t_follow)
       self._mpc_ref = mpc
       if self.mode == MODE_LIVE:
         self._alt = radar_state
@@ -670,7 +670,7 @@ class LeadBrakePlanner:
 
   def _compare(self, a_others, action_t: float, standstill: bool):
     m = self._mpc2
-    (xs, us, x0, a_prev, crash_cnt), prev_accel_constraint, personality, model, t_follow = cast(tuple, self._snap)  # set by before_mpc()
+    (xs, us, x0, a_prev, crash_cnt), prev_accel_constraint, personality, mpc_model, t_follow = cast(tuple, self._snap)  # set by before_mpc()
     m.set_weights(prev_accel_constraint, personality=personality)
     for i in range(N + 1):
       m.solver.set(i, 'x', xs[i])
@@ -680,7 +680,7 @@ class LeadBrakePlanner:
     m.a_prev = a_prev.copy()
     m.crash_cnt = crash_cnt
     with cloudlog.ctx(leadbrake="second mpc"):   # its "Long mpc reset" warning is not the planner's own MPC failing
-      m.update(model, self._alt, personality=personality, t_follow=t_follow)   # as the planner's own solve, but self._alt
+      m.update(mpc_model, self._alt, personality=personality, t_follow=t_follow)   # as the planner's own solve, but self._alt
     if m.solution_status != 0:
       return 0.0, False, False
     t_idx = ModelConstants.T_IDXS[:CONTROL_N]
@@ -766,9 +766,9 @@ def _model_lead(model):
 
 def _snapshot(mpc):
   """The MPC's warm start right before its solve: the solver's x and u at every stage (set_cur_state may have reset
-  them), x0, a_prev and crash_cnt. A second MPC started from it and given the same modelV2 and radarState lands within
-  about 1e-5 m/s^2 of the planner's own plan (the QP solver's internal state is not copied; test_lead_brake_assist pins
-  it at 3e-5: 1.3e-5 on its drive since sync1207's model-lead fusion, 5e-6 with the radar lead alone)."""
+  them), x0, a_prev and crash_cnt. A second MPC started from it and given the same leads lands within about 5e-6 m/s^2
+  of the planner's own plan (the QP solver's internal state is not copied; test_lead_brake_assist pins it at 1e-5, for
+  this car's radar-only MPC: upstream's model-lead fusion parted them by up to 1.3e-5 on the same drive)."""
   xs = [np.array(mpc.solver.get(i, 'x')) for i in range(N + 1)]
   us = [np.array(mpc.solver.get(i, 'u')) for i in range(N)]
   return xs, us, mpc.x0.copy(), np.array(mpc.a_prev), mpc.crash_cnt

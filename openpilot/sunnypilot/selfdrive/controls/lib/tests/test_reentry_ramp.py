@@ -329,8 +329,8 @@ def build_sm(override: bool, a_ego: float, e2e: float, lead_d: float | None = No
   m.modelV2.position.t = [0.3125 * i for i in range(33)]   # sync1207: upstream's accel boost (other cars) reads it;
                                                            # 3.2 m/s over 10 s, under vEgo: its gate stays shut
   m.modelV2.action.desiredAcceleration = e2e
-  for ml in m.modelV2.init('leadsV3', 3):   # sync1207: upstream's MPC fuses these with the radar leads (#39445/#39525)
-    ml.a = [0.0] * 6                        # zero: with the radar lead's aLeadK at 0 the plan is the radar-only one
+  for ml in m.modelV2.init('leadsV3', 3):   # sync1207: for the other cars' MPC, which fuses these with the radar leads
+    ml.a = [0.0] * 6                        # (#39445/#39525); this car's is radar-only (test_radar_only_lead_elesys.py)
   services['modelV2'] = m.modelV2.as_reader()
   return _SM(services)
 

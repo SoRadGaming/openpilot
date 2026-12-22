@@ -439,7 +439,8 @@ def build_sm(v: float, radius: float | None, at: float = 0.0, lat=True, gas=Fals
   m.modelV2.position.t = [float(x) for x in ModelConstants.T_IDXS]   # (another car's accel boost divides by it)
   m.modelV2.action.desiredAcceleration = e2e
   m.modelV2.meta.laneChangeState = lc
-  # sync1207: upstream's MPC reads the model's leads and takes their accel for a radar lead the model sees too (#39445)
+  # sync1207: upstream's MPC reads the model's leads and takes their accel for a radar lead the model sees too (#39445);
+  # not this car's, which is radar-only (test_radar_only_lead_elesys.py)
   for ml in m.modelV2.init('leadsV3', 3):
     ml.a = [0.0] * 6
   services['modelV2'] = m.modelV2.as_reader()

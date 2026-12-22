@@ -26,7 +26,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import CloseFollow
 from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_assist import lead_brake_planner  # FORK(LEAD-BRAKE)
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_gap import StopGap, stop_gap_applies  # FORK(STOP-GAP)
 from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import elesys_follow_time, get_t_follow  # FORK(HONDA_ACCORD_9G_AU)
-from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HONDA_ACCORD_9G_AU): the accel boost gate
+from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HONDA_ACCORD_9G_AU): the accel boost and radar-only lead gates
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -73,6 +73,12 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.allow_throttle = True  # FORK(CLOSE-FOLLOW): close follow's only (ALLOW_THROTTLE_THRESHOLD)
     # FORK(HONDA_ACCORD_9G_AU): relaxed keeps 1.75 s on HONDA_ELESYS (follow_time.py, sync1207 D5); upstream's elsewhere
     self.elesys_follow_time = elesys_follow_time(CP)
+    # FORK(HONDA_ACCORD_9G_AU): upstream's MPC mixes the model's predicted lead accel into the radar's lead (#39445/#39525,
+    # process_lead() in long_mpc.py). On HONDA_ELESYS it is given no model leads, so it follows radarState's leads alone,
+    # as before sync1207: the owner's choice for the first release on openpilot 1.0. To take upstream's fusion on
+    # this car, drop this condition - the plan's MPC, close follow's and the lead brake's comparison all solve with
+    # mpc_model. Every other car has the fusion.
+    self.mpc_radar_only = CP.carFingerprint in HONDA_ELESYS
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -153,17 +159,18 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      mpc_model = sm['modelV2']
+      mpc_model = None if self.mpc_radar_only else sm['modelV2']  # FORK(HONDA_ACCORD_9G_AU): no model leads on HONDA_ELESYS
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
       mpc_model = None
     # FORK(LEAD-BRAKE): the MPC's radarState - the projected leadOne in mode 2 (live), radarState itself in mode 1 (shadow).
-    # Anything else that solves an MPC on the lead in this plan must be handed radar_state, not sm['radarState'].
+    # Anything else that solves an MPC on the lead in this plan must be handed radar_state, not sm['radarState'], and
+    # mpc_model, not sm['modelV2'].
     # Between set_cur_state() and the solve, as before sync1207: before_mpc() snapshots the warm start the solve uses.
     radar_state = sm['radarState']
     if self.lead_brake is not None:
       radar_state = self.lead_brake.before_mpc(radar_state, self.mpc, v_ego, personality, prev_accel_constraint,
-                                               sm['modelV2'], sm.logMonoTime['radarState'])
+                                               sm['modelV2'], sm.logMonoTime['radarState'], mpc_model=mpc_model)
     # FORK(HONDA_ACCORD_9G_AU): the personality's follow time through follow_time.py (relaxed 1.75 s on HONDA_ELESYS)
     self.mpc.update(mpc_model, radar_state, personality=personality,
                     t_follow=get_t_follow(personality, self.elesys_follow_time))
@@ -194,7 +201,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                                      (self.v_desired_trajectory, self.a_desired_trajectory,
                                                       self.j_desired_trajectory),
                                                      CONTROL_N_T_IDX, action_t, is_e2e, self.allow_throttle,
-                                                     radar_state=radar_state)  # FORK(LEAD-BRAKE): the MPC's view of the lead
+                                                     radar_state=radar_state,  # FORK(LEAD-BRAKE): the MPC's view of the lead
+                                                     mpc_model=mpc_model)
       if self.close_follow.live:
         self.v_desired_trajectory, self.a_desired_trajectory, self.j_desired_trajectory = cf_trajectories
 

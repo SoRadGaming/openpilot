@@ -1001,33 +1001,34 @@ class CloseFollow:
 
   def update_mpc(self, sm, reset_state: bool, v_state: float, a_state: float, prev_accel_constraint: bool, fcw: bool,
                  plan_mpc, trajectories, control_t_idxs, action_t: float, is_e2e: bool = False,
-                 allow_throttle: bool = True, inputs: Inputs | None = None, radar_state=None):
+                 allow_throttle: bool = True, inputs: Inputs | None = None, radar_state=None, mpc_model=None):
     """After the plan's own MPC solve. v_state, a_state: what the plan's MPC was set to (set_cur_state); fcw: the
     planner's FCW this frame; trajectories: the plan's (v, a, j) at control_t_idxs. Returns the trajectories with close
     follow blended in by the gap's authority - the very same arrays while it is out, and always in shadow (defer),
     where the call is only recorded for run_deferred(). First the user's switch, when it is due, and the dash's 1-bar
-    mode (_poll_mode): live or shadow is decided for the whole plan here."""
+    mode (_poll_mode): live or shadow is decided for the whole plan here. radar_state, mpc_model: the leads the plan's own
+    MPC solved with - radarState as the lead brake shows it, and modelV2 (upstream's fusion) or None: radar-only."""
     if not self.failed:
       try:
         self._poll_mode(sm, not reset_state)
       except Exception:
         self._fail('switch')
     args = (sm, reset_state, v_state, a_state, prev_accel_constraint, fcw, plan_mpc, trajectories, control_t_idxs,
-            action_t, is_e2e, allow_throttle, inputs, radar_state)
+            action_t, is_e2e, allow_throttle, inputs, radar_state, mpc_model)
     if self.defer:
       self._pending = None if self.failed else [(self._run_mpc, args)]
       return trajectories
     return self._run_mpc(*args)
 
   def _run_mpc(self, sm, reset_state, v_state, a_state, prev_accel_constraint, fcw, plan_mpc, trajectories,
-               control_t_idxs, action_t, is_e2e, allow_throttle, inputs, radar_state=None):
+               control_t_idxs, action_t, is_e2e, allow_throttle, inputs, radar_state=None, mpc_model=None):
     if self.failed:
       return trajectories
     t0 = time.monotonic()
     self.step_time = 0.
     try:
       return self._update_mpc(sm, reset_state, v_state, a_state, prev_accel_constraint, fcw, plan_mpc, trajectories,
-                              control_t_idxs, action_t, is_e2e, allow_throttle, inputs, radar_state)
+                              control_t_idxs, action_t, is_e2e, allow_throttle, inputs, radar_state, mpc_model)
     except Exception:
       self._fail('update_mpc')
       return trajectories
@@ -1035,7 +1036,7 @@ class CloseFollow:
       self.step_time += time.monotonic() - t0
 
   def _update_mpc(self, sm, reset_state, v_state, a_state, prev_accel_constraint, fcw, plan_mpc, trajectories,
-                  control_t_idxs, action_t, is_e2e, allow_throttle, inputs, radar_state=None):
+                  control_t_idxs, action_t, is_e2e, allow_throttle, inputs, radar_state=None, mpc_model=None):
     self.frame += 1
     inp = inputs if inputs is not None else inputs_from_sm(sm, reset_state, is_e2e, allow_throttle)
     inp = inp._replace(lead_slowing=self.lead_window.update(inp.lead_one))
@@ -1102,9 +1103,9 @@ class CloseFollow:
       mpc.set_weights(prev_accel_constraint, personality=personality, jerk_factor=self.jerk)
       mpc.set_cur_state(v_state, a_state)
       # FORK(LEAD-BRAKE): the lead as the plan's own MPC saw it (lead_brake_assist.py's projection in its mode 2), and
-      # (sync1207) the model's lead trajectories as the plan's MPC has them (upstream #39445/#39525), so close follow's
-      # MPC is never less cautious about a lead than the plan's
-      mpc.update(sm['modelV2'], sm['radarState'] if radar_state is None else radar_state, personality=personality,
+      # (sync1207) the model's leads only if the plan's MPC has them (mpc_model: None on this car, the planner's
+      # mpc_radar_only), so close follow's MPC is never less cautious about a lead than the plan's
+      mpc.update(mpc_model, sm['radarState'] if radar_state is None else radar_state, personality=personality,
                  t_follow=self.t_follow)
       self.mpc_warm = True
       self.mpc_solved = True

@@ -121,8 +121,8 @@ class _SM(dict):
 
 def build_sm(set_kph: float, lead: bool, e2e: float = 0.0, lead_d: float = 35.0, lead_v: float = 22.0) -> _SM:
   """Engaged at 25 m/s, the model asking for e2e. The lead: 35 m ahead at 22 m/s, which the MPC brakes for at about
-  -0.8 (50 m at 23 m/s: about -0.32). The model's three leads carry a zero acceleration, which upstream's MPC fuses with
-  the radar lead (#39445): with the radar lead's aLeadK at 0 the plan is the radar-only one."""
+  -0.8 (50 m at 23 m/s: about -0.32). This car's MPC follows the radar lead alone (test_radar_only_lead_elesys.py), so
+  the model's three leads, at a zero acceleration, are only there to be complete."""
   services = {}
   for service in ("vehicleParameters", "carStateSP", "liveMapDataSP", "gpsLocationExternal", "gpsLocation"):
     services[service] = getattr(messaging.new_message(service), service)

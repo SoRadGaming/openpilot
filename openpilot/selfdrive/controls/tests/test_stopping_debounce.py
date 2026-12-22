@@ -262,8 +262,8 @@ def _sm(v_ego, e2e_accel, plan_vx, lead_d=None, pitch=0.0, ned=None, model_stop=
   m.modelV2.position.x = [float(i) for i in range(33)]
   m.modelV2.action.desiredAcceleration = e2e_accel
   m.modelV2.action.shouldStop = model_stop
-  for ml in m.modelV2.init('leadsV3', 3):       # sync1207: upstream's MPC fuses these with the radar leads (#39445)
-    ml.a = [0.0] * 6                             # zero, as the stopped lead's aLeadK: the radar-only plan exactly
+  for ml in m.modelV2.init('leadsV3', 3):       # the camera's lead, for stop_gap. Not for the MPC: this car's follows
+    ml.a = [0.0] * 6                             # radarState's lead alone (test_radar_only_lead_elesys.py)
   if lead_d is not None:
     cam = m.modelV2.leadsV3[0]
     cam.prob = 0.9

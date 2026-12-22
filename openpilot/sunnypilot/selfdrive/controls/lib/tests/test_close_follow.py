@@ -794,8 +794,7 @@ def build_sm(v_ego, d_rel, v_lead, a_lead=0., e2e=0., engaged=True, gas=False, r
   """one_bar (push14): the dash's 1-bar mode, where close follow is live with its switch on - on in every test from
   before push14 (they test close follow live); TestFourDashBars has it off. sync1207: no experimentalMode (upstream
   removed chill mode, #39097: the model's e2e accel is always a candidate); the model's three leads carry a zero
-  acceleration, which upstream's MPC (#39445) fuses with the radar lead: with a radar aLeadK of 0 the plan is the
-  radar-only one exactly."""
+  acceleration, for the other cars' MPC (#39445) - this car's follows radarState alone (test_radar_only_lead_elesys.py)."""
   services = {}
   for service in ("vehicleParameters", "carStateSP", "liveMapDataSP", "gpsLocationExternal", "gpsLocation"):
     services[service] = getattr(messaging.new_message(service), service)

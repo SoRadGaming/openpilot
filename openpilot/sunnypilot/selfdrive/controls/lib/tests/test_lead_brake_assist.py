@@ -501,8 +501,8 @@ class _SM(dict):
 
 def build_sm(ld, e2e=0.5, enabled=True, gas=False, a_ego=0.0, radar_mono=0):
   """sync1207: no experimentalMode (upstream removed chill mode, #39097): the model's e2e accel, e2e, is always a
-  candidate. modelV2 carries the three leads upstream's MPC reads (#39445/#39525): the camera's, when ld has one, as
-  leadsV3[0], and otherwise leads with a zero acceleration."""
+  candidate. modelV2 carries the model's three leads: the camera's, when ld has one, as leadsV3[0], and otherwise leads
+  with a zero acceleration (the assist reads them; this car's MPC does not, test_radar_only_lead_elesys.py)."""
   services = {}
   for service in ("vehicleParameters", "carStateSP", "liveMapDataSP", "gpsLocationExternal", "gpsLocation"):
     services[service] = getattr(messaging.new_message(service), service)
@@ -655,9 +655,9 @@ class TestPlanner(OpenpilotTestCase):
     self.assertEqual(ends[0], (k_proj, 'lead'), "the ramp ran until then and ended on the projected lead")
 
   def test_the_comparison_solve_reproduces_the_planners_own(self):
-    # mode 1 with the projection turned into radarState itself: the second MPC must land on the plan. Within 3e-5 m/s^2
-    # since sync1207 (1e-5 before): the QP solver's internal state is not copied, and with upstream's model-lead fusion
-    # (#39445) the two solves now part by up to 1.3e-5 on this drive (5e-6 with the radar lead alone)
+    # mode 1 with the projection turned into radarState itself: the second MPC must land on the plan. Within 1e-5 m/s^2,
+    # as before sync1207: the QP solver's internal state is not copied, and the two solves part by up to 5e-6 on this drive
+    # (1.3e-5 with upstream's model-lead fusion, #39445: 3e-5 here if this car's MPC ever takes it)
     frames = braking()
     pl = planner(lba.MODE_SHADOW)
     lb = pl.lead_brake
@@ -674,7 +674,7 @@ class TestPlanner(OpenpilotTestCase):
       pl.update(cast(Any, build_sm(f)))
       if lb.compared:
         checked += 1
-        self.assertAlmostEqual(lb.a_assist, lb.a_base, delta=3e-5)
+        self.assertAlmostEqual(lb.a_assist, lb.a_base, delta=1e-5)
         self.assertEqual(lb.fcw_assist, lb.fcw_base)
     self.assertGreater(checked, 5)
 

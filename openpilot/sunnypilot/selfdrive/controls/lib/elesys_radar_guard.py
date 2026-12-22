@@ -363,7 +363,8 @@ def hold_lead(lead_dict: dict, v_ego: float) -> dict:
   MPC can skip it (held_lead.real_lead()).
   sync1207: its modelProb is always 0. Upstream's MPC (#39445) pairs a radar lead whose modelProb is over 0.5 with the
   camera's lead trajectory (leadsV3); a held lead stands for no car the camera saw, so the MPC must keep its made-up
-  radar-only trajectory. radard builds it from a track's get_RadarState() with no prob (0.0 already); this pins it."""
+  radar-only trajectory. radard builds it from a track's get_RadarState() with no prob (0.0 already); this pins it.
+  (For now this car's MPC gets no model leads at all, the planner's mpc_radar_only; this is for when it does again.)"""
   lead_dict.update(dRel=STOP_DISTANCE + HOLD_T_FOLLOW * v_ego, vLead=v_ego, vLeadK=v_ego, vRel=0.0, aLeadK=0.0,
                    modelProb=0.0, radarTrackId=held_id(lead_dict['radarTrackId']))
   return lead_dict

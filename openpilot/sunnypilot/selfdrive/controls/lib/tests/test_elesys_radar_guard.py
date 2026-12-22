@@ -363,7 +363,7 @@ class TestHold(unittest.TestCase):
   @staticmethod
   def _a_mpc(personality, v_ego):
     """The planner's MPC output (get_accel_from_plan, as longitudinal_planner.py) with a held lead at v_ego: this car's
-    follow time (follow_time.py), and no model leads (a held lead's modelProb is 0, so the MPC never fuses one)."""
+    follow time (follow_time.py), and no model leads (the planner's mpc_radar_only; a held lead's modelProb is 0 too)."""
     mpc = long_mpc.LongitudinalMpc(dt=DT_MDL)
     mpc.set_weights(True, personality=personality)
     t_idxs = ModelConstants.T_IDXS[:CONTROL_N]
@@ -438,7 +438,8 @@ class TestHeldLeadConsumers(unittest.TestCase):
     # sync1207 (S-A6): upstream's MPC (#39445) pairs a radar lead whose modelProb is over 0.5 with the camera's lead
     # trajectory. A held lead stands for no car the camera saw: its modelProb is 0 whatever the dict it was made from
     # says, so the MPC keeps the held lead's made-up radar-only trajectory even beside a confident, fast-accelerating
-    # (or hard-braking) model lead
+    # (or hard-braking) model lead. (For now the planner gives this car's MPC no model leads at all, mpc_radar_only,
+    # test_radar_only_lead_elesys.py; this is what keeps a held lead right when it does again)
     real, held = self._leads()
     self.assertEqual(held['modelProb'], 0.0)
     self.assertEqual(guard.hold_lead(dict(real, modelProb=0.97), 2.0)['modelProb'], 0.0)
