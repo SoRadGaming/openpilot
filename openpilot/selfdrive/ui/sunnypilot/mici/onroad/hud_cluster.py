@@ -25,10 +25,9 @@ import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import HudFrame, build_frame, compact_kind, received, \
-  COMPACT_NONE
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import HudFrame, build_frame, received
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings, hud_settings
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import cluster_edge, frame_alert, standstill_banner, started_frame
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import cluster_edge, covers_road, frame_alert, started_frame
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
@@ -68,9 +67,7 @@ class HudCluster(Widget):
   def _alert_covers(self) -> bool:
     """An alert is drawn this frame - including the previous one while it fades out, so the timer comes back only
     once it has gone - and it is not the compact banner."""
-    alert = self._alert
-    return alert is not None and not standstill_banner.compact(alert, self.settings, ui_state.sm, started_frame(),
-                                                               self._now) and compact_kind(alert, self.settings) == COMPACT_NONE
+    return covers_road(self._alert, self.settings, self._now)
 
   def _update_state(self):
     self.settings = hud_settings.get()

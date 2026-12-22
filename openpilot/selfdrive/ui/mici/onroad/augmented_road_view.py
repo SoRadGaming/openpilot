@@ -316,8 +316,9 @@ class AugmentedRoadView(CameraView):
       self._confidence_ball.render(self.rect)
 
     # FORK(HUD): with the panel on the right, the DMoji, the longitudinal indicator and the wheel take upstream's column
-    # along the camera's left edge, as they do when navigation takes the side panel
-    self._render_left_panel(show_navigation or panel_right)
+    # along the camera's left edge, as they do when navigation takes the side panel. Navigation gives the column up for an
+    # alert; here it is empty while a full-screen alert is up, whose words reach into it (a compact one leaves it alone)
+    self._render_left_panel(show_navigation or panel_right, hidden=panel_right and hud_alerts.covers_road(alert_to_render))
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -346,7 +347,7 @@ class AugmentedRoadView(CameraView):
     self._offroad_label.render(rl.Rectangle(rect.x, y, rect.width, label_h))
     self._offroad_sublabel.render(rl.Rectangle(rect.x, y + label_h + gap, rect.width, sub_h))
 
-  def _render_left_panel(self, show_navigation: bool):
+  def _render_left_panel(self, show_navigation: bool, hidden: bool = False):  # FORK(HUD): hidden, an empty column
     # DMoji, longitudinal indicator, and steering wheel are centered in the black side panel on the left,
     # or in a column along the left edge of the camera when navigation takes the side panel
     left_rect = rl.Rectangle(self._rect.x, self._rect.y, SIDE_PANEL_WIDTH, self._rect.height)
@@ -354,17 +355,18 @@ class AugmentedRoadView(CameraView):
       left_rect = rl.Rectangle(self._content_rect.x, self._content_rect.y, LEFT_COLUMN_WIDTH, self._content_rect.height)
 
     # Grey out DMoji when disengaged unless AlwaysOnDM is enabled. In the side panel nothing overlaps it, otherwise it hides under the set speed
-    self._driver_state_renderer.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
+    self._driver_state_renderer.set_should_draw(not hidden and (not show_navigation or not self._hud_renderer.drawing_top_icons()))
     self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
     self._driver_state_renderer.set_show_under_alerts(not show_navigation)
     # the 52px cone is centered 36px from the top left
     dm_size = self._driver_state_renderer.rect.width
     self._driver_state_renderer.set_position(left_rect.x + (left_rect.width - dm_size) / 2, left_rect.y + 36 - dm_size / 2)
     self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
+    self._long_indicator.set_should_draw(not hidden and (not show_navigation or not self._hud_renderer.drawing_top_icons()))
     self._long_indicator.set_has_lead(ui_state.started and self._model_renderer.has_lead)
     self._long_indicator.render(left_rect)
-    self._hud_renderer.render_steering_wheel(left_rect)
+    if not hidden:
+      self._hud_renderer.render_steering_wheel(left_rect)
 
   def close(self):
     self._navigation.close()

@@ -151,6 +151,16 @@ def frees_top_icons(alert) -> bool:
   return alert is not None and _frees_top_icons(alert, hud_settings.get())
 
 
+def covers_road(alert, settings=None, now: float | None = None) -> bool:
+  """alert, up or still fading out this frame, is drawn in the stock full-screen form (draw_compact returns False): its
+  words may be anywhere on the road view. What gives way to it asks here: the stop timer (HudCluster) and, on the Elesys
+  Accord, the road view's left column (augmented_road_view, sync1207)."""
+  settings = hud_settings.get() if settings is None else settings
+  now = rl.get_time() if now is None else now
+  return alert is not None and not standstill_banner.compact(alert, settings, ui_state.sm, started_frame(), now) and \
+    compact_kind(alert, settings) == COMPACT_NONE
+
+
 def draw_compact(ar, alert) -> bool:
   """Called by AlertRenderer._render with the alert it is about to draw. Draws it compact and returns True, or returns
   False and the stock full-screen drawing runs: the standstill banner first, then the compact groups."""

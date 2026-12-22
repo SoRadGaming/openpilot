@@ -296,9 +296,11 @@ def grab():
 
 def make_stock(view):
   """The view with every FORK(HUD) call site neutralised: what the unchanged upstream drawing would show."""
-  saved = (hud_alerts.draw_compact, hud_alerts.frees_top_icons)
+  saved = (hud_alerts.draw_compact, hud_alerts.frees_top_icons, hud_alerts.covers_road)
   hud_alerts.draw_compact = lambda ar, alert: False
   hud_alerts.frees_top_icons = lambda alert: False
+  # every alert is full-screen here, so the left column (this car's layout, not a neutralised drawing) is empty under one
+  hud_alerts.covers_road = lambda alert, *a: alert is not None
   view._hud_cluster.render = lambda *a, **k: None
   view._hud_rail.render = lambda *a, **k: None
   view._hud_renderer._draw_approach = lambda *a, **k: None
@@ -307,7 +309,7 @@ def make_stock(view):
 
 
 def unstock(saved):
-  hud_alerts.draw_compact, hud_alerts.frees_top_icons = saved
+  hud_alerts.draw_compact, hud_alerts.frees_top_icons, hud_alerts.covers_road = saved
 
 
 def frame_once(view):
@@ -1114,6 +1116,67 @@ out["layout"] = {"content": [cr.x, cr.y, cr.width, cr.height], "panel_right": vi
                  "stop_bar_hidden": view._model_renderer._stop_bar_hidden()}
 view.close()
 
+
+# sync1207: with the panel on the right the face, the longitudinal indicator and the wheel are over the road view, so a
+# full-screen alert has that column to itself, until it has faded out; a compact alert, or another car's side panel, does not
+def column(alert, params=ON, other_car=False, then=0):
+  """What is left of the column after 30 frames with the alert up (then `then` more without it)."""
+  ui_state.params.v = dict(params)
+  HS.hud_settings.get(force=True)
+  hud_alerts.standstill_banner.reset()
+  CP = ui_state.CP
+  if other_car:
+    ui_state.CP = car_structs.CarParams.new_message(carFingerprint="TOYOTA_RAV4")
+  view = AugmentedRoadView()
+  view.set_rect(rect)
+  wheels = []
+  real = view._hud_renderer.render_steering_wheel
+  view._hud_renderer.render_steering_wheel = lambda r: (wheels.append(1), real(r))
+  t = 100.0
+  try:
+    for kw, frames in ((dict(alert=alert) if alert else {}, 30), ({}, then)):
+      scene(**kw)
+      for _ in range(frames):
+        clock["t"] = t = t + 0.05
+        wheels.clear()
+        frame_once(view)
+  finally:
+    ui_state.CP = CP
+  arr = grab()
+  r = {"wheel": len(wheels), "face": bool(view._driver_state_renderer._should_draw),
+       "long": round(float(view._long_indicator._alpha_filter.x.max()), 3), "green": count(arr, WHEEL, "green")}
+  view.close()
+  return r
+
+
+out["column"] = {"none": column(None), "critical": column(CRITICAL), "full": column(DISENGAGE, OFF), "compact": column(DISENGAGE),
+                 "fading": column(CRITICAL, then=1), "after": column(CRITICAL, then=80), "other_car": column(CRITICAL, other_car=True)}
+
+# sync1207 D10: upstream's driving-personality popup, by the words it draws: the 2 -> 1 bar step (aggressive kept, close
+# follow's 1-bar mode on) opens it as "close follow", and leaving the mode as the personality itself
+from openpilot.selfdrive.ui.mici.onroad import hud_renderer as stock_hud
+texts, stock_text = [], stock_hud._draw_text
+stock_hud._draw_text = lambda font, text, *a: (texts.append(text), stock_text(font, text, *a))
+ui_state.params.v = dict(ON)
+HS.hud_settings.get(force=True)
+view = AugmentedRoadView()
+view.set_rect(rect)
+popup, t = {}, 100.0
+for name, one_bar, personality, frames in (("two_bars", False, "aggressive", 100), ("one_bar", True, "aggressive", 10),
+                                           ("one_bar_later", True, "aggressive", 100), ("four_bars", False, "relaxed", 10)):
+  scene()
+  sm["selfdriveState"].personality = personality
+  put("selfdriveStateSP", lambda s, on=one_bar: setattr(s, "closeFollowOneBar", on))
+  for _ in range(frames):
+    clock["t"] = t = t + 0.05
+    texts.clear()
+    frame_once(view)
+  popup[name] = list(texts)
+view.close()
+stock_hud._draw_text = stock_text
+sm.seen["selfdriveStateSP"], sm.recv_frame["selfdriveStateSP"] = False, 0
+out["popup"] = popup
+
 print("RESULT " + json.dumps(out), flush=True)
 '''
 
@@ -1559,6 +1622,24 @@ class TestHudRender(OpenpilotTestCase):
     # not drawn, the planned stop is the rail's
     lay = self.r["layout"]
     assert lay["panel_right"] and lay["content"] == [0.0, 0.0, float(STRIP_X), 240.0] and lay["stop_bar_hidden"], lay
+
+  def test_the_personality_popup_names_the_one_bar_mode(self):
+    p = self.r["popup"]
+    assert p["two_bars"] == [], "nothing changed: no popup, and MAX has gone"
+    assert p["one_bar"] == ["close follow", "driving personality"], p
+    assert p["one_bar_later"] == [], "2.5 s, as upstream's"
+    assert p["four_bars"] == ["relaxed", "driving personality"], p
+
+  def test_a_full_screen_alert_has_the_left_column_to_itself(self):
+    c = self.r["column"]
+    for name in ("critical", "full", "fading"):
+      assert c[name]["wheel"] == 0 and not c[name]["face"] and c[name]["green"] == 0, f"{name}: {c[name]}"
+    assert c["critical"]["long"] < 0.01 and c["full"]["long"] < 0.01, c
+    for name in ("none", "compact", "after", "other_car"):
+      assert c[name]["wheel"] == 1, f"{name}: the wheel stays {c[name]}"
+    assert c["none"]["green"] > 100 and c["after"]["green"] > 100, f"engaged: a green wheel, back once the alert has gone {c}"
+    assert c["after"]["long"] > 0.9 and c["after"]["face"], f"the face and the indicator too {c}"
+    assert c["other_car"]["long"] > 0.9 and c["other_car"]["face"], "upstream's side panel is beside the road: nothing hides"
 
   def test_the_rail_draws_only_in_the_strip_and_only_with_an_item(self):
     for name, r in self.r.items():
