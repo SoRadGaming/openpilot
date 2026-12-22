@@ -215,10 +215,10 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (COMFORT_BRAKE, N as MPC_N, STOP_DISTANCE,
-                                                                           T_IDXS as T_IDXS_MPC, get_T_FOLLOW,
-                                                                           get_jerk_factor)
+                                                                           T_IDXS as T_IDXS_MPC, get_jerk_factor)
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import is_held, real_lead
+from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import get_t_follow
 # push14: the gate and the switch live in close_follow_gate.py (light, shared with distance_bars.py); re-exported here
 from openpilot.sunnypilot.selfdrive.controls.lib.close_follow_gate import (SWITCH_PARAM as SWITCH_PARAM, read_switch,
                                                                            close_follow_applies as close_follow_applies)
@@ -323,10 +323,16 @@ HARD_LIFT_TRIPS = frozenset({Inhibit.noLead, Inhibit.visionLead, Inhibit.leadBra
                              Inhibit.driver, Inhibit.forceDecel, Inhibit.hardBrake, Inhibit.stop, Inhibit.leadHardBrake,
                              Inhibit.downhill, Inhibit.closing})
 
+def personality_t_follow(personality) -> float:
+  """The personality's follow time on this car (close follow runs on HONDA_ELESYS only): follow_time.get_t_follow(),
+  upstream's long_mpc.get_T_FOLLOW but with relaxed kept at 1.75 s (sync1207 D5), as the plan's own MPC has it."""
+  return get_t_follow(personality, elesys=True)
+
+
 # the schedule rises with speed (np.interp needs an increasing x), and every personality hands back below its end
 assert all(b > a for a, b in zip(CF_T_FOLLOW_BP, CF_T_FOLLOW_BP[1:], strict=False))
 assert all(b >= a for a, b in zip(CF_T_FOLLOW_V, CF_T_FOLLOW_V[1:], strict=False))
-assert CF_T_FOLLOW_V[-1] >= get_T_FOLLOW(Personality.relaxed) and abs(CF_FADE_KPH - CF_FADE_SPEED * CV.MS_TO_KPH) < 0.01
+assert CF_T_FOLLOW_V[-1] >= personality_t_follow(Personality.relaxed) and abs(CF_FADE_KPH - CF_FADE_SPEED * CV.MS_TO_KPH) < 0.01
 assert CF_FADE_SPEED > LIFT_SPEED_BP[1] > LIFT_SPEED_BP[0] >= LEAD_MIN_SPEED
 
 
@@ -735,7 +741,7 @@ class LeadFollowLift:
       trip = other_trip
     hard = trip in HARD_LIFT_TRIPS
     # zero wherever close follow's own follow time is the personality's (above the hand-back the e2e plan is push12's)
-    t_personality = get_T_FOLLOW(inp.personality)
+    t_personality = personality_t_follow(inp.personality)
     if t_close is None:
       t_close = close_t_follow(v_ego, t_personality, lead.v_lead if lead.present else None,
                                lead.a_lead if lead.present else 0.)
@@ -897,7 +903,7 @@ class CloseFollow:
     self.step_time = 0.        # s, wall time of all of close follow this plan
     self.g = 0.
     self.weight = 0.
-    self.t_follow = self.t_personality = get_T_FOLLOW(Personality.standard)
+    self.t_follow = self.t_personality = personality_t_follow(Personality.standard)
     self.v_schedule = 0.          # m/s, the speed the schedule was read at (schedule_speed)
     self.jerk = 1.
     self.a_mpc = self.a_mpc_close = 0.
@@ -1041,7 +1047,7 @@ class CloseFollow:
     self.inputs = inp
     self.requested = self.switch.update(sm, inp.engaged)
     v_ego = inp.v_ego
-    self.t_personality = get_T_FOLLOW(inp.personality)
+    self.t_personality = personality_t_follow(inp.personality)
     j_personality = get_jerk_factor(inp.personality)
     lead = inp.lead_one
     v_lead = lead.v_lead if lead.present else None
@@ -1094,8 +1100,11 @@ class CloseFollow:
       personality = sm['selfdriveState'].personality
       mpc.set_weights(prev_accel_constraint, personality=personality, jerk_factor=self.jerk)
       mpc.set_cur_state(v_state, a_state)
-      # FORK(LEAD-BRAKE): the lead as the plan's own MPC saw it (lead_brake_assist.py's projection in its mode 2)
-      mpc.update(sm['radarState'] if radar_state is None else radar_state, personality=personality, t_follow=self.t_follow)
+      # FORK(LEAD-BRAKE): the lead as the plan's own MPC saw it (lead_brake_assist.py's projection in its mode 2), and
+      # (sync1207) the model's lead trajectories as the plan's MPC has them (upstream #39445/#39525), so close follow's
+      # MPC is never less cautious about a lead than the plan's
+      mpc.update(sm['modelV2'], sm['radarState'] if radar_state is None else radar_state, personality=personality,
+                 t_follow=self.t_follow)
       self.mpc_warm = True
       self.mpc_solved = True
       self.mpc_solve_time = float(getattr(mpc, 'solve_time', 0.))

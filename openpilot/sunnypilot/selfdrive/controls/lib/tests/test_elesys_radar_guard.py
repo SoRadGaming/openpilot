@@ -41,7 +41,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.sunnypilot.selfdrive.controls.lib import elesys_radar_guard as guard
 from openpilot.sunnypilot.selfdrive.controls.lib import held_lead
-from openpilot.sunnypilot.selfdrive.controls.lib.dec.dec import DynamicExperimentalController
+from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import get_t_follow
 from openpilot.sunnypilot.selfdrive.controls.lib.stopping_tune import STOPPING_SPEED
 
 FIXTURE = os.path.join(os.path.dirname(__file__), 'fixtures', 'elesys_radar_guard_frames.json.gz')
@@ -197,6 +197,8 @@ class TestGate(unittest.TestCase):
     self.assertEqual(guard.STOP_DISTANCE, long_mpc.STOP_DISTANCE)
     personalities = log.LongitudinalPersonality.schema.enumerants.values()
     self.assertEqual(guard.HOLD_T_FOLLOW, min(long_mpc.get_T_FOLLOW(p) for p in personalities))
+    # and the shortest of this car's (follow_time.py: relaxed kept at 1.75 s, sync1207)
+    self.assertEqual(guard.HOLD_T_FOLLOW, min(get_t_follow(p, elesys=True) for p in personalities))
 
   def test_guard_off_is_upstream(self):
     # get_lead's default is upstream's path: the override and the match see every track
@@ -360,7 +362,8 @@ class TestHold(unittest.TestCase):
 
   @staticmethod
   def _a_mpc(personality, v_ego):
-    """The planner's MPC output (get_accel_from_plan, as longitudinal_planner.py) with a held lead at v_ego."""
+    """The planner's MPC output (get_accel_from_plan, as longitudinal_planner.py) with a held lead at v_ego: this car's
+    follow time (follow_time.py), and no model leads (a held lead's modelProb is 0, so the MPC never fuses one)."""
     mpc = long_mpc.LongitudinalMpc(dt=DT_MDL)
     mpc.set_weights(True, personality=personality)
     t_idxs = ModelConstants.T_IDXS[:CONTROL_N]
@@ -370,7 +373,7 @@ class TestHold(unittest.TestCase):
     a = 0.0
     for _ in range(20):
       mpc.set_cur_state(v_ego, 0.0)
-      mpc.update(rs.as_reader(), personality=personality)
+      mpc.update(None, rs.as_reader(), personality=personality, t_follow=get_t_follow(personality, elesys=True))
       a = get_accel_from_plan(np.interp(t_idxs, long_mpc.T_IDXS, mpc.v_solution),
                               np.interp(t_idxs, long_mpc.T_IDXS, mpc.a_solution), t_idxs, action_t=0.25)
     return a
@@ -428,22 +431,43 @@ class TestHeldLeadConsumers(unittest.TestCase):
       plan = next(m for m in reversed(out) if m.which() == 'longitudinalPlan')  # FORK(LEAD-BRAKE) also publishes customReserved13
       self.assertEqual(plan.longitudinalPlan.hasLead, want)
 
-  def test_dec_does_not_switch_to_acc_for_a_held_lead(self):
-    # With DEC on, any lead requests ACC ahead of the slow-down check; ACC would take e2e's stop away from a held lead
-    def run(lead):
-      dec = DynamicExperimentalController(cast(Any, SimpleNamespace(radarUnavailable=False)), SimpleNamespace(crash_cnt=0),
-                                          params=cast(Any, SimpleNamespace(get_bool=lambda k: True)))
-      rs = log.RadarState.new_message()
-      rs.leadOne = lead
-      sm = {'carState': SimpleNamespace(vEgo=2.0, vCruise=40.0, standstill=False), 'radarState': rs.as_reader(),
-            'modelV2': SimpleNamespace(position=SimpleNamespace(x=[0.0] * 33), orientation=SimpleNamespace(x=[0.0] * 33)),
-            'selfdriveState': SimpleNamespace(experimentalMode=True)}
-      for _ in range(60):
-        dec.update(cast(Any, sm))
-      return dec.mode()
+  # sync1207: test_dec_does_not_switch_to_acc_for_a_held_lead is retired with DEC itself (sunnypilot #2056 removed
+  # Dynamic Experimental Control, and chill mode with it): there is no mode choice left for a held lead to sway.
+
+  def test_a_held_lead_never_takes_the_model_leads_trajectory(self):
+    # sync1207 (S-A6): upstream's MPC (#39445) pairs a radar lead whose modelProb is over 0.5 with the camera's lead
+    # trajectory. A held lead stands for no car the camera saw: its modelProb is 0 whatever the dict it was made from
+    # says, so the MPC keeps the held lead's made-up radar-only trajectory even beside a confident, fast-accelerating
+    # (or hard-braking) model lead
     real, held = self._leads()
-    self.assertEqual(run(real), 'acc')
-    self.assertEqual(run(held), 'blended')  # as with no lead: the model's stop ahead keeps e2e in the plan
+    self.assertEqual(held['modelProb'], 0.0)
+    self.assertEqual(guard.hold_lead(dict(real, modelProb=0.97), 2.0)['modelProb'], 0.0)
+    rs = log.RadarState.new_message()
+    rs.leadOne = held
+    mpc = long_mpc.LongitudinalMpc(dt=DT_MDL)
+    mpc.set_cur_state(2.0, 0.0)
+    for a_model in (2.0, -4.0):
+      model_lead = SimpleNamespace(a=[a_model] * len(ModelConstants.LEAD_T_IDXS))
+      np.testing.assert_array_equal(mpc.process_lead(model_lead, rs.leadOne), mpc.process_lead(None, rs.leadOne))
+    # (a real lead with the camera's prob is fused: the pairing this guards against is live in upstream's MPC)
+    rs.leadOne = dict(real, modelProb=0.97)
+    self.assertFalse(np.array_equal(mpc.process_lead(SimpleNamespace(a=[2.0] * 6), rs.leadOne),
+                                    mpc.process_lead(None, rs.leadOne)))
+
+  def test_radard_publishes_a_held_lead_with_modelprob_0(self):
+    # through radard's get_lead, with the camera's lead just under radard's 0.5 (so radard has no lead and the guard holds)
+    g = guard.ElesysRadarGuard()
+    radar = _Radar(g)
+    trk = radard.Track(3, 0.0, radard.KalmanParams(radard.DT_MDL))
+    trk.update(8.0, 0.2, -3.0, 0.0)
+    for _ in range(guard.HOLD_UPDATES):
+      radar.update({3: trk}, v_ego=3.0)
+    cam = _lead(8.0 + radard.RADAR_TO_CAMERA, 1.0, 0.0, 0.5, 3.0, 1.0, 0.0, 0.49)
+    g.update_camera(0.49)
+    got = radard.get_lead(3.0, True, {3: trk}, cam, 3.0, 0.49, car_params(ELESYS), cast(Any, SimpleNamespace(flags=0)),
+                          clutter_guard=g)
+    self.assertTrue(held_lead.is_held(got))
+    self.assertEqual(got['modelProb'], 0.0)
 
 
 class TestOdometer(unittest.TestCase):

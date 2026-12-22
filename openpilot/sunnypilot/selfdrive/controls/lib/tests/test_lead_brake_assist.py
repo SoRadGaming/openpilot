@@ -28,6 +28,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.radard import KalmanParams, Track
 from openpilot.sunnypilot.selfdrive.controls.lib import lead_brake_assist as lba
 from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import held_id
@@ -498,7 +499,10 @@ class _SM(dict):
     return True
 
 
-def build_sm(ld, e2e=0.5, enabled=True, experimental=False, gas=False, a_ego=0.0, radar_mono=0):
+def build_sm(ld, e2e=0.5, enabled=True, gas=False, a_ego=0.0, radar_mono=0):
+  """sync1207: no experimentalMode (upstream removed chill mode, #39097): the model's e2e accel, e2e, is always a
+  candidate. modelV2 carries the three leads upstream's MPC reads (#39445/#39525): the camera's, when ld has one, as
+  leadsV3[0], and otherwise leads with a zero acceleration."""
   services = {}
   for service in ("vehicleParameters", "carStateSP", "liveMapDataSP", "gpsLocationExternal", "gpsLocation"):
     services[service] = getattr(messaging.new_message(service), service)
@@ -517,7 +521,6 @@ def build_sm(ld, e2e=0.5, enabled=True, experimental=False, gas=False, a_ego=0.0
     structs.CarControl.Actuators.LongControlState.off
   services['controlsState'] = ctl.controlsState.as_reader()
   ss = messaging.new_message('selfdriveState')
-  ss.selfdriveState.experimentalMode = experimental
   ss.selfdriveState.enabled = enabled
   ss.selfdriveState.personality = log.LongitudinalPersonality.aggressive
   services['selfdriveState'] = ss.selfdriveState.as_reader()
@@ -529,9 +532,11 @@ def build_sm(ld, e2e=0.5, enabled=True, experimental=False, gas=False, a_ego=0.0
   m.modelV2.velocity.x = [V0] * 33
   m.modelV2.position.x = [float(i) for i in range(33)]
   m.modelV2.action.desiredAcceleration = e2e
+  leads = m.modelV2.init('leadsV3', 3)
+  for ml in leads:
+    ml.a = [0.0] * len(ModelConstants.LEAD_T_IDXS)
   cam = getattr(ld, 'camera', None)
   if cam is not None:
-    leads = m.modelV2.init('leadsV3', 1)
     leads[0].prob, leads[0].x, leads[0].a = cam.prob, cam.x, cam.a
   services['modelV2'] = m.modelV2.as_reader()
   sm = _SM(services)
@@ -650,7 +655,9 @@ class TestPlanner(OpenpilotTestCase):
     self.assertEqual(ends[0], (k_proj, 'lead'), "the ramp ran until then and ended on the projected lead")
 
   def test_the_comparison_solve_reproduces_the_planners_own(self):
-    # mode 1 with the projection turned into radarState itself: the second MPC must land exactly on the plan
+    # mode 1 with the projection turned into radarState itself: the second MPC must land on the plan. Within 3e-5 m/s^2
+    # since sync1207 (1e-5 before): the QP solver's internal state is not copied, and with upstream's model-lead fusion
+    # (#39445) the two solves now part by up to 1.3e-5 on this drive (5e-6 with the radar lead alone)
     frames = braking()
     pl = planner(lba.MODE_SHADOW)
     lb = pl.lead_brake
@@ -667,7 +674,7 @@ class TestPlanner(OpenpilotTestCase):
       pl.update(cast(Any, build_sm(f)))
       if lb.compared:
         checked += 1
-        self.assertAlmostEqual(lb.a_assist, lb.a_base, delta=1e-5)
+        self.assertAlmostEqual(lb.a_assist, lb.a_base, delta=3e-5)
         self.assertEqual(lb.fcw_assist, lb.fcw_base)
     self.assertGreater(checked, 5)
 

@@ -53,7 +53,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, T_IDXS as T_IDXS_MPC,
-                                                                           get_T_FOLLOW, get_jerk_factor)
+                                                                           get_jerk_factor)
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.sunnypilot.selfdrive.controls.lib import close_follow as cf
 from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import (CAP, CF_FADE_SPEED, NO_LEAD, GapGuard, Inhibit,
@@ -62,6 +62,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import (CAP, CF_FA
                                                                       close_t_follow, desired_gap, lift_speed_weight,
                                                                       read_mode, read_switch, schedule_t_follow,
                                                                       speed_weight)
+# sync1207: the personality's follow time on this car is follow_time.py's (relaxed 1.75 s, upstream's 1.45 elsewhere)
+from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import personality_t_follow
 from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import held_id
 
 P = log.LongitudinalPersonality
@@ -138,7 +140,7 @@ class TestSchedule(OpenpilotTestCase):
     self.assertAlmostEqual(schedule_t_follow(4.167), 1.0)
     self.assertAlmostEqual(schedule_t_follow(1.875), 0.69, msg="halfway to 13.5 km/h: halfway to 0.88 s")
     for p in (AGGRESSIVE, STANDARD, RELAXED):
-      t_p = get_T_FOLLOW(p)
+      t_p = personality_t_follow(p)
       self.assertAlmostEqual(close_t_follow(0., t_p), 0.5)
       vs = np.linspace(0., 15., 1501)
       ts = [close_t_follow(v, t_p) for v in vs]
@@ -158,7 +160,7 @@ class TestSchedule(OpenpilotTestCase):
     # schedule alone was up to 1.4 / 2.1 / 3.2 m under aggressive / standard / relaxed at 10-15 km/h. Its 1 m is 0.85 m
     # since round 3 (the target 0.15 m inside the 1 m, the real gap's limit 0.2 m inside it)
     for p in (AGGRESSIVE, STANDARD, RELAXED):
-      t_p = get_T_FOLLOW(p)
+      t_p = personality_t_follow(p)
       deficits = [(t_p - close_t_follow(v, t_p)) * v for v in np.linspace(0.05, 8., 800)]
       self.assertLessEqual(max(deficits), 0.85 + 1e-9)
       self.assertGreater(max(deficits), 0.84, "and it still follows closer")
@@ -166,14 +168,14 @@ class TestSchedule(OpenpilotTestCase):
   def test_it_hands_back_by_itself(self):
     # the personality's follow time from 17.2 / 19.0 / 21.6 km/h on aggressive / standard / relaxed: no separate fade
     for p, kph in ((AGGRESSIVE, 17.2), (STANDARD, 19.0), (RELAXED, 21.6)):
-      t_p = get_T_FOLLOW(p)
+      t_p = personality_t_follow(p)
       self.assertLess(close_t_follow((kph - 0.15) / 3.6, t_p), t_p)
       self.assertEqual(close_t_follow((kph + 0.1) / 3.6, t_p), t_p)
       self.assertLess(kph / 3.6, CF_FADE_SPEED, "every personality hands back below the one eligibility bound")
 
   def test_read_at_the_faster_of_the_car_and_its_lead(self):
     # no closer gap while the lead pulls away faster than the car: the schedule is read at max(vEgo, vLead)
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     # (round 2: and never more than 1 m - 0.85 m since round 3 - under the personality's gap at that speed: 1.02 s at
     # 13.5 km/h on aggressive)
     self.assertAlmostEqual(close_t_follow(2., t_p, v_lead=3.75), max(0.88, t_p - 0.85 / 3.75))
@@ -194,18 +196,18 @@ class TestSchedule(OpenpilotTestCase):
     # standard takes its 17.3 km/h follow time; relaxed stays 0.85 m under its own gap at that speed (the cap, round 2:
     # at the speed the queue is heading for, not at the crawl's)
     for p in (AGGRESSIVE, STANDARD, RELAXED):
-      t_p = get_T_FOLLOW(p)
+      t_p = personality_t_follow(p)
       self.assertAlmostEqual(close_t_follow(3., t_p, 3., 1.2), min(t_p, max(schedule_t_follow(4.8), t_p - 0.85 / 4.8)))
       self.assertLessEqual(close_t_follow(3., t_p, 3., 0.), close_t_follow(3., t_p, 3., 1.2))
-    self.assertEqual(close_t_follow(3., get_T_FOLLOW(P.aggressive), 3., 1.2), get_T_FOLLOW(P.aggressive))
-    self.assertLess(close_t_follow(3., get_T_FOLLOW(P.standard), 3., 0.), close_t_follow(3., get_T_FOLLOW(P.standard), 3., 1.2))
+    self.assertEqual(close_t_follow(3., personality_t_follow(P.aggressive), 3., 1.2), personality_t_follow(P.aggressive))
+    self.assertLess(close_t_follow(3., personality_t_follow(P.standard), 3., 0.), close_t_follow(3., personality_t_follow(P.standard), 3., 1.2))
 
   def test_the_1_m_holds_at_the_speed_the_queue_is_heading_for(self):
     # round 2 (stop-and-go in the verification): capped at the crawl's own speed, a launch behind a lead pulling away
     # planned its whole horizon at the crawl's short follow time - up to 2.4 m under the personality's gap at the speed
     # the queue was heading for - and set off ahead of push12. The cap holds at schedule_speed() now
     for p in (AGGRESSIVE, STANDARD, RELAXED):
-      t_p = get_T_FOLLOW(p)
+      t_p = personality_t_follow(p)
       for v_ego in (0., 0.3, 0.5, 1., 2., 3., 4.):
         for v_lead in (0., 0.5, 1., 2., 3., 4., 5.):
           for a_lead in (-1., 0., 0.3, 0.5, 1., 1.5):
@@ -229,7 +231,7 @@ class TestSchedule(OpenpilotTestCase):
     self.assertEqual(close_jerk_factor(0.5), 1.0)
 
   def test_speed_weights(self):
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     self.assertEqual((speed_weight(0.5, t_p), speed_weight(1.2, t_p), speed_weight(t_p, t_p)), (1., 1., 0.))
     # the lift: in over 9 -> 12.6 km/h, out over the last 0.1 s of follow time, zero from the hand-back
     self.assertEqual(lift_speed_weight(2.4, 0.7, t_p), 0.)
@@ -244,7 +246,7 @@ class TestSchedule(OpenpilotTestCase):
 
   def test_the_stopped_gap_stays_6_m(self):
     for p in (AGGRESSIVE, STANDARD, RELAXED):
-      self.assertEqual(desired_gap(0., 0., close_t_follow(0., get_T_FOLLOW(p))), 6.0)
+      self.assertEqual(desired_gap(0., 0., close_t_follow(0., personality_t_follow(p))), 6.0)
     self.assertAlmostEqual(desired_gap(3.75, 3.75, close_t_follow(3.75, 1.25)), 1.25 * 3.75 + 6.0 - cf.GAP_DEFICIT_MAX)
 
   def test_read_switch(self):
@@ -306,13 +308,14 @@ class TestSchedule(OpenpilotTestCase):
     for text in (details, mark):
       assert 'within a few seconds once the traffic ahead pulls away' in text, text
     for kph, p in ((15, AGGRESSIVE), (15, STANDARD), (15, RELAXED)):
-      t_p = get_T_FOLLOW(p)
+      t_p = personality_t_follow(p)
       self.assertLessEqual((t_p - close_t_follow(kph / 3.6, t_p)) * kph / 3.6, 1. + 1e-9)
     # push14: the 1-bar mode, and where the button's steps go; aggressive (the 1-bar personality) hands back at 17.2 km/h
     assert "Only at 1 bar on the dash" in desc, desc
     assert "4 bars (relaxed), 3 (standard), 2 (aggressive) and 1 (aggressive with Close Follow)" in desc, desc
     assert "Off - the button steps 4, 3 and 2 only" in desc, desc
-    assert "holding the button still switches experimental mode" in desc, desc
+    # sync1207: "holding the button still switches experimental mode" is no longer pinned - upstream removed experimental
+    # mode (#39097), so the sentence is due to leave settings_ui.json
     assert "hands the gap back to aggressive's by about 17 km/h" in desc, desc   # (test_it_hands_back_by_itself: 17.2)
     assert "the dash shows 1 bar" in mark, mark
     # the push14 review: a personality picked in sunnylink leaves the 1-bar mode too (personality_picked), and the switch
@@ -571,7 +574,7 @@ class TestLift(OpenpilotTestCase):
   def test_zero_from_the_hand_back(self):
     # above the hand-back the e2e candidate is the model's own, exactly - push12's - however long the gap; and a lead
     # pulling away faster than the hand-back reads the schedule at its speed
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     for v, v_lead in ((4.9, 4.9), (5.5, 5.5), (VL, 6.0)):
       with self.subTest(v=v, v_lead=v_lead):
         self.assertEqual(close_t_follow(v, t_p, v_lead), t_p)
@@ -583,7 +586,7 @@ class TestLift(OpenpilotTestCase):
     # ahead at 20.9 km/h, past aggressive's 17.2 - the lift is out on that frame with its authority at 0, and when the
     # lead stops pulling away it comes back only after its 3 s hold (it used to keep its authority and be back at once,
     # before the gap's own 1 s hold). Without the look-ahead (a lead at 14.4 km/h) it would not have handed back at all
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     self.assertLess(close_t_follow(VL, t_p, VL), t_p)
     self.assertEqual(close_t_follow(VL, t_p, VL, 1.2), t_p)
     lift, out = lift_run(LIFT_FULL)
@@ -739,7 +742,7 @@ class TestLift(OpenpilotTestCase):
     rng = random.Random(1024)
     lift = LeadFollowLift()
     lifted = 0
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     for k in range(20000):
       v = 3.9 + 1.5 * math.sin(k / 300.) + rng.uniform(-0.05, 0.05)    # in and out of the lift's band, slowly
       a_lead = rng.choice([0.2, -0.3, -0.49, -0.51, -1.5, float('nan')]) if rng.random() < 0.01 else 0.
@@ -786,10 +789,13 @@ def one_bar_sp(one_bar: bool):
   return sp.selfdriveStateSP.as_reader()
 
 
-def build_sm(v_ego, d_rel, v_lead, a_lead=0., e2e=0., engaged=True, experimental=True, gas=False, radar=True, track=7,
+def build_sm(v_ego, d_rel, v_lead, a_lead=0., e2e=0., engaged=True, gas=False, radar=True, track=7,
              personality=P.aggressive, stock_fcw=False, pitch=None, held_two=False, one_bar=True) -> _SM:
   """one_bar (push14): the dash's 1-bar mode, where close follow is live with its switch on - on in every test from
-  before push14 (they test close follow live); TestFourDashBars has it off."""
+  before push14 (they test close follow live); TestFourDashBars has it off. sync1207: no experimentalMode (upstream
+  removed chill mode, #39097: the model's e2e accel is always a candidate); the model's three leads carry a zero
+  acceleration, which upstream's MPC (#39445) fuses with the radar lead: with a radar aLeadK of 0 the plan is the
+  radar-only one exactly."""
   services = {}
   for service in ("vehicleParameters", "carStateSP", "liveMapDataSP", "gpsLocationExternal", "gpsLocation"):
     services[service] = getattr(messaging.new_message(service), service)
@@ -816,7 +822,6 @@ def build_sm(v_ego, d_rel, v_lead, a_lead=0., e2e=0., engaged=True, experimental
   ctl.controlsState.longControlState = LongCtrlState.pid if engaged else LongCtrlState.off
   services['controlsState'] = ctl.controlsState.as_reader()
   ss = messaging.new_message('selfdriveState')
-  ss.selfdriveState.experimentalMode = experimental
   ss.selfdriveState.enabled = engaged
   ss.selfdriveState.personality = personality
   services['selfdriveState'] = ss.selfdriveState.as_reader()
@@ -835,6 +840,7 @@ def build_sm(v_ego, d_rel, v_lead, a_lead=0., e2e=0., engaged=True, experimental
   for ml in leads:
     ml.prob = 0.99
     ml.v = [v_lead] * 6
+    ml.a = [0.] * 6
   services['modelV2'] = m.modelV2.as_reader()
   return _SM(services)
 
@@ -1235,11 +1241,12 @@ class TestPlanner(OpenpilotTestCase):
     self.assertEqual((c.raised, c.tightening), (0., False))
     last = last_log(pm)
     self.assertEqual((last.live, last.gapActive, last.gapCloser, last.tightening, last.raised), (True, True, True, False, 0.))
-    # chill (no e2e candidate), at about the closer gap: close follow's MPC candidate is the plan, raised over the plan's
-    # own MPC (which wants to drop back to its longer gap) - the mark
+    # the model not the limit (sync1207: chill, which had no e2e candidate, is gone; the model asking for +0.5 stands in
+    # for it), at about the closer gap: close follow's MPC candidate is the plan, raised over the plan's own MPC (which
+    # wants to drop back to its longer gap) - the mark
     chill = planner(True)
     for _ in range(200):
-      step(chill, build_sm(V0, 10.5, V0, e2e=-0.6, experimental=False))
+      step(chill, build_sm(V0, 10.5, V0, e2e=0.5))
     cc = chill.close_follow
     self.assertAlmostEqual(cc.raised, cc.a_mpc_close - min(cc.a_mpc, chill.a_cruise), places=9)
     self.assertGreater(cc.raised, cf.TIGHT_RAISE)
@@ -1383,7 +1390,7 @@ class TestPlanner(OpenpilotTestCase):
     # (long_mpc's, at vEgo and vLead): 0.8 m short or more (0.9 in round 2; push12 settles 0.1-0.2 m past its desired
     # gap, so about 1 m short of the gap it really keeps) and it raises nothing - its MPC candidate is the plan's own, no
     # lift, no mark, and the log says realGap; 0.55 m short or less and it is all in; between, it fades
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     want = desired_gap(V0, V0, t_p)
     for short, w in ((1.2, 0.), (0.85, 0.), (0.675, 0.5), (0.5, 1.)):
       with self.subTest(short=short):
@@ -1411,7 +1418,7 @@ class TestPlanner(OpenpilotTestCase):
     # round 2 (stop-and-go in the verification): a car that comes to rest a moment sooner also sets off a moment sooner,
     # and the waves put it up to 1.8 m off push12. Under 3.6 km/h the closer gap is out - at a standstill, creeping into
     # a stop and through a launch the plan is push12's - from 7.2 km/h it is all in, linear between; the log says speed
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     for v, w in ((0.5, 0.), (1.0, 0.), (1.5, 0.5), (2.0, 1.), (3.0, 1.)):
       with self.subTest(v=v):
         pm = PM()
@@ -1473,7 +1480,7 @@ class TestPlanner(OpenpilotTestCase):
       step(live, sm)
     ts = []
     for a_lead in [0.] * 5 + [0.9] * 30 + [0.] * 70:
-      step(live, build_sm(V0, D0, V0, a_lead=a_lead, e2e=-0.1, experimental=False))
+      step(live, build_sm(V0, D0, V0, a_lead=a_lead, e2e=-0.1))
       ts.append(c.t_follow)
     steps = np.diff(ts)
     self.assertGreaterEqual(float(steps.min()), -0.1 * DT_MDL - 1e-12, "0.1 s per s")
@@ -1486,18 +1493,19 @@ class TestPlanner(OpenpilotTestCase):
     # at a standstill. tightening is never set while the car stands. (Round 3: the creeping leads at aLeadK 0.2 - at 0.3
     # or 0.5, as a Float32 over PULL_AWAY_ACCEL, they tripped the pull-away and never reached the standstill rule)
     for d, v_lead, a_lead in ((4.0, 0.3, 0.2), (6.5, 0.3, 0.2), (7.0, 0.5, 0.2), (6.0, 0., 0.)):
-      for experimental in (False, True):
-        with self.subTest(d=d, v_lead=v_lead, experimental=experimental):
-          pm = PM()
-          pl = planner(True)
-          c = pl.close_follow
-          tight = []
-          for _ in range(80):
-            step(pl, build_sm(0.05, d, v_lead, a_lead=a_lead, e2e=0., experimental=experimental), pm)
-            tight.append(c.tightening)
-          self.assertFalse(any(tight))
-          self.assertFalse(c.pull_away, "the standstill itself, not a pull-away")
-          self.assertFalse(any(messaging.log_from_bytes(b).customReserved15.tightening for b in pm.sent['customReserved15']))
+      # (sync1207: once in chill and once in experimental mode before upstream removed chill; the model is always a
+      # candidate now, at 0 here as the experimental run had it)
+      with self.subTest(d=d, v_lead=v_lead):
+        pm = PM()
+        pl = planner(True)
+        c = pl.close_follow
+        tight = []
+        for _ in range(80):
+          step(pl, build_sm(0.05, d, v_lead, a_lead=a_lead, e2e=0.), pm)
+          tight.append(c.tightening)
+        self.assertFalse(any(tight))
+        self.assertFalse(c.pull_away, "the standstill itself, not a pull-away")
+        self.assertFalse(any(messaging.log_from_bytes(b).customReserved15.tightening for b in pm.sent['customReserved15']))
 
   def test_after_the_hand_back_the_lift_waits_for_the_gap(self):
     # round 2 (the verification): handed back (the lead at 18 km/h, past aggressive's 17.2), then the lead eases to 15.8
@@ -1531,7 +1539,7 @@ class TestPlanner(OpenpilotTestCase):
     # the personality's desired gap at vEgo AND vLead, as long_mpc's: closing on a slower car, (vEgo^2 - vLead^2) /
     # (2 COMFORT_BRAKE) is part of it. Here 0.59 m of it: the static gap alone is 0.3 m short (all in), with the closing
     # term 0.89 m (nothing). A deficit read without vLead let a closing car in at full strength
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     v_lead = V0 - 0.45                     # closing at 0.45 m/s: under the time-to-collision rule's 0.5
     d = desired_gap(V0, V0, t_p) - 0.3
     full = desired_gap(V0, v_lead, t_p) - d
@@ -1551,7 +1559,7 @@ class TestPlanner(OpenpilotTestCase):
     # filtered over REAL_GAP_TAU_S: one radar frame 1 m short (noise) moves it a k-th of the way and the weight stays;
     # read raw it dropped close follow out on that frame. Another radar car (a track swap) starts it again from that
     # car's own deficit on the frame - blended into the old car's, a closer car read as the old one's longer gap
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     want = desired_gap(V0, V0, t_p)
     k = DT_MDL / (cf.REAL_GAP_TAU_S + DT_MDL)
     pl = planner(True)
@@ -1611,7 +1619,7 @@ class TestPlanner(OpenpilotTestCase):
     from unittest import mock
     live = planner(True)
     c = live.close_follow
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     for sm in queue(LIFT_FULL + 20):
       step(live, sm)
     self.assertTrue(c.gap_active and c.lifting > 0.)
@@ -1641,7 +1649,7 @@ class TestPlanner(OpenpilotTestCase):
   def test_the_log_shows_the_raw_real_gap_while_the_gap_is_in_and_1_s_after(self):
     # rraw: the filtered deficit cannot pass REAL_GAP_MAX while the gap is in (the weight is 0 from there) - so rmax can
     # never show it - but the radar's own can. raw_watch: the gap in, or out under REAL_RAW_TAIL_S on the same car
-    t_p = get_T_FOLLOW(P.aggressive)
+    t_p = personality_t_follow(P.aggressive)
     want = desired_gap(V0, V0, t_p)
     n = round(cf.REAL_RAW_TAIL_S / DT_MDL)
     for new_car in (False, True):
@@ -1751,7 +1759,7 @@ class TestPlanner(OpenpilotTestCase):
     self.assertEqual(calls[1].kwargs['brk'], 0)
     # rmax: the most the radar gap was short of the personality's desired gap while the gap was in (filtered); round 3's
     # rraw the same unfiltered, while in and 1 s after - here the queue's 5.6 m LONGER gap, steady, so both read it
-    short = desired_gap(V0, V0, get_T_FOLLOW(P.aggressive)) - D0
+    short = desired_gap(V0, V0, personality_t_follow(P.aggressive)) - D0
     self.assertAlmostEqual(kw['rmax'], short, delta=0.006)
     self.assertAlmostEqual(kw['rraw'], short, delta=0.006)
     # no chance to act (no lead): silent
@@ -1934,12 +1942,15 @@ class TestAcceleratingQueue(OpenpilotTestCase):
   speeding up - and the gap it costs at that moment, against the planner without close follow, is at most
   GAP_DEFICIT_MAX. Before the review the gap held from the crawl was 1.5-2 m short there on standard and relaxed."""
   DEAD, LAG, BRAKE_MAX, A_LAG = 6, 0.3, -2.13, 0.5
+  # the model's e2e accel, never under the MPC's (ACCEL_MAX): these ran in chill mode, with no e2e candidate, before
+  # upstream removed chill (#39097, sync1207); the structure they pin is the MPC's and close follow's
+  E2E = 2.0
 
   def run_queue(self, close_follow: bool, personality, v0=8 / 3.6, v1=22 / 3.6, acc=1.0, a_l=-4., settle=15.):
     pl = planner(True, close_follow=close_follow)
     t_up = (v1 - v0) / acc
     x_e, v_e, a_e = 0., v0, 0.
-    x_l, v_l, a_lk = get_T_FOLLOW(personality) * v0 + 6., v0, 0.
+    x_l, v_l, a_lk = personality_t_follow(personality) * v0 + 6., v0, 0.
     cmd = [0.] * self.DEAD
     t, rec = -settle - t_up, []
     while t < 8. and not (t > 0. and v_e < 0.2):   # to the stop (no closer after it; the scene has no standstill)
@@ -1947,7 +1958,7 @@ class TestAcceleratingQueue(OpenpilotTestCase):
       if v_l <= 0. and a_l_now < 0.:
         a_l_now = 0.
       a_lk += (a_l_now - a_lk) * DT_MDL / (self.A_LAG + DT_MDL)
-      step(pl, build_sm(v_e, x_l - x_e, v_l, a_lead=a_lk, e2e=0., experimental=False, personality=personality))
+      step(pl, build_sm(v_e, x_l - x_e, v_l, a_lead=a_lk, e2e=self.E2E, personality=personality))
       cmd.append(float(np.clip(pl.output_a_target, self.BRAKE_MAX, 2.)))
       a_e += (cmd.pop(0) - a_e) * DT_MDL / (self.LAG + DT_MDL)
       v_l = max(0., v_l + a_l_now * DT_MDL)
@@ -1997,7 +2008,7 @@ class TestAcceleratingQueue(OpenpilotTestCase):
         a_l_now = 0.
       a_lk += (a_l_now - a_lk) * DT_MDL / (self.A_LAG + DT_MDL)
       # (at least 1 cm/s: build_sm's flat model path at exactly 0 divides by zero in SCC's vision curve)
-      step(pl, build_sm(max(v_e, 0.01), x_l - x_e, v_l, a_lead=a_lk, e2e=0., experimental=False, personality=personality))
+      step(pl, build_sm(max(v_e, 0.01), x_l - x_e, v_l, a_lead=a_lk, e2e=self.E2E, personality=personality))
       cmd.append(float(np.clip(pl.output_a_target, self.BRAKE_MAX, 2.)))
       a_e += (cmd.pop(0) - a_e) * DT_MDL / (self.LAG + DT_MDL)
       v_l = max(0., v_l + a_l_now * DT_MDL)

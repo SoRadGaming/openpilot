@@ -53,9 +53,9 @@ def drive(pl):
     mpc = c._close_mpc()
     orig = mpc.update
 
-    def update(radarstate, *a, **k):
+    def update(model, radarstate, *a, **k):   # sync1207: upstream's update(modelV2, radarstate, ...)
       cf_saw.append(float(radarstate.leadOne.aLeadK))
-      return orig(radarstate, *a, **k)
+      return orig(model, radarstate, *a, **k)
     mpc.update = update
   pm = tl._PM()
   with mock.patch.object(tl, 'V0', V):

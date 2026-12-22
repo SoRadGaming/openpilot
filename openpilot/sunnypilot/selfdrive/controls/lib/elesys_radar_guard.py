@@ -360,7 +360,10 @@ def hold_lead(lead_dict: dict, v_ego: float) -> dict:
   stopping. Below the car's stopping speed (0.8 m/s) that is a stop: the MPC's output is under should_stop()'s 0.1, so
   the planner asks to stop, and from standstill does not launch while the track stays held. Its dRel is therefore not
   the track's range, and it is marked (radarTrackId = held_lead.held_id(track)) so that every leadOne consumer but the
-  MPC can skip it (held_lead.real_lead())."""
+  MPC can skip it (held_lead.real_lead()).
+  sync1207: its modelProb is always 0. Upstream's MPC (#39445) pairs a radar lead whose modelProb is over 0.5 with the
+  camera's lead trajectory (leadsV3); a held lead stands for no car the camera saw, so the MPC must keep its made-up
+  radar-only trajectory. radard builds it from a track's get_RadarState() with no prob (0.0 already); this pins it."""
   lead_dict.update(dRel=STOP_DISTANCE + HOLD_T_FOLLOW * v_ego, vLead=v_ego, vLeadK=v_ego, vRel=0.0, aLeadK=0.0,
-                   radarTrackId=held_id(lead_dict['radarTrackId']))
+                   modelProb=0.0, radarTrackId=held_id(lead_dict['radarTrackId']))
   return lead_dict

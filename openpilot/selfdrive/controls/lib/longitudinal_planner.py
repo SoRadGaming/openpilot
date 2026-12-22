@@ -25,6 +25,7 @@ from openpilot.common.params import Params  # FORK(CLOSE-FOLLOW)
 from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import CloseFollow, close_follow_applies, read_mode  # FORK(CLOSE-FOLLOW)
 from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_assist import lead_brake_planner  # FORK(LEAD-BRAKE)
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_gap import StopGap, stop_gap_applies  # FORK(STOP-GAP)
+from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import elesys_follow_time, get_t_follow  # FORK(HONDA_ACCORD_9G_AU)
 from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HONDA_ACCORD_9G_AU): the accel boost gate
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -70,6 +71,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.accel_boost_off = elesys_accel_boost_off(CP)
     self.curve_speed = CurveSpeed(dt)
     self.allow_throttle = True  # FORK(CLOSE-FOLLOW): close follow's only (ALLOW_THROTTLE_THRESHOLD)
+    # FORK(HONDA_ACCORD_9G_AU): relaxed keeps 1.75 s on HONDA_ELESYS (follow_time.py, sync1207 D5); upstream's elsewhere
+    self.elesys_follow_time = elesys_follow_time(CP)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -148,18 +151,22 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     v_cruise, self.output_a_target = LongitudinalPlannerSP.update_targets(self, sm, self.v_desired_filter.x, self.output_a_target, v_cruise)
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
+    if self.CP.openpilotLongitudinalControl:
+      self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
+      mpc_model = sm['modelV2']
+    else:
+      self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
+      mpc_model = None
     # FORK(LEAD-BRAKE): the MPC's radarState - the projected leadOne in mode 2 (live), radarState itself in mode 1 (shadow).
     # Anything else that solves an MPC on the lead in this plan must be handed radar_state, not sm['radarState'].
+    # Between set_cur_state() and the solve, as before sync1207: before_mpc() snapshots the warm start the solve uses.
     radar_state = sm['radarState']
     if self.lead_brake is not None:
       radar_state = self.lead_brake.before_mpc(radar_state, self.mpc, v_ego, personality, prev_accel_constraint,
                                                sm['modelV2'], sm.logMonoTime['radarState'])
-    if self.CP.openpilotLongitudinalControl:
-      self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], radar_state, personality=personality)
-    else:
-      self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
-      self.mpc.update(None, radar_state, personality=personality)
+    # FORK(HONDA_ACCORD_9G_AU): the personality's follow time through follow_time.py (relaxed 1.75 s on HONDA_ELESYS)
+    self.mpc.update(mpc_model, radar_state, personality=personality,
+                    t_follow=get_t_follow(personality, self.elesys_follow_time))
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)

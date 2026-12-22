@@ -227,7 +227,8 @@ def _plan_to_rest(v0, rest_t):
 
 
 def _sm(v_ego, e2e_accel, plan_vx, lead_d=None, pitch=0.0, ned=None, model_stop=False, long_state=LongCtrlState.pid):
-  """One plannerd frame, engaged in experimental mode: a stopped radar lead (track 7) at lead_d with the camera agreeing,
+  """One plannerd frame, engaged (the model's e2e accel always a candidate since sync1207, as in experimental mode
+  before it): a stopped radar lead (track 7) at lead_d with the camera agreeing,
   or no lead at all. `ned` replaces carControl.orientationNED ([0, pitch, 0]); `model_stop` is the model's own flag;
   `long_state` is controlsState.longControlState (off = the planner's reset_state)."""
   services = {}
@@ -248,7 +249,6 @@ def _sm(v_ego, e2e_accel, plan_vx, lead_d=None, pitch=0.0, ned=None, model_stop=
   ctl.controlsState.longControlState = long_state
   services['controlsState'] = ctl.controlsState.as_reader()
   ss = messaging.new_message('selfdriveState')
-  ss.selfdriveState.experimentalMode = True
   ss.selfdriveState.enabled = True
   ss.selfdriveState.personality = log.LongitudinalPersonality.standard
   services['selfdriveState'] = ss.selfdriveState.as_reader()
@@ -262,8 +262,9 @@ def _sm(v_ego, e2e_accel, plan_vx, lead_d=None, pitch=0.0, ned=None, model_stop=
   m.modelV2.position.x = [float(i) for i in range(33)]
   m.modelV2.action.desiredAcceleration = e2e_accel
   m.modelV2.action.shouldStop = model_stop
+  for ml in m.modelV2.init('leadsV3', 3):       # sync1207: upstream's MPC fuses these with the radar leads (#39445)
+    ml.a = [0.0] * 6                             # zero, as the stopped lead's aLeadK: the radar-only plan exactly
   if lead_d is not None:
-    m.modelV2.init('leadsV3', 1)
     cam = m.modelV2.leadsV3[0]
     cam.prob = 0.9
     cam.x = [lead_d + 1.52 - 0.45] * 6          # radard's RADAR_TO_CAMERA, reading 0.45 m short as it usually does

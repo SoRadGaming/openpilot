@@ -315,8 +315,7 @@ def build_sm(override: bool, a_ego: float, e2e: float, lead_d: float | None = No
   ctl.controlsState.longControlState = LongCtrlState.off if override else LongCtrlState.pid
   services['controlsState'] = ctl.controlsState.as_reader()
   ss = messaging.new_message('selfdriveState')
-  ss.selfdriveState.experimentalMode = True
-  ss.selfdriveState.enabled = True
+  ss.selfdriveState.enabled = True   # sync1207: no experimentalMode (upstream removed chill: e2e is always a candidate)
   ss.selfdriveState.personality = log.LongitudinalPersonality.standard
   services['selfdriveState'] = ss.selfdriveState.as_reader()
   cc = messaging.new_message('carControl')
@@ -326,7 +325,11 @@ def build_sm(override: bool, a_ego: float, e2e: float, lead_d: float | None = No
   m.modelV2.orientationRate.z = [0.01] * 33   # nonzero: a straight path divides by zero in SCC vision
   m.modelV2.velocity.x = [V_EGO] * 33
   m.modelV2.position.x = [float(i) for i in range(33)]
+  m.modelV2.position.t = [0.3125 * i for i in range(33)]   # sync1207: upstream's accel boost (other cars) reads it;
+                                                           # 3.2 m/s over 10 s, under vEgo: its gate stays shut
   m.modelV2.action.desiredAcceleration = e2e
+  for ml in m.modelV2.init('leadsV3', 3):   # sync1207: upstream's MPC fuses these with the radar leads (#39445/#39525)
+    ml.a = [0.0] * 6                        # zero: with the radar lead's aLeadK at 0 the plan is the radar-only one
   services['modelV2'] = m.modelV2.as_reader()
   return _SM(services)
 
