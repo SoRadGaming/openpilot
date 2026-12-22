@@ -229,6 +229,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // leave the car on v1 without a word; unbacked, the worst case is the step running once more and putting V0 back,
     // the decided default, which the driver can change again.
     {"ElesysTorqueV0Kept", {PERSISTENT, BOOL, "0"}},
+    // FORK(HONDA_ACCORD_9G_AU) sync1223: set once the one-shot that keeps push20's 105 km/h initial set speed on this car
+    // has run (car/initial_cruise.py). Not BACKUP, for the same reason as ElesysTorqueV0Kept.
+    {"ElesysInitialCruiseKept", {PERSISTENT, BOOL, "0"}},
     // FORK(BENDS): ease off for bends the EPS can't hold (bend_ease.py, HONDA_ELESYS only). 0 off, 1 shadow (logs the
     // target speed it would set in customReserved11, changes nothing), 2 live. A setting, so BACKUP; plannerd reads it
     // every 3 s, so it can change on the move.
