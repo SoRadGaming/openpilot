@@ -1,7 +1,7 @@
 """
 FORK(HONDA_ACCORD_9G_AU): radard's clutter guard (elesys_radar_guard.py), on logged frames.
 
-fixtures/elesys_radar_guard_frames.json.gz holds seven windows of this car's drives (15646e8515eda1a7/<route>): per
+fixtures/elesys_radar_guard_frames.json.gz holds seven windows of this car's drives (by route): per
 modelV2 frame, the radar points this tree's RadarInterface decodes from the logged bus-1 CAN at the true 1/64 m/s
 REL_SPEED scale, whether they are a new radar update (the radar reports at 10 Hz, radard runs at 20 Hz), the logged
 modelV2 leads and model speed, and the carState speed, in the order radard saw them. Each window starts about 2 s early

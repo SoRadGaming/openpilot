@@ -143,8 +143,8 @@ class TestShadowLearnReport(OpenpilotTestCase):
         rep.main(paths)
       per_route = comb.call_args[0][0]
     self.assertEqual(len(per_route), 2, list(per_route))
-    self.assertEqual(rep.route_name("/x/15646e8515eda1a7_00000115--754172f934", {}), "00000115")
-    self.assertEqual(rep.route_name("/x/15646e8515eda1a7_00000115--754172f934/", {"00000115": 1}), "00000115'")
+    self.assertEqual(rep.route_name("/x/0123456789abcdef_00000115--754172f934", {}), "00000115")
+    self.assertEqual(rep.route_name("/x/0123456789abcdef_00000115--754172f934/", {"00000115": 1}), "00000115'")
 
   def test_different_builds_are_never_pooled(self):
     # batch 3: two routes that differ only in the pump rule are reported apart; the two of build A pool

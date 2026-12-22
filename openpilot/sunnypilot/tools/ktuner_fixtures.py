@@ -31,7 +31,6 @@ import pyarrow.parquet as pq
 REPO = Path(__file__).resolve().parents[3]
 OUT_FIX1 = REPO / "openpilot/sunnypilot/selfdrive/car/tests/fixtures/ktuner"
 OUT_FIX2 = REPO / "openpilot/sunnypilot/selfdrive/pandad/tests/fixtures/ktuner"
-DONGLE = "15646e8515eda1a7"
 
 # name -> (store, route, seconds of can to keep (None: all))
 FIX1_ROUTES = {
@@ -92,7 +91,8 @@ def broad_keep(t_frame: np.ndarray, t0: int, addr: np.ndarray, src: np.ndarray) 
 
 
 def base_dir(store: str, route: str, sunny: Path, seg: Path) -> Path:
-  return (sunny if store == "sunny" else seg) / f"{DONGLE}_{route}" / "parquet"
+  root = sunny if store == "sunny" else seg
+  return next(iter(sorted(root.glob(f"*_{route}"))), root / route) / "parquet"   # <device id>_<route>
 
 
 def change_points(t: np.ndarray, *cols: np.ndarray) -> np.ndarray:

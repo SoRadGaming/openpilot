@@ -19,6 +19,7 @@ FORK(HONDA_ACCORD_9G_AU): brake_route_check.py reads a route and judges the pump
 * On the owner's routes 120/121 (when they are on this machine) the clean applications and the stop reproduce c1weak's
   own numbers.
 """
+import glob
 import io
 import json
 import math
@@ -231,13 +232,13 @@ class TestEndToEnd(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
     cls.tmp = tempfile.TemporaryDirectory()
-    cls.ok = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000aa--0000000000"))
-    cls.c1 = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000af--0000000000"), flags=16)
-    cls.crept = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000ab--0000000000"), creep=True, brake_error=True)
-    cls.v5 = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000ac--0000000000"), flags=0)
-    cls.pressed = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000ad--0000000000"), press=True)
-    cls.held = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000a9--0000000000"), held_until=30.0)
-    cls.law_off = synth_route(os.path.join(cls.tmp.name, "15646e8515eda1a7_000000ae--0000000000"), flags=64 | 32,
+    cls.ok = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000aa--0000000000"))
+    cls.c1 = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000af--0000000000"), flags=16)
+    cls.crept = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000ab--0000000000"), creep=True, brake_error=True)
+    cls.v5 = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000ac--0000000000"), flags=0)
+    cls.pressed = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000ad--0000000000"), press=True)
+    cls.held = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000a9--0000000000"), held_until=30.0)
+    cls.law_off = synth_route(os.path.join(cls.tmp.name, "0123456789abcdef_000000ae--0000000000"), flags=64 | 32,
                               blaw_tag=" blaw=v1")
 
   @classmethod
@@ -730,8 +731,8 @@ class TestAcceptance(unittest.TestCase):
 
 
 C1WEAK_ROUTES = os.environ.get("BRC_SUNNY_LOGS", "/mnt/s/OP/sunny_logs")
-R120 = os.path.join(C1WEAK_ROUTES, "15646e8515eda1a7_00000120--58db1563dd")
-R121 = os.path.join(C1WEAK_ROUTES, "15646e8515eda1a7_00000121--0e6436096c")
+R120 = next(iter(glob.glob(os.path.join(C1WEAK_ROUTES, "*_00000120--58db1563dd"))), "")
+R121 = next(iter(glob.glob(os.path.join(C1WEAK_ROUTES, "*_00000121--0e6436096c"))), "")
 
 
 @unittest.skipUnless(os.path.isdir(R120) and os.path.isdir(R121), "the owner's routes 120/121 are not on this machine")

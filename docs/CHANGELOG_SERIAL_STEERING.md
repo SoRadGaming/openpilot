@@ -2,7 +2,7 @@
 
 openpilot-side changes for the 2013–2015 Accord with the EPS-LKAS gateway board,
 which translates openpilot's `0x0E4` onto the car's 9600-baud LKAS serial link.
-Newest first. Routes are sunnypilot routes on `15646e8515eda1a7`.
+Newest first. Routes are the owner's sunnypilot routes.
 
 Two repositories move together: this one and `SoRadGaming/opendbc` (the
 `opendbc_repo` submodule). Both land on **master**. The comma does not install
