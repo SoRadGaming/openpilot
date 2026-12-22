@@ -43,6 +43,61 @@ def _frames_to_confirm(dh: DesireHelper, torques: Sequence[float], left: bool = 
   return None
 
 
+class TestPressMustStartAfterEngaging(OpenpilotTestCase):
+  """openpilot 1.0 (#39549): a wheel already pressed when lateral engages starts no lane change until it is let go."""
+  FIRM = 4000
+
+  def _engage_holding(self, fingerprint: str, stale: int = 0) -> DesireHelper:
+    """The wheel held from before engaging, the blinker switched on after it. stale: frames of stale torque from the
+    engage on, in which carState reports no press (carstate_ext.py)."""
+    dh = DesireHelper(fingerprint)
+    off = _cs(self.FIRM)
+    off.leftBlinker = False
+    dh.update(off, False, 1.0)
+    dh.update(off, False, 1.0)
+    for _ in range(stale):
+      cs = _cs(self.FIRM)
+      cs.leftBlinker, cs.steeringPressed = False, False
+      dh.update(cs, True, 1.0, driver_torque_stale=True)
+    dh.update(off, True, 1.0)
+    dh.update(_cs(self.FIRM), True, 1.0)
+    assert dh.lane_change_state == LaneChangeState.preLaneChange
+    return dh
+
+  def test_a_wheel_held_through_engage_starts_nothing(self):
+    for fingerprint in ("", CAR):
+      with self.subTest(car=fingerprint or "another car"):
+        dh = self._engage_holding(fingerprint)
+        assert _frames_to_confirm(dh, [self.FIRM] * 40) is None
+        assert not dh.nudge_refused, "not a nudge, so not a refused one"
+        assert _frames_to_confirm(dh, [0, self.FIRM]) == 1, "let go and pressed again: a nudge"
+
+  def test_a_stale_torque_at_engage_does_not_make_the_held_wheel_a_new_press(self):
+    for stale in (1, 5, 40):
+      with self.subTest(stale=stale):
+        dh = self._engage_holding(CAR, stale)
+        assert _frames_to_confirm(dh, [self.FIRM] * 40) is None
+        assert _frames_to_confirm(dh, [0, self.FIRM]) == 1
+
+  def test_a_press_after_engaging_survives_a_stale_gap(self):
+    dh = _armed(CAR)
+    dh.update(_cs(700), True, 1.0)     # a light push, started after engaging and not yet held long enough
+    cs = _cs(700)
+    cs.steeringPressed = False
+    for _ in range(5):
+      dh.update(cs, True, 1.0, driver_torque_stale=True)
+    assert dh.lane_change_state == LaneChangeState.preLaneChange
+    assert _frames_to_confirm(dh, [700] * 10) == NUDGE_HOLD_FRAMES - 1
+
+  def test_letting_lateral_go_forgets_the_press(self):
+    dh = _armed(CAR)
+    dh.update(_cs(700), True, 1.0)
+    dh.update(_cs(self.FIRM), False, 1.0)
+    dh.update(_cs(self.FIRM), True, 1.0)
+    assert dh.lane_change_state == LaneChangeState.preLaneChange
+    assert _frames_to_confirm(dh, [self.FIRM] * 20) is None
+
+
 class TestLaneChangeNudge(OpenpilotTestCase):
   def test_other_cars_keep_the_upstream_single_frame_nudge(self):
     assert DesireHelper("TOYOTA_RAV4").nudge_firm is None

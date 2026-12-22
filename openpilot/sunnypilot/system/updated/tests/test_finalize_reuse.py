@@ -38,7 +38,7 @@ GITCONFIG = """[user]
 [protocol "file"]
 \tallow = always
 """
-SUB = "sub"
+SUB = "tinygrad_repo"   # by its real path: since openpilot 1.0 fetch_update() updates this one first, shallow
 LEFTOVER = f"{SUB}/build.o"   # a build product inside a submodule: git clean in the superproject leaves it
 MARKER = ".git/kept-marker"   # in FINALIZED's .git: a fresh copy of the overlay never has it
 
