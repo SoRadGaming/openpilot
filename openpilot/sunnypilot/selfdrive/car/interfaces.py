@@ -11,6 +11,7 @@ from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.car.honda_stock_acc import preserve_long_settings  # FORK(HONDA_ACCORD_9G_AU)
+from openpilot.sunnypilot.selfdrive.car.torque_v0 import keep_torque_v0  # FORK(HONDA_ACCORD_9G_AU) sync1207 D3
 from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import get_nn_model_path
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import set_speed_limit_assist_availability
 
@@ -99,6 +100,9 @@ def setup_interfaces(CI: CarInterfaceBase, params: Params | None = None) -> None
   nnlc_enabled = _initialize_neural_network_lateral_control(CI.CP, CI.CP_SP, params)
   _initialize_intelligent_cruise_button_management(CI.CP, CI.CP_SP, params)
   _initialize_torque_lateral_control(CI, CI.CP, enforce_torque, nnlc_enabled)
+  # FORK(HONDA_ACCORD_9G_AU) sync1207 D3: once per device, TorqueControlTune = 0.0 (LatControlTorqueV0), before card
+  # writes the CarParams controlsd waits on
+  keep_torque_v0(CI.CP, params)
   # FORK(HONDA_ACCORD_9G_AU): stock ACC mode's settings snapshot/restore, before the cleanup can delete them
   preserve_long_settings(CI.CP, CI.CP_SP, params)
   _cleanup_unsupported_params(CI.CP, CI.CP_SP)

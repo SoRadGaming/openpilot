@@ -9,8 +9,8 @@ FORK(HONDA_ACCORD_9G_AU) push20: the driver's confirmed VSA OFF switch, said cal
 What it must do, through selfdrived's own state machine, the real MADS, the AlertManager and the real event tables:
   * upstream's semantics stay: openpilot soft-disables over 3 s and refuses entry while VSA is off, and comes back if
     VSA is switched on inside the 3 s;
-  * the presentation changes: never "TAKE CONTROL IMMEDIATELY", never warningSoft or warningImmediate, never a visual
-    (so the CarController's 0x500 STEERING_REQUIRED, and the EPS-LKAS board's lamp and chime, stay off); one prompt per
+  * the presentation changes: never "TAKE CONTROL IMMEDIATELY", never warningSoft or either warningImmediate (System,
+    User), never a visual (so the CarController's 0x500 STEERING_REQUIRED, and the EPS-LKAS board's lamp and chime, stay off); one prompt per
     switch episode, a disengage chime when openpilot's soft disable runs out, a silent "VSA Off" banner while it lasts;
   * MADS pauses instead of disabling and resumes by itself when VSA is on - with only MADS engaged (route 191), and when
     openpilot's soft disable over the switch ends; an LKAS press while VSA is off turns a paused MADS off, and arms a
@@ -37,8 +37,8 @@ from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
 from openpilot.sunnypilot.mads.state import GEARS_ALLOW_PAUSED_SILENT
-from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP, EVENTS_SP, ET, Alert, AudibleAlert, VisualAlert, \
-  Priority, AlertStatus
+from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP, EVENTS_SP, ET, Alert, VisualAlert, Priority, \
+  AlertStatus
 from openpilot.sunnypilot.selfdrive.selfdrived.vsa_off_alert import VsaOffAlert, REPLACES, ANNOUNCE_FRAMES, \
   AHEAD_HOLD_FRAMES, ONE_SHOT, sp_ahead
 
@@ -48,6 +48,9 @@ State = log.SelfdriveState.OpenpilotState
 MadsState = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
 SafetyModel = structs.CarParams.SafetyModel
 ButtonType = structs.CarState.ButtonEvent.Type
+# upstream's sound names (#39337): ordinal 5 is warningImmediateSystem, and the driver's own is warningImmediateUser.
+# The sunnypilot events.py's AudibleAlert (car.capnp) still calls ordinal 5 warningImmediate; the values are the same.
+AudibleAlert = log.SelfdriveState.AudibleAlert
 
 ROOT = Path(__file__).parents[4]   # openpilot/
 REPO = Path(__file__).parents[5]
@@ -58,9 +61,9 @@ ALERT_RENDERER = ROOT / "selfdrive/ui/mici/onroad/alert_renderer.py"
 FONTS = ROOT / "selfdrive/assets/fonts"
 
 OURS = (EventNameSP.vsaOffSwitch, EventNameSP.silentVsaOff, EventNameSP.vsaOffAnnounce, EventNameSP.vsaOffDisengaged)
-HARSH_SOUNDS = (AudibleAlert.warningSoft, AudibleAlert.warningImmediate)
+HARSH_SOUNDS = (AudibleAlert.warningSoft, AudibleAlert.warningImmediateSystem, AudibleAlert.warningImmediateUser)
 NO_GW = SimpleNamespace(present=False, grantValid=False, granted=False, grantSeq=0, grantReason=0)
-FAULT_ALERT = ("TAKE CONTROL IMMEDIATELY", "Electronic Stability Control Disabled", AudibleAlert.warningImmediate,
+FAULT_ALERT = ("TAKE CONTROL IMMEDIATELY", "Electronic Stability Control Disabled", AudibleAlert.warningImmediateSystem,
                VisualAlert.steerRequired)
 # collection imports every test module before any test runs, so this is the table as shipped. test_mads_state_machine's
 # make_event() overwrites EVENTS_SP[0] (lkasEnable) and never puts it back; test_runner.py reuses its worker processes,
@@ -272,7 +275,7 @@ class TestOpenpilotEngaged(OpenpilotTestCase):
       runs.append(d.rows)
     self.assertEqual(runs[0], runs[1])
     texts = {r[:4] for r in runs[1]}
-    self.assertIn(("TAKE CONTROL IMMEDIATELY", "Electronic Stability Control Disabled", AudibleAlert.warningImmediate,
+    self.assertIn(("TAKE CONTROL IMMEDIATELY", "Electronic Stability Control Disabled", AudibleAlert.warningImmediateSystem,
                    VisualAlert.steerRequired), texts, "upstream's last half second")
     self.assertEqual(runs[1][-1][6], MadsState.disabled)
 
@@ -388,7 +391,7 @@ class TestFaultDuringAnEpisode(OpenpilotTestCase):
       self.assertEqual(d.rows[a][4], "vsaOffFault/immediateDisable")
       self.assertEqual(process_hud_alert(d.rows[a][3]), (False, True), "0x500 STEERING_REQUIRED, as push19")
       self.assertEqual({r[6] for r in d.rows[a:]}, {MadsState.disabled}, "and it never resumes, not even with VSA on")
-      self.assertEqual(d.sounds(a), [AudibleAlert.warningImmediate], "no refuse without a press")
+      self.assertEqual(d.sounds(a), [AudibleAlert.warningImmediateSystem], "no refuse without a press")
       self.assertFalse(any(r[0] == "VSA Off" for r in d.rows[a:]), "the calm texts are gone")
       self.assertEqual(sum(EventNameSP.vsaOffFault in o for o in d.out), 1, "raised once")
     self.assertEqual(ends, {True: MadsState.disabled, False: MadsState.disabled}, "push19's end state")
@@ -438,7 +441,7 @@ class TestFaultDuringAnEpisode(OpenpilotTestCase):
     off = [r[5] for r in d.rows].index(State.disabled)
     self.assertEqual(off, [r[5] for r in p19.rows].index(State.disabled), "upstream's 3 s, unchanged")
     self.assertTrue(all(r[0] == "TAKE CONTROL IMMEDIATELY" for r in d.rows[200:off]), "push19's alert from the fault on")
-    self.assertEqual(d.rows[off - 1][2:4], (AudibleAlert.warningImmediate, VisualAlert.steerRequired))
+    self.assertEqual(d.rows[off - 1][2:4], (AudibleAlert.warningImmediateSystem, VisualAlert.steerRequired))
     self.assertFalse(any(EventNameSP.vsaOffFault in o or EventNameSP.vsaOffDisengaged in o for o in d.out))
     self.assertEqual({r[6] for r in d.rows[off:]}, {MadsState.disabled}, "MADS ends with it, as push19")
     self.assertEqual([r[5:] for r in d.rows[200:]], [r[5:] for r in p19.rows[200:]], "states frame for frame")
@@ -588,19 +591,31 @@ class TestTables(OpenpilotTestCase):
     except Exception as e:  # no Pillow, or the fonts are LFS pointers in this checkout
       self.skipTest(f"cannot load the UI fonts: {e}")
     src = ALERT_RENDERER.read_text(encoding="utf-8")
-    assert "ALERT_MARGIN = 18" in src
-    width = 536 - 18
+    # sync1207: the text rect is the camera view - the screen less upstream's 72 px side panel (#39317) - less ALERT_MARGIN
+    # on both sides, and a one-line title steps its font down 2 px at a time, to ALERT_TITLE_MIN_FONT, to stay on one line.
+    # Both labels wrap with their letter spacing (UnifiedLabel): the title's -0.02, the second line's +0.025.
+    assert "ALERT_MARGIN = 20" in src and "text_width = self._rect.width - 2 * ALERT_MARGIN" in src
+    assert "ALERT_TITLE_MIN_FONT = 64" in src and "ALERT_TITLE_LETTER_SPACING = -0.02" in src and "letter_spacing=0.025)" in src
+    assert "SIDE_PANEL_WIDTH = 72" in (ALERT_RENDERER.parent / "__init__.py").read_text(encoding="utf-8")
+    width = 536 - 72 - 2 * 20
 
-    def lines(text, font):
+    def lines(text, font, spacing):
       n, cur = 1, ""
       for w in text.split(" "):
         cand = f"{cur} {w}".strip()
-        if font.getlength(cand) <= width:
+        if font.getlength(cand) + spacing * (len(cand) - 1) <= width:
           cur = cand
         else:
-          assert font.getlength(w) <= width, f"{w!r} alone is wider than the screen"
+          assert font.getlength(w) + spacing * (len(w) - 1) <= width, f"{w!r} alone is wider than the screen"
           n, cur = n + 1, w
       return n
+
+    def title_size(t1: str) -> int:
+      size = 82 if len(t1) <= 12 else 70 if len(t1) <= 16 else 54
+      if "\n" not in t1 and " " in t1:   # measured as the renderer does, with the title's letter spacing
+        while size > 64 and ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size).getlength(t1) - 0.02 * size * (len(t1) - 1) > width:
+          size -= 2
+      return size
 
     for e in OURS:
       for et, a in EVENTS_SP[e].items():
@@ -608,13 +623,13 @@ class TestTables(OpenpilotTestCase):
         t1, t2 = t1.lower(), t2.lower()
         if not t1:
           continue
-        size1 = 82 if len(t1) <= 12 else 70 if len(t1) <= 16 else 54
-        n1 = lines(t1, ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size1))
+        size1 = title_size(t1)
+        n1 = lines(t1, ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size1), -0.02 * size1)
         assert n1 <= 2, f"{t1!r} wraps to {n1} lines"
         height = n1 * size1 * 0.86
         if t2:
           size2 = 32 if len(t2) > 24 else 36 if len(t2) > 18 else 40
-          n2 = lines(t2, ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), size2))
+          n2 = lines(t2, ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), size2), 0.025 * size2)
           assert n2 <= 2, f"{t2!r} wraps to {n2} lines"
           height += n2 * size2 * 0.86
         assert height <= 240 - 20, f"{t1!r}/{t2!r} is {height:.0f} px tall"

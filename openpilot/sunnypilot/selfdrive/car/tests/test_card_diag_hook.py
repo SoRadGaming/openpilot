@@ -23,7 +23,10 @@ CARD = ROOT / "selfdrive/car/card.py"
 # ast.dump() of Car.controls_update at nsw-live 55d9562b6 (no line numbers; CPython 3.12's ast). This is the path
 # CI.apply() sends the ELESYS stand-down (SCM_BUTTONS, MAIN_ON=0) on: a change here must be re-reviewed against the
 # stand-down, then this pin updated.
-CONTROLS_UPDATE_SHA256 = "772eb5619b47ccf08bb394235f71d4d2264373b9ebdf6b8e68c15ada8c2e27cf"
+# sync1207 re-review: one change, sunnypilot #2146 - CI.apply() gets the carControlSP reader as it is, where push20
+# passed convert_carControlSP(CC_SP). CI.init, ControlsReady and the sendcan gate are untouched; the Honda CarController
+# sends the same frames from the reader as from push20's dataclass (test_car_control_sp_seam.py).
+CONTROLS_UPDATE_SHA256 = "e7ea065841a9355dc9a7eac7688ffd760bbc478ec890457f3f1927e715e29bd0"
 
 
 def card_class() -> ast.ClassDef:

@@ -6,11 +6,12 @@ See the LICENSE.md file in the root directory for more details.
 
 FORK(HONDA_ACCORD_9G_AU): stock ACC mode (HondaElesysStockAcc) keeps the driver's longitudinal settings.
 
-With openpilot longitudinal off, sunnypilot deletes the settings that need it: ExperimentalMode (selfdrived, the UI),
-DynamicExperimentalControl, CustomAccIncrementsEnabled, SmartCruiseControlVision and SmartCruiseControlMap
-(_cleanup_unsupported_params, the UI), and it saves SpeedLimitMode assist as warning (speed_limit/helpers.py, and the
-UI's speed limit panel). Right for a car that never has openpilot long; wrong for this one, where stock ACC is a mode
-the owner turns on for a drive and off again. So:
+With openpilot longitudinal off, sunnypilot deletes the settings that need it: CustomAccIncrementsEnabled,
+SmartCruiseControlVision and SmartCruiseControlMap (_cleanup_unsupported_params, the UI), and it saves SpeedLimitMode
+assist as warning (speed_limit/helpers.py, and the UI's speed limit panel). Right for a car that never has openpilot
+long; wrong for this one, where stock ACC is a mode the owner turns on for a drive and off again. (Until sync1207 the
+list also held ExperimentalMode and DynamicExperimentalControl; upstream removed both keys, and reading an unregistered
+key raises. A snapshot a push20 stock drive left with them still restores the rest: only PRESERVED_KEYS are read.) So:
 
 * A stock-mode start snapshots them into HondaElesysStockAccSaved, before anything has deleted them (setup_interfaces,
   ahead of _cleanup_unsupported_params; CarParams are not written yet, so neither selfdrived nor the UI has seen
@@ -38,9 +39,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode 
 STOCK_ACC_PARAM = "HondaElesysStockAcc"
 SNAPSHOT_PARAM = "HondaElesysStockAccSaved"
 
-# removed outright while openpilot long is off
-REMOVED_KEYS = ("ExperimentalMode", "DynamicExperimentalControl", "CustomAccIncrementsEnabled",
-                "SmartCruiseControlVision", "SmartCruiseControlMap")
+# removed outright while openpilot long is off (every key here must be registered: test_honda_stock_acc)
+REMOVED_KEYS = ("CustomAccIncrementsEnabled", "SmartCruiseControlVision", "SmartCruiseControlMap")
 # assist is saved as warning while openpilot long is off
 SPEED_LIMIT_MODE = "SpeedLimitMode"
 PRESERVED_KEYS = (*REMOVED_KEYS, SPEED_LIMIT_MODE)
@@ -92,7 +92,7 @@ def _restore(snapshot: dict, params: Params) -> list[str]:
 
 
 def preserve_long_settings(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params: Params | None = None) -> None:
-  """card, setup_interfaces: before _cleanup_unsupported_params, and before card reads DynamicExperimentalControl."""
+  """card, setup_interfaces: before _cleanup_unsupported_params."""
   if params is None:
     params = Params()
 

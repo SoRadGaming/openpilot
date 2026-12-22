@@ -1,10 +1,11 @@
 """FORK(CLOSE-FOLLOW): the Elesys Accord's four dash bars (push14, distance_bars.py).
 
-Pinned here, through selfdrived's own distance_button() and sunnypilot's CruiseHelper (the long press): the four-step
+Pinned here, through selfdrived's own distance_button(): the four-step
 cycle 4 -> 3 -> 2 -> 1 -> 4 with the CloseFollow switch on and its wrap; the switch off, upstream's three steps (and a
 remembered 1-bar mode stepping on to 4 and cleared); what a press writes - only what changes, and nothing at all from the
 params thread's reads - and that the mode comes back on the next drive; the first press after the update (aggressive, 2
-bars) is 1 bar; the long press still toggles experimental mode and steps nothing; every other car, and this car without
+bars) is 1 bar; a hold is one press, stepping on its release (sync1207: upstream removed experimental mode and the
+hold that toggled it); every other car, and this car without
 openpilot longitudinal or in stock ACC mode, upstream's three steps and personality + 1; the press and the params thread
 taken in turn under the lock. The push14 review: a personality picked in a setting - sunnylink's app or a backup
 restore - leaves the 1-bar mode, cleared before the personality lands, and only the distance button enters it (no
@@ -50,7 +51,6 @@ from openpilot.common.params import ParamKeyFlag, Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Events, personality_changed_alert
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
-from openpilot.sunnypilot.selfdrive.car.cruise_helpers import CruiseHelper, DISTANCE_LONG_PRESS
 from openpilot.sunnypilot.selfdrive.controls.lib import distance_bars as db
 from openpilot.sunnypilot.selfdrive.controls.lib.distance_bars import (AGGRESSIVE, ONE_BAR_NAME, RELAXED, STANDARD,
                                                                        DistanceBars, four_bars_apply, lead_distance_bars,
@@ -82,8 +82,8 @@ def car_params(fingerprint=ELESYS, op_long=True, stock_acc=False, flag_only=Fals
 
 
 class CountingParams:
-  """selfdrived's own Params handle, counting writes (put / put_bool) by key; they land at once (block=True). The long
-  press writes ExperimentalMode here, and so does every other car's press its personality (upstream's)."""
+  """selfdrived's own Params handle, counting writes (put / put_bool) by key; they land at once (block=True). Every
+  other car's press writes its personality here (upstream's)."""
 
   def __init__(self):
     self.p = Params()
@@ -144,22 +144,23 @@ class BarsTestCase(OpenpilotTestCase):
     self.addCleanup(_stop_writers)
 
 
-class FakeSelfdriveD(CruiseHelper):
-  """The parts of selfdrived a distance-button press goes through: CruiseHelper.update() (the long press) and then
-  SelfdriveD.distance_button() itself, with selfdrived's own state names - and one pass of its params thread's
-  personality read (SelfdriveD.read_personality). params is selfdrived's own handle, params_writer its ParamsWriter."""
+class FakeSelfdriveD:
+  """The parts of selfdrived a distance-button press goes through: SelfdriveD.distance_button() itself, with
+  selfdrived's own state names - and one pass of its params thread's personality read (SelfdriveD.read_personality).
+  params is selfdrived's own handle, params_writer its ParamsWriter. (Until sync1207 a press went through sunnypilot's
+  CruiseHelper first, the experimental-mode hold; upstream removed both.)"""
   distance_button = SelfdriveD.distance_button
   read_personality = SelfdriveD.read_personality
   disk: "SlowDisk | None" = None
 
   def __init__(self, CP, CP_SP, params, writer=None):
-    CruiseHelper.__init__(self, CP)
+    self.CP = CP
     self.params = params
     self.params_writer = writer if writer is not None else CountingWriter()
     self.events = Events()
     self.events_sp = EventsSP()
-    self.experimental_mode = params.get_bool("ExperimentalMode")
-    self.personality = params.get("LongitudinalPersonality", return_default=True)
+    # selfdrived's pair since upstream #39566: the personality, and the param as its params thread last read it
+    self.personality = self._personality_param = params.get("LongitudinalPersonality", return_default=True)
     self.distance_bars = DistanceBars(CP, CP_SP, params, self.params_writer)
     self.cruise_available = True
 
@@ -169,12 +170,11 @@ class FakeSelfdriveD(CruiseHelper):
     CS = car.CarState(cruiseState={"available": self.cruise_available})
     if pressed is not None:
       CS.buttonEvents = [ButtonEvent(type=ButtonType.gapAdjustCruise, pressed=pressed)]
-    CruiseHelper.update(self, CS, self.events_sp, self.experimental_mode)
     self.distance_button(CS)
 
   def press(self, hold=10, land=True):
-    """A short press (released before DISTANCE_LONG_PRESS frames). True if it stepped the mode. land: its writes land
-    before it returns (a healthy /data); on a SlowDisk they wait for it."""
+    """A press held for hold frames, then released. True if it stepped the mode. land: its writes land before it
+    returns (a healthy /data); on a SlowDisk they wait for it."""
     self.frame(True)
     for _ in range(hold - 1):
       self.frame()
@@ -191,7 +191,7 @@ class SlowDisk:
   """/data as route 157 had it (10 % free; selfdrived's writes held 50-230 s): every write selfdrived makes waits until
   land_one() lets it through, while reads are never held. Both of selfdrived's write paths wait, each in its own order:
   its Params handle's non-blocking put() / put_bool() - one FIFO per handle (Params::putNonBlocking): what push14's
-  press wrote through and the long press still does (HeldParams) - and its ParamsWriter's thread, what a press writes
+  press wrote through and every other car's press still does (HeldParams) - and its ParamsWriter's thread, what a press writes
   through now."""
 
   def __init__(self, writer: CountingWriter):
@@ -329,7 +329,7 @@ class TestTheMapping(OpenpilotTestCase):
 
 class TestTheButton(BarsTestCase):
   def test_four_steps_and_the_wrap(self):
-    sd, params = start(RELAXED)
+    sd, _ = start(RELAXED)
     seen = [sd.bars()]
     for _ in range(8):
       self.assertTrue(sd.press())
@@ -344,7 +344,7 @@ class TestTheButton(BarsTestCase):
     self.assertEqual((p.get("LongitudinalPersonality"), p.get_bool("CloseFollowOneBar")), (AGGRESSIVE, True))
 
   def test_the_switch_off_is_upstreams_three_steps(self):
-    sd, params = start(RELAXED, switch=False)
+    sd, _ = start(RELAXED, switch=False)
     seen = [sd.bars()]
     for _ in range(6):
       sd.press()
@@ -353,7 +353,7 @@ class TestTheButton(BarsTestCase):
     self.assertNotIn("CloseFollowOneBar", sd.params_writer.writes)
 
   def test_a_remembered_one_bar_with_the_switch_off(self):
-    sd, params = start(AGGRESSIVE, switch=False, one_bar=True)
+    sd, _ = start(AGGRESSIVE, switch=False, one_bar=True)
     self.assertEqual(sd.bars(), 2, "the switch off: 2 bars, close follow not live")
     self.assertFalse(sd.distance_bars.one_bar(sd.personality))
     sd.press()
@@ -402,18 +402,24 @@ class TestTheButton(BarsTestCase):
     sd.press()
     self.assertEqual(sd.bars(), 1, "the first press: 1 bar, close follow")
 
-  def test_the_long_press_is_still_experimental_mode(self):
+  def test_a_hold_is_one_press(self):
+    """sync1207: upstream removed experimental mode and the hold that toggled it (sunnypilot's cruise_helpers.py), so
+    the release that ends a hold steps the bars like any press. push20 stepped nothing on it."""
+    self.assertNotIn(b"ExperimentalMode", Params().all_keys())
     sd, params = start(AGGRESSIVE)
     before = (sd.personality, sd.distance_bars.one_bar_set)
     sd.frame(True)
-    for _ in range(DISTANCE_LONG_PRESS + 10):
+    for _ in range(200):   # 2 s: longer than any of route 157's holds
       sd.frame()
-    self.assertTrue(Params().get_bool("ExperimentalMode"), "the hold toggled experimental mode")
+      self.assertNotIn(EventName.personalityChanged, sd.events.names)
+    self.assertEqual((sd.personality, sd.distance_bars.one_bar_set), before, "nothing while it is held")
     sd.frame(False)
-    self.assertNotIn(EventName.personalityChanged, sd.events.names)
-    self.assertEqual((sd.personality, sd.distance_bars.one_bar_set), before, "the release after a hold steps nothing")
-    self.assertTrue(sd.press(), "the next short press steps again")
-    self.assertEqual(sd.bars(), 1)
+    self.assertIn(EventName.personalityChanged, sd.events.names)
+    sd.params_writer.flush()
+    self.assertEqual(sd.bars(), 1, "one step, on the release")
+    self.assertTrue(sd.press(), "and the next press steps on")
+    self.assertEqual(sd.bars(), 4)
+    self.assertEqual(params.writes, [], "nothing on selfdrived's own handle")
 
   def test_every_other_car_and_mode_is_upstreams(self):
     for kw in ({'fingerprint': CAR.HONDA_CIVIC}, {'fingerprint': CAR.HONDA_CRV_5G}, {'op_long': False},
@@ -507,7 +513,7 @@ def on_disk() -> tuple:
 
 
 def page_pick(personality):
-  """A tap on the comma 4 settings page's personality, as it lands: its select callback (toggles.py _on_personality)
+  """A tap on the comma 4 settings page's personality, as it lands: its select callback (driving.py _on_personality)
   clears CloseFollowOneBar if the DISK has it set, and then the toggle writes the personality, on one handle, in that
   order (TestTheComma4Page)."""
   p = Params()
@@ -517,7 +523,7 @@ def page_pick(personality):
 
 
 # Route 157 (push14's first drive, 2026-10-27, the servo to home): the owner's 51 distance-button presses as carState
-# logged them, (down, up) in s from the route's start - 47 short, and 4 holds (experimental mode) of 0.96-1.58 s
+# logged them, (down, up) in s from the route's start - 47 short, and 4 holds (experimental mode then) of 0.96-1.58 s
 R157_PRESSES = (
   (63.49, 63.63), (65.31, 65.45), (66.26, 66.34), (66.77, 66.89), (109.34, 109.46), (127.54, 127.64), (128.03, 128.18),
   (128.88, 129.04), (134.60, 134.74), (136.52, 136.64), (139.66, 139.80), (145.01, 145.14), (148.67, 148.79),
@@ -697,29 +703,31 @@ class TestASlowDisk(BarsTestCase):
 
   def test_every_other_car_keeps_upstreams_write(self):
     """Every other car: upstream's press and its non-blocking write on selfdrived's own handle - nothing through the
-    writer - and upstream's read, which puts the disk's value back until that write lands."""
+    writer - and upstream's read, which since #39566 (sync1207) moves the personality only on a param changed since its
+    last read: it no longer puts the disk's value back while that write waits, as it did on push20."""
     sd, params = start(RELAXED, fingerprint=CAR.HONDA_CIVIC, slow=True)
     disk = cast(SlowDisk, sd.disk)
     sd.press(land=False)
     self.assertEqual(sd.personality, STANDARD)
     self.assertEqual((params.writes, sd.params_writer.writes), (["LongitudinalPersonality"], []))
     sd.read_personality()
-    self.assertEqual(sd.personality, RELAXED)
+    self.assertEqual(sd.personality, STANDARD, "the press holds while its write waits")
     disk.land_all()
     sd.read_personality()
     self.assertEqual(sd.personality, STANDARD)
 
   def test_route_157(self):
-    """The owner's 51 presses from the drive home, its two stalls and his five comma 4 page picks: every short press
-    is exactly one step, 4 -> 3 -> 2 -> 1 -> 4; the holds toggle experimental mode and step nothing; and the dash
-    changes otherwise only on the page's picks, on the read after each landed. On push14 the same drive gives 2 bars
+    """The owner's 51 presses from the drive home, its two stalls and his five comma 4 page picks: every press is
+    exactly one step, 4 -> 3 -> 2 -> 1 -> 4 - the four holds too since sync1207 (on push14 they toggled experimental
+    mode and stepped nothing; upstream removed it); and the dash changes otherwise only on the page's picks, on the read
+    after each landed. On push14 the same drive gives 2 bars
     back after the first 1-bar press, 4 bars at 129.6 s and a burst of old steps at the end of each stall."""
-    sd, params = start(AGGRESSIVE, one_bar=False, slow=True)
+    sd, _ = start(AGGRESSIVE, one_bar=False, slow=True)
     disk = cast(SlowDisk, sd.disk)
     d = Drive(sd, R157_START)
     events = sorted([(up, 'press', up - down) for down, up in R157_PRESSES] + [(t, 'pick', p) for t, p in R157_PICKS] +
                     [(end, 'drain', 0) for _, end in R157_STALLS])
-    steps, holds = [], []
+    steps = []
     for t, what, x in events:
       d.run_to(t)
       if what == 'drain':
@@ -730,13 +738,12 @@ class TestASlowDisk(BarsTestCase):
       else:
         before = sd.bars()
         stepped = d.press(hold=max(1, round(x / 0.01)))
-        (holds if x >= 0.5 else steps).append((t, before, sd.bars(), stepped))
+        steps.append((t, before, sd.bars(), stepped, x >= 0.5))
         if not any(a <= t < b for a, b in R157_STALLS):
           disk.land_all()
     d.run_to(R157_END)
-    self.assertEqual(len(steps), 47)
-    self.assertEqual([s for s in steps if not s[3] or ORDER[s[1]] != s[2]], [], "one step per short press")
-    self.assertEqual([h for h in holds if h[3] or h[1] != h[2]], [], "a hold steps nothing")
+    self.assertEqual((len(steps), sum(s[4] for s in steps)), (51, 4))
+    self.assertEqual([s for s in steps if not s[3] or ORDER[s[1]] != s[2]], [], "one step per press, a hold's too")
     unprompted = d.unprompted()
     self.assertEqual([b for _, b, _ in unprompted], [{RELAXED: 4, STANDARD: 3, AGGRESSIVE: 2}[p] for _, p in R157_PICKS],
                      unprompted)
@@ -760,7 +767,7 @@ class RecordingParams(CountingParams):
 
 class TestASettingLeavesTheOneBarMode(BarsTestCase):
   """The push14 review: a personality picked in a setting - sunnylink's app (saveParams) or a backup restore, both
-  through sunnylink's save_param_from_base64_encoded_string(), as on the comma 4's page (toggles.py) - leaves the 1-bar
+  through sunnylink's save_param_from_base64_encoded_string(), as on the comma 4's page (driving.py) - leaves the 1-bar
   mode, and only the distance button enters it."""
 
   def test_a_sunnylink_pick_leaves_the_1_bar_mode(self):
@@ -866,16 +873,19 @@ class TestTheComma4Page(OpenpilotTestCase):
   the same)."""
 
   def test_the_pages_clear_lands_before_its_personality(self):
-    """A tap runs the toggle's select callback (toggles.py _on_personality: CloseFollowOneBar cleared when set) and then
+    """A tap runs the toggle's select callback (driving.py _on_personality: CloseFollowOneBar cleared when set) and then
     BigMultiParamToggle's own write of the personality, both non-blocking so the UI never waits on /data. Params queues
     per handle (Params::putNonBlocking: one FIFO and one thread for each), so the clear goes through the toggle's own
     handle, queued ahead of the personality. push14 and push15 put it on ui_state.params, another handle and another
-    queue: on a stalled /data the personality could land first."""
-    toggles, button = MICI / "layouts/settings/toggles.py", MICI / "widgets/button.py"
-    init = _calls(_method(toggles, "TogglesLayoutMici", "__init__"))
-    self.assertTrue(any(c.startswith("BigMultiParamToggle('driving personality', 'LongitudinalPersonality'") and
-                        c.endswith("select_callback=self._on_personality)") for c in init), init)
-    writes = [c for c in _calls(_method(toggles, "TogglesLayoutMici", "_on_personality")) if ".put" in c]
+    queue: on a stalled /data the personality could land first. (sync1207: upstream moved the toggle from toggles.py's
+    TogglesLayoutMici to driving.py's DrivingLayoutMici.)"""
+    driving, button = MICI / "layouts/settings/driving.py", MICI / "widgets/button.py"
+    toggle = [c for c in ast.walk(_method(driving, "DrivingLayoutMici", "__init__")) if isinstance(c, ast.Call) and
+              ast.unparse(c.func) == "BigMultiParamToggle" and
+              [ast.unparse(a) for a in c.args[:2]] == ["'driving personality'", "'LongitudinalPersonality'"]]
+    self.assertEqual(len(toggle), 1, "one personality toggle on the page")
+    self.assertEqual({k.arg: ast.unparse(k.value) for k in toggle[0].keywords}.get("select_callback"), "self._on_personality")
+    writes = [c for c in _calls(_method(driving, "DrivingLayoutMici", "_on_personality")) if ".put" in c]
     self.assertEqual(writes, ["self._personality_toggle._params.put_bool('CloseFollowOneBar', False)"])
     select = _calls(_method(button, "BigMultiToggle", "_handle_mouse_release"))
     self.assertTrue("self._select_callback(self.value)" in select, select)

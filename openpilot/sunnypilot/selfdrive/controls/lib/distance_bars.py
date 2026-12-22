@@ -21,8 +21,8 @@ steering wheel's distance button steps one closer and wraps, 4 -> 3 -> 2 -> 1 ->
 the CloseFollow switch is on - the switch is the master: off, the button steps 4 -> 3 -> 2 -> 4 (upstream's three
 personalities in upstream's order) and close follow never goes live. Close follow is live only at 1 bar; at 4, 3 and 2
 it runs in shadow - computed and logged, the plan and every CAN frame as with close follow off (close_follow.py).
-Holding the button is upstream's experimental-mode toggle (sunnypilot's cruise_helpers.py), unchanged: the release that
-ends a hold steps nothing, as upstream.
+A hold is one press: the release that ends it steps like any other (sync1207: upstream removed experimental mode and
+the hold that toggled it, sunnypilot's cruise_helpers.py; until then the release after a hold stepped nothing).
 
 THE STATE: upstream's LongitudinalPersonality and CloseFollowOneBar (BOOL, PERSISTENT, default off) - the 1-bar mode as
 the button left it. Both are written only by a press (press(), selfdrived) or a setting, never from a loop, and both
@@ -34,7 +34,7 @@ follow is live only while it is set and its own read of the switch is on (re-rea
 press always steps from the mode in effect, so a remembered 1-bar mode with the switch off (2 bars on the dash) steps to
 4 and is cleared.
 ONLY THE BUTTON ENTERS IT (the push14 review). A personality picked in a setting leaves the 1-bar mode: the comma 4's
-settings page (its toggles.py, every tap a change) and - personality_picked() - sunnylink's app and a backup restore,
+settings page (its driving.py, every tap a change) and - personality_picked() - sunnylink's app and a backup restore,
 both through sunnylink's save_param_from_base64_encoded_string(); the personality in effect picked again changes
 nothing. No backup carries CloseFollowOneBar (not BACKUP) and sunnylink cannot write it (BLOCKED_PARAMS), so a restore
 or the app never turns close follow live: the button does.
@@ -128,7 +128,7 @@ def read_one_bar_param(params) -> bool:
 
 def personality_picked(params, personality) -> bool:
   """A setting is about to write LongitudinalPersonality (sunnylink's app or a backup restore; the comma 4's page has its
-  own, toggles.py): a change of the personality leaves the 1-bar mode - CloseFollowOneBar cleared, once and before the
+  own, driving.py): a change of the personality leaves the 1-bar mode - CloseFollowOneBar cleared, once and before the
   personality lands, so no read of selfdrived's sees the new personality with the old mode. The personality in effect
   picked again changes nothing. A write on a settings change, never from a loop; on every other car the flag is never
   set, so nothing is written. True if it cleared the flag."""

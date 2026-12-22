@@ -330,7 +330,8 @@ class SelfdriveD:
       # Audible alert when stock cruise was already on at startup, since openpilot will cancel it
       if not self.startup_cruise_checked:
         self.startup_cruise_checked = True
-        if CS.cruiseState.enabled and not self.events.contains(ET.ENABLE) and not REPLAY:
+        if CS.cruiseState.enabled and not self.events.contains(ET.ENABLE) and not REPLAY and \
+           not self.car_stock_alert.silences_startup_cruise(self.CP, self.CP_SP):  # FORK(HONDA_ACCORD_9G_AU) sync1207 D6
           self.events.add(EventName.startupCruiseCanceled)
 
 

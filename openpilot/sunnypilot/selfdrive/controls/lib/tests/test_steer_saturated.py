@@ -100,11 +100,19 @@ def _ext():
   ext.CP = SimpleNamespace(notCar=False)
   ext.steer_saturated = SteerSaturatedAlert()
   ext.curvature = 0.0
+  ext._lead_frame, ext._leads = -1, ({}, {})   # as __init__ leaves them: the radarState lead cache (sunnypilot #2146)
   return ext
 
 
+class _FakeSM(dict):
+  """Services by name, and the recv_frame state_control_ext checks before it re-reads the radarState leads (#2146)."""
+  def __init__(self, *a, **k):
+    super().__init__(*a, **k)
+    self.recv_frame = {'radarState': 0}
+
+
 def _sm(v_ego, pressed, desired_curvature):
-  sm = {s: getattr(messaging.new_message(s), s) for s in ('radarState', 'selfdriveStateSP')}
+  sm = _FakeSM({s: getattr(messaging.new_message(s), s) for s in ('radarState', 'selfdriveStateSP')})
   cs = messaging.new_message('carState').carState
   cs.vEgo = v_ego
   cs.steeringPressed = pressed

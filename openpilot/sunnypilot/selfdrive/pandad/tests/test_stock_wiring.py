@@ -41,8 +41,13 @@ PANDA_MAIN = REPO / "panda/board/main.c"
 # sha256 of the two functions' text at nsw-live 55d9562b6. They carry the car mode to the panda (0xdf alternative
 # experience + safetyParam SP, then 0xdc model + param: 36, or 68 in stock ACC mode). A change here must be re-reviewed
 # against the stand-down and stock ACC mode, then these pins updated.
+# sync1207 re-review: setSafetyMode unchanged. fetchCarParams takes sunnypilot #2126: past ControlsReady it now also
+# waits while CarParams or CarParamsSP reads empty, instead of handing setSafetyMode an empty CarParamsSP (no stock ACC
+# flag, no SP safety param). card writes both before it sets ControlsReady and nothing clears them until the next onroad
+# transition, so a start and a stay-stock release send the same CarParams as on push20 (the stand-down; 68 in stock ACC
+# mode); and going stock never reaches fetchCarParams (stay_stock returns first), so the wait cannot delay the fallback.
 SET_SAFETY_MODE_SHA256 = "da318ffece128c4e9e5a35673ee04424588bbe40868afce2cdca080289eb7eae"
-FETCH_CAR_PARAMS_SHA256 = "40f371347f7280733a0b5d09634ee3faed3ee4272e898419942029a305ed19d3"
+FETCH_CAR_PARAMS_SHA256 = "2d9237d69ed094519a756f4a67e657dc3614f49c7a79eaf6777fc9b72ed6ba7e"
 
 
 def function(src: str, signature: str) -> str:

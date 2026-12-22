@@ -13,7 +13,7 @@ What it must do:
     reason has cleared, pandad has not switched back), not through a 60 s start-up hold in ELM327;
   * the car bus went bus-off: one chime, then a silent "Car Bus Error" banner until restart; "CAN Bus Disconnected:
     Likely Faulty Cable" never on screen; anything engaged - a MADS paused while the car moves too, which would resume
-    by itself - is disengaged by upstream's own controlsMismatch with ONE warningImmediate, and the text names the bus
+    by itself - is disengaged by upstream's own controlsMismatch with ONE warningImmediateSystem, and the text names the bus
     error - also when the reason reaches selfdrived after the disengagement;
   * every other controlsMismatch is upstream's, untouched: a non-car mode with no reason, a wrong param, rx checks,
     the mismatch counter, anything engaged; and nothing at all on any other car;
@@ -24,6 +24,7 @@ events.py defines them (pin_events), whatever an earlier test in the process lef
 """
 import copy
 import re
+import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -32,17 +33,21 @@ from openpilot.cereal import log, custom
 from opendbc.car import structs
 from opendbc.car.honda.values import CAR
 from opendbc.car.structs import car
+from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import Events, EVENTS
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP, EVENTS_SP, ET, Alert, Priority, AlertSize, \
-  AudibleAlert, ImmediateDisableAlert, EngagementAlert
+  ImmediateDisableAlert, EngagementAlert
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake
 from openpilot.sunnypilot.selfdrive.selfdrived.car_stock_alert import CarStockAlert, ENTRY_GRACE, EXIT_GRACE, \
   ANNOUNCE_FRAMES, DIAG_REPLACES, BUS_OFF_REPLACES, DISENGAGE_REPLACES
 
+# upstream's sound names (#39337): ordinal 5 is warningImmediateSystem, and the driver's own is warningImmediateUser.
+# The sunnypilot events.py's AudibleAlert (car.capnp) still calls ordinal 5 warningImmediate; the values are the same.
+AudibleAlert = log.SelfdriveState.AudibleAlert
 EventName = log.OnroadEvent.EventName
 EventNameSP = custom.OnroadEventSP.EventName
 State = log.SelfdriveState.OpenpilotState
@@ -270,7 +275,7 @@ class TestTheTrapIsReal(MadsPin):
     d = Drive(cp=make_cp(fingerprint=CAR.HONDA_CIVIC), mads_state=MadsState.paused)
     d.step(n=50).step(mode=NO_OUTPUT, n=50)
     assert d.mads_state == MadsState.disabled
-    assert "controlsMismatch/immediateDisable" in d.types and AudibleAlert.warningImmediate in sounds(d.shown)
+    assert "controlsMismatch/immediateDisable" in d.types and AudibleAlert.warningImmediateSystem in sounds(d.shown)
 
 
 class TestDiagnosticTool(MadsPin):
@@ -450,7 +455,7 @@ class TestBusOff(MadsPin):
     d.step(mode=NO_OUTPUT, n=60, extra=(EventName.canBusMissing,), **kw)
     d.step(mode=NO_OUTPUT, n=600, **kw)
     assert not d.sd.enabled and d.mads_state == MadsState.disabled
-    assert sounds(d.shown) == [AudibleAlert.warningImmediate], (enabled, mads, late, sounds(d.shown))
+    assert sounds(d.shown) == [AudibleAlert.warningImmediateSystem], (enabled, mads, late, sounds(d.shown))
     first = next(i for i, t in enumerate(d.types) if t.endswith("/immediateDisable"))
     within = int(4. / DT_CTRL)
     ours = [i for i in range(first, first + within) if d.shown[i][:2] == DISENGAGE_TEXT]
@@ -483,7 +488,7 @@ class TestBusOff(MadsPin):
 
   def test_mads_paused_while_moving_is_disengaged_and_told_why(self):
     """Review A F4: paused on the brake at speed (Pause mode), MADS resumes by itself on release. A bus-off there is a
-    disengagement, as for an active MADS: ONE warningImmediate, our text, MADS disabled - never a chime and a refusal
+    disengagement, as for an active MADS: ONE warningImmediateSystem, our text, MADS disabled - never a chime and a refusal
     when the brake comes off. No canBusMissing / canError here: the fallback re-inits the core in the poll that latches,
     so card need not lose the car's CAN at all, and then controlsMismatch is the only disengagement there is."""
     for late in (0, 1, 5):
@@ -499,7 +504,7 @@ class TestBusOff(MadsPin):
       d.step(mode=NO_OUTPUT, n=60, **kw)
       d.step(mode=NO_OUTPUT, n=600, gear=GearShifter.drive, v_ego=25.)   # the brake released
       assert d.mads_state == MadsState.disabled, late
-      assert sounds(d.shown) == [AudibleAlert.warningImmediate], (late, sounds(d.shown))
+      assert sounds(d.shown) == [AudibleAlert.warningImmediateSystem], (late, sounds(d.shown))
       assert any(sh[:2] == DISENGAGE_TEXT for sh in d.shown), late
       assert d.shown[-1][:2] == BUS_OFF_TEXT
 
@@ -526,7 +531,7 @@ class TestTablesArePinned(OpenpilotTestCase):
     """push15's CI: a worker that ran test_alertmanager.test_duration first (before FORK(UPSTREAM-FIX)) had
     controlsMismatch's disengagement alert at 1-9 frames. With the param read 1 frame late, that alert is gone before
     the bus-off reason reaches the helper, so late_alerts() has nothing to name and the announcement's prompt follows
-    the warningImmediate. Through MadsPin.setUp, as every scenario runs, the shared alert's change is not seen."""
+    the warningImmediateSystem. Through MadsPin.setUp, as every scenario runs, the shared alert's change is not seen."""
     name = "test_mads_paused_while_moving_is_disengaged_and_told_why"
     shared = EVENTS[EventName.controlsMismatch][ET.IMMEDIATE_DISABLE]
     with mock.patch.object(shared, "duration", 5):   # the shared alert as that worker had it
@@ -541,7 +546,7 @@ class TestTablesArePinned(OpenpilotTestCase):
     # and the same scenario on the table that worker had: the CI's own failure
     pin_events(self)
     EVENTS[EventName.controlsMismatch][ET.IMMEDIATE_DISABLE].duration = 5
-    with self.assertRaisesRegex(AssertionError, re.escape(str((1, [AudibleAlert.warningImmediate, AudibleAlert.prompt])))):
+    with self.assertRaisesRegex(AssertionError, re.escape(str((1, [AudibleAlert.warningImmediateSystem, AudibleAlert.prompt])))):
       getattr(TestBusOff(name), name)()
 
 
@@ -721,33 +726,45 @@ class TestTexts(OpenpilotTestCase):
     except Exception as e:  # no Pillow, or the fonts are LFS pointers in this checkout
       self.skipTest(f"cannot load the UI fonts: {e}")
     src = ALERT_RENDERER.read_text(encoding="utf-8")
-    assert "ALERT_MARGIN = 18" in src
+    # sync1207: the text rect is the camera view - the screen less upstream's 72 px side panel (#39317) - less ALERT_MARGIN
+    # on both sides, and a one-line title steps its font down 2 px at a time, to ALERT_TITLE_MIN_FONT, to stay on one line.
+    # Both labels wrap with their letter spacing (UnifiedLabel): the title's -0.02, the second line's +0.025.
+    assert "ALERT_MARGIN = 20" in src and "text_width = self._rect.width - 2 * ALERT_MARGIN" in src
+    assert "ALERT_TITLE_MIN_FONT = 64" in src and "ALERT_TITLE_LETTER_SPACING = -0.02" in src and "letter_spacing=0.025)" in src
+    assert "SIDE_PANEL_WIDTH = 72" in (ALERT_RENDERER.parent / "__init__.py").read_text(encoding="utf-8")
     assert re.search(r"if len\(alert_text1\) <= 12:\s*\n\s*font_size = 92 - 10", src)
     assert re.search(r"elif len\(alert_text1\) <= 16:\s*\n\s*font_size = 70", src)
     assert re.search(r"if len\(alert_text2\) > 24:\s*\n\s*small_font_size = 32", src)
-    width = 536 - 18
+    width = 536 - 72 - 2 * 20
 
-    def lines(text: str, font) -> int:
+    def lines(text: str, font, spacing: float) -> int:
       n, cur = 1, ""
       for w in text.split(" "):
         cand = f"{cur} {w}".strip()
-        if font.getlength(cand) <= width:
+        if font.getlength(cand) + spacing * (len(cand) - 1) <= width:
           cur = cand
         else:
-          assert font.getlength(w) <= width, f"{w!r} alone is wider than the screen"
+          assert font.getlength(w) + spacing * (len(w) - 1) <= width, f"{w!r} alone is wider than the screen"
           n, cur = n + 1, w
       return n
+
+    def title_size(t1: str) -> int:
+      size = 82 if len(t1) <= 12 else 70 if len(t1) <= 16 else 54
+      if "\n" not in t1 and " " in t1:   # measured as the renderer does, with the title's letter spacing
+        while size > 64 and ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size).getlength(t1) - 0.02 * size * (len(t1) - 1) > width:
+          size -= 2
+      return size
 
     for et, a in all_alerts():
       t1, t2 = (a.alert_text_2, a.alert_text_1) if et == ET.NO_ENTRY else (a.alert_text_1, a.alert_text_2)
       t1, t2 = t1.lower(), t2.lower()
-      size1 = 82 if len(t1) <= 12 else 70 if len(t1) <= 16 else 54
-      n1 = lines(t1, ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size1))
+      size1 = title_size(t1)
+      n1 = lines(t1, ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size1), -0.02 * size1)
       assert n1 <= 2, f"{t1!r} wraps to {n1} lines"
       height = n1 * size1 * 0.86
       if t2:
         size2 = 32 if len(t2) > 24 else 36 if len(t2) > 18 else 40
-        n2 = lines(t2, ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), size2))
+        n2 = lines(t2, ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), size2), 0.025 * size2)
         assert n2 <= 2, f"{t2!r} wraps to {n2} lines"
         height += n2 * size2 * 0.86
       assert height <= 240 - 20, f"{t1!r}/{t2!r} is {height:.0f} px tall"
@@ -771,3 +788,64 @@ class TestSelfdrivedWiring(OpenpilotTestCase):
     pt = src[src.index("  def params_thread(self, evt):"):src.index("  def run(self):")]
     assert "self.car_stock_alert.read_params(self.params)" in pt
     assert src.count("car_stock_alert.read_params(") == 1
+
+
+STARTUP_BLOCK_START = "      # Audible alert when stock cruise was already on at startup, since openpilot will cancel it\n"
+STARTUP_BLOCK_END = "          self.events.add(EventName.startupCruiseCanceled)\n"
+
+
+def startup_cruise(cp, stock_acc=False, diag=False, bus_off=False, cruise_on=True, enable=False, replay=False,
+                   frames=2) -> list[bool]:
+  """selfdrived's own startup-cruise block (upstream #34884, gated for sync1207 D6), cut out of selfdrived.py and run on
+  `frames` consecutive frames: whether startupCruiseCanceled was added on each."""
+  src = SELFDRIVED.read_text(encoding="utf-8")
+  start = src.index(STARTUP_BLOCK_START)
+  block = textwrap.dedent(src[start:src.index(STARTUP_BLOCK_END, start) + len(STARTUP_BLOCK_END)])
+  cp_sp = custom.CarParamsSP.new_message(flags=HondaFlagsSP.ELESYS_STOCK_ACC.value if stock_acc else 0)
+  alert = CarStockAlert(cp)
+  alert.read_params(SimpleNamespace(get_bool=lambda k: {"DiagToolStock": diag, "CarBusOffStock": bus_off}[k]))
+  sd = SimpleNamespace(startup_cruise_checked=False, CP=cp, CP_SP=cp_sp.as_reader(), car_stock_alert=alert)
+  CS = car.CarState(cruiseState={"enabled": cruise_on})
+  out = []
+  for _ in range(frames):
+    sd.events = Events()
+    if enable:
+      sd.events.add(EventName.pcmEnable)
+    exec(block, {"self": sd, "CS": CS, "ET": ET, "EventName": EventName, "REPLAY": replay})
+    out.append(EventName.startupCruiseCanceled in sd.events.names)
+  return out
+
+
+class TestStartupCruise(OpenpilotTestCase):
+  """sync1207 D6: upstream's startupCruiseCanceled, silent on this car in stock ACC mode and while a diagnostic tool
+  keeps the car stock; upstream's everywhere else."""
+
+  def test_upstreams_alert_on_this_car_otherwise(self):
+    self.assertEqual(startup_cruise(make_cp()), [True, False], "once, on the first frame")
+    self.assertEqual(startup_cruise(make_cp(), cruise_on=False), [False, False])
+    self.assertEqual(startup_cruise(make_cp(), enable=True), [False, False], "engaging on that frame: no alert")
+    self.assertEqual(startup_cruise(make_cp(), replay=True), [False, False])
+
+  def test_silent_in_stock_acc_mode_and_with_a_diagnostic_tool(self):
+    self.assertEqual(startup_cruise(make_cp(), stock_acc=True), [False, False])
+    self.assertEqual(startup_cruise(make_cp(), diag=True), [False, False])
+    self.assertEqual(startup_cruise(make_cp(), stock_acc=True, diag=True), [False, False])
+
+  def test_a_bus_off_is_not_a_reason(self):
+    """D6 names stock ACC mode and the diagnostic tool's hold only."""
+    self.assertEqual(startup_cruise(make_cp(), bus_off=True), [True, False])
+
+  def test_every_other_car_is_upstreams(self):
+    for cp in (make_cp(fingerprint=CAR.HONDA_CIVIC), make_cp(passive=True)):
+      for kw in ({}, {"stock_acc": True}, {"diag": True}):
+        with self.subTest(fingerprint=cp.carFingerprint, passive=cp.passive, **kw):
+          self.assertEqual(startup_cruise(cp, **kw), [True, False])
+
+  def test_the_event_is_upstreams(self):
+    self.assertEqual(set(EVENTS[EventName.startupCruiseCanceled]), {ET.PERMANENT})
+    a = EVENTS[EventName.startupCruiseCanceled][ET.PERMANENT]
+    self.assertEqual((a.alert_text_1, a.alert_text_2, a.audible_alert), ("Cruise Canceled", "Cruise was on at startup",
+                                                                         AudibleAlert.disengage))
+    src = SELFDRIVED.read_text(encoding="utf-8")
+    self.assertEqual(src.count("EventName.startupCruiseCanceled"), 1, "one place adds it: the gated block")
+    self.assertIn("self.startup_cruise_checked = False", src)

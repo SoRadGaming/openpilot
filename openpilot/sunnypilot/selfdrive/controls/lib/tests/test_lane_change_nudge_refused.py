@@ -11,6 +11,7 @@ rise at most once per nudge, stay up while that nudge lasts, re-arm only after t
 once in NUDGE_REFUSED_GAP_FRAMES (2 s), and never rise for a change that is allowed, without a block, or from a stale
 gateway torque.
 """
+import itertools
 from types import SimpleNamespace
 
 from openpilot.common.test import OpenpilotTestCase
@@ -117,7 +118,7 @@ class TestNudgeRefused(OpenpilotTestCase):
   def test_a_pulsing_hand_chimes_once_in_2_s(self):
     """The resting hand: 700 toward the blinker for 0.2 s, 300 for 0.2 s, for 10 s - 25 chimes without the gap."""
     r = Drive().run(([700] * 4 + [300] * 4) * 25).rise_frames()
-    assert 1 <= len(r) <= 5 and all(b - a >= NUDGE_REFUSED_GAP_FRAMES for a, b in zip(r, r[1:], strict=False)), r
+    assert 1 <= len(r) <= 5 and all(b - a >= NUDGE_REFUSED_GAP_FRAMES for a, b in itertools.pairwise(r)), r
     r = Drive().run(([FIRM] * 2 + [0] * 4) * 10).rise_frames()
     assert len(r) == 2 and r[1] - r[0] >= NUDGE_REFUSED_GAP_FRAMES, f"firm 0.1 s tugs every 0.3 s for 3 s: {r}"
 
@@ -136,7 +137,7 @@ class TestNudgeRefused(OpenpilotTestCase):
       trace.append(dh.nudge_refused)
       states.add(dh.lane_change_state)
     r = rise_frames(trace)
-    assert len(r) == 3 and all(b - a >= NUDGE_REFUSED_GAP_FRAMES for a, b in zip(r, r[1:], strict=False)), r
+    assert len(r) == 3 and all(b - a >= NUDGE_REFUSED_GAP_FRAMES for a, b in itertools.pairwise(r)), r
     assert states == {LaneChangeState.preLaneChange}, "the edge refused every one of them"
 
   def test_a_dip_shorter_than_the_release_is_the_same_nudge(self):
@@ -194,5 +195,15 @@ class TestNudgeRefused(OpenpilotTestCase):
     assert d.rises() == 1, d.trace
 
   def test_other_cars_refuse_on_the_upstream_single_frame_nudge(self):
-    d = Drive(fingerprint="TOYOTA_RAV4").run([0, 700, 700, 0])
+    """Every other car: upstream's nudge (steeringPressed, one frame) into a car in the blind spot, which blocks on every
+    car. sync1207: there a road edge no longer blocks a nudge (upstream's auto_lane_change.py; EDGE_HARD_BLOCK keeps the
+    hard block on this car), so the same nudge into an edge starts the change and refuses nothing."""
+    d = Drive(fingerprint="TOYOTA_RAV4").run([0, 700, 700, 0], edge=False, blindspot=True)
     assert d.trace[2] and d.rises() == 1
+    d = Drive(fingerprint="TOYOTA_RAV4").run([0, 700])
+    assert d.rises() == 0 and d.dh.lane_change_state == LaneChangeState.laneChangeStarting
+
+  def test_this_car_keeps_the_edge_a_hard_block(self):
+    """sync1207 D7: on this car a road edge still refuses the nudge that upstream would let through."""
+    d = Drive().run([0, FIRM, FIRM, 0])
+    assert d.trace[2] and d.rises() == 1 and d.dh.lane_change_state == LaneChangeState.preLaneChange

@@ -451,7 +451,7 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # FORK(HONDA_ACCORD_9G_AU) push20: the driver's confirmed VSA OFF switch (carStateSP.vsaOffSwitch), raised by
   # vsa_off_alert.py, which also drops upstream's espDisabled alerts on those frames ("TAKE CONTROL IMMEDIATELY", the
   # looped warningSoft, steerRequired - which the EPS-LKAS board turns into its dash lamp and chime - and the red
-  # warningImmediate of the last half second). Upstream's espDisabled stays in `events`, so openpilot still soft-disables
+  # warningImmediateSystem of the last half second). Upstream's espDisabled stays in `events`, so openpilot still soft-disables
   # over 3 s and refuses entry exactly as upstream; these only say it calmly. No alert here carries a visual: 0x500
   # STEERING_REQUIRED stays 0. One prompt per switch episode (the soft disable's, or vsaOffAnnounce's when only MADS was
   # engaged), one disengage chime when openpilot's soft disable ends, then a silent banner while VSA stays off. A refused
@@ -491,7 +491,7 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   # the disengage chime when openpilot's soft disable over the switch has run out (upstream would have played the red
-  # warningImmediate for its last half second instead)
+  # warningImmediateSystem for its last half second instead)
   EventNameSP.vsaOffDisengaged: {
     ET.PERMANENT: Alert(
       "VSA Off",

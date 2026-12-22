@@ -18,7 +18,8 @@ from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.selfdrived.events import ET, Events
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP, STOCK_ACC_ANNOUNCE_FRAMES
-from openpilot.sunnypilot.selfdrive.car.honda_stock_acc import (PRESERVED_KEYS, SETTLE_FRAMES, SNAPSHOT_PARAM, STOCK_ACC_PARAM,
+from openpilot.sunnypilot.selfdrive.car.honda_stock_acc import (PRESERVED_KEYS, REMOVED_KEYS, SETTLE_FRAMES, SNAPSHOT_PARAM,
+                                                               STOCK_ACC_PARAM,
                                                                LongSettingsRestore, preserve_long_settings, stock_acc_active)
 from openpilot.sunnypilot.selfdrive.car.interfaces import _cleanup_unsupported_params, initialize_params
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode as SpeedLimitMode
@@ -27,8 +28,6 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EVENTS_SP, AlertSta
 EventNameSP = custom.OnroadEventSP.EventName
 
 OWNER = {
-  "ExperimentalMode": True,
-  "DynamicExperimentalControl": True,
   "CustomAccIncrementsEnabled": True,
   "SmartCruiseControlVision": True,
   "SmartCruiseControlMap": False,
@@ -49,8 +48,7 @@ def car_params(params: Params, car=CAR.HONDA_ACCORD_9G_AU):
 
 def ui_deletes(params: Params) -> None:
   """selfdrived and the UI (ui_state._enforce_constraints) while CarParams say openpilot long is off."""
-  for key in ("ExperimentalMode", "DynamicExperimentalControl", "CustomAccIncrementsEnabled",
-              "SmartCruiseControlVision", "SmartCruiseControlMap"):
+  for key in ("CustomAccIncrementsEnabled", "SmartCruiseControlVision", "SmartCruiseControlMap"):
     params.remove(key)
 
 
@@ -145,7 +143,7 @@ class TestStockAccSettings(OpenpilotTestCase):
     self._stock(True)
     drive_start(p)
     reboot(p)
-    assert p.get("DynamicExperimentalControl") is False
+    assert p.get("CustomAccIncrementsEnabled") is False
     drive_start(p)          # a second stock drive after the reboot saves nothing it deleted itself
     assert p.get(SNAPSHOT_PARAM) == OWNER
     reboot(p)
@@ -209,12 +207,14 @@ class TestStockAccSettings(OpenpilotTestCase):
     self._stock(False)
     drive_start(p, settle=False)
     p.put_bool("SmartCruiseControlMap", True, block=True)
-    p.put_bool("ExperimentalMode", False, block=True)
+    # (a change TO a key's default reads as deleted - after a reboot manager writes that default - so the second
+    # change is a SpeedLimitMode the deleters never write; until sync1207 it was ExperimentalMode, which had no default)
+    p.put("SpeedLimitMode", int(SpeedLimitMode.off), block=True)
     self._stock(True)
     drive_start(p)
     self._stock(False)
     drive_start(p)
-    assert owner_values(p) == {**OWNER, "SmartCruiseControlMap": True, "ExperimentalMode": False}
+    assert owner_values(p) == {**OWNER, "SmartCruiseControlMap": True, "SpeedLimitMode": int(SpeedLimitMode.off)}
 
   def test_toggle_off_with_no_stock_drive_touches_nothing(self):
     _, _, restore = drive_start(self.params)
@@ -231,10 +231,10 @@ class TestStockAccSettings(OpenpilotTestCase):
     drive_start(p)
     assert p.get("SpeedLimitMode") == SpeedLimitMode.off
     # and after the restore the snapshot is gone, so a later change is never reverted
-    p.put_bool("ExperimentalMode", False, block=True)
+    p.put_bool("CustomAccIncrementsEnabled", False, block=True)
     p.put("SpeedLimitMode", int(SpeedLimitMode.warning), block=True)
     drive_start(p)
-    assert p.get_bool("ExperimentalMode") is False
+    assert p.get_bool("CustomAccIncrementsEnabled") is False
     assert p.get("SpeedLimitMode") == SpeedLimitMode.warning
 
   def test_a_drive_without_openpilot_long_keeps_the_snapshot(self):
@@ -254,21 +254,21 @@ class TestStockAccSettings(OpenpilotTestCase):
 
   def test_absent_settings_stay_absent(self):
     p = self.params
-    p.remove("ExperimentalMode")
+    p.remove("SmartCruiseControlVision")
     p.remove("SpeedLimitMode")
     self._stock(True)
     drive_start(p)
     self._stock(False)
     drive_start(p)
-    assert p.get("ExperimentalMode") is None
+    assert p.get("SmartCruiseControlVision") is None
     assert p.get("SpeedLimitMode") is None
 
   def test_a_broken_snapshot_never_stops_card(self):
     # card's startup must not depend on this feature: a snapshot it cannot use is dropped, at either step
     p = self.params
     self._stock(False)
-    for broken in ({"ExperimentalMode": [1, 2]}, ["not", "a", "dict"], {"SpeedLimitMode": "assist"}):
-      p.remove("ExperimentalMode")
+    for broken in ({"SmartCruiseControlVision": [1, 2]}, ["not", "a", "dict"], {"SpeedLimitMode": "assist"}):
+      p.remove("SmartCruiseControlVision")
       p.put(SNAPSHOT_PARAM, broken, block=True)
       CP, CP_SP = car_params(p)
       preserve_long_settings(CP, CP_SP, p)
@@ -281,10 +281,34 @@ class TestStockAccSettings(OpenpilotTestCase):
         restore.update()
       assert not restore.pending
       assert p.get(SNAPSHOT_PARAM) in (None, broken) and not isinstance(p.get(SNAPSHOT_PARAM), dict), broken
-    p.put(SNAPSHOT_PARAM, {"ExperimentalMode": [1, 2]}, block=True)
+    p.put(SNAPSHOT_PARAM, {"SmartCruiseControlVision": [1, 2]}, block=True)
     CP, CP_SP = car_params(p)
     preserve_long_settings(CP, CP_SP, p)
     assert p.get(SNAPSHOT_PARAM) is None, "an unusable snapshot is dropped, not retried at every start"
+
+
+  def test_a_push20_snapshot_with_the_retired_keys_restores_the_rest(self):
+    """sync1207: upstream removed ExperimentalMode and DynamicExperimentalControl, so reading either raises. A snapshot a
+    push20 stock drive left still names them: the start with openpilot long puts the rest back and drops nothing."""
+    p = self.params
+    self._stock(True)
+    drive_start(p)
+    p.put(SNAPSHOT_PARAM, {**OWNER, "ExperimentalMode": True, "DynamicExperimentalControl": True}, block=True)
+    self._stock(False)
+    _, _, restore = drive_start(p)
+    assert owner_values(p) == OWNER
+    assert p.get(SNAPSHOT_PARAM) is None and not restore.pending
+
+
+class TestPreservedKeysAreRegistered(OpenpilotTestCase):
+  def test_every_key_it_saves_and_restores_is_registered(self):
+    """Params raises UnknownKeyName on an unregistered key, and the guard around every step would then drop the
+    snapshot on every start: stock ACC mode would stop keeping anything (sync1207: ExperimentalMode and
+    DynamicExperimentalControl, both removed upstream)."""
+    registered = Params().all_keys()
+    assert set(REMOVED_KEYS) <= set(PRESERVED_KEYS)
+    assert [k for k in PRESERVED_KEYS if k.encode() not in registered] == []
+    assert "ExperimentalMode" not in PRESERVED_KEYS and "DynamicExperimentalControl" not in PRESERVED_KEYS
 
 
 class TestStockAccStartupIndication(OpenpilotTestCase):

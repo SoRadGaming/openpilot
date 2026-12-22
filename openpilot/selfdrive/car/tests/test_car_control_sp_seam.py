@@ -1,150 +1,191 @@
-"""The capnp -> dataclass seam that card crosses every frame.
+"""The carControlSP seam card crosses every frame.
 
-card receives carControlSP as a capnp message and hands the CarController a
-structs.CarControlSP dataclass via convert_carControlSP(). That function rebuilds
-each nested struct BY HAND; a nested struct it does not know about arrives as a
-plain dict, and the first attribute access on it kills card. That is exactly what
-happened when lateralControl was added (routes 15646e8515eda1a7 b5-b8): card died
-on CC_SP.lateralControl.integrator every frame. With card down, the panda keeps
-blocking the stock SCM_BUTTONS (0x1A6) that only card re-sends to the Elesys radar,
-the radar loses the car, and it latches ACC and CMBS faults.
+Since sunnypilot #2146 (sync1207) card hands CI.apply the capnp READER of carControlSP, as SubMaster gives it. push20
+first rebuilt it as a structs.CarControlSP dataclass by hand (convert_carControlSP(), now gone), and that conversion
+once missed a nested struct: when lateralControl was added (routes 15646e8515eda1a7 b5-b8) card died on
+CC_SP.lateralControl.integrator every frame. With card down, the panda keeps blocking the stock SCM_BUTTONS (0x1A6)
+that only card re-sends to the Elesys radar, the radar loses the car, and it latches ACC and CMBS faults.
 
-The CarController integration test never sees this, because it builds the
-dataclass directly. This test drives every nested field through the real seam,
-and checks -- from the capnp schema itself -- that every nested struct in
-CarControlSP is rebuilt, so the next one added cannot repeat this.
+With the reader there is no conversion left to miss, but every attribute the Honda CarController reads must answer on a
+reader, and the car must get exactly the frames push20's dataclass gave it. So this drives the real HONDA_ACCORD_9G_AU
+CarInterface.apply - card's own call - with carControlSP as it arrives over messaging and with the dataclass push20
+built from it, and checks the frames are the same; that lateralControl reaches 0x500 (SP_HUD_STATUS: OP_SATURATED,
+INTEGRATOR, INTEGRATOR_FROZEN) and the 'now' flash (speedLimitNowFlash) reaches the HUD, both as on push20. opendbc's
+test_elesys.py TestElesysCarControlSPReader runs the CarController on both shapes one level down.
 
-Runs under tools/test_runner.py (unittest), or standalone:
-  PYTHONPATH=<repo>:<repo>/opendbc_repo python this_file.py
+The other direction, CarStateSP dataclass -> capnp (convert_to_capnp), card still converts: checked below too.
+
+Runs under tools/test_runner.py (unittest).
 """
-import dataclasses
-import sys
+import ast
 import unittest
+from pathlib import Path
 
-from openpilot.cereal import custom
+import numpy as np
+
+import openpilot.cereal.messaging as messaging
 from opendbc.car import structs
-from openpilot.selfdrive.car.helpers import convert_carControlSP, convert_to_capnp, is_dataclass
+from opendbc.car.honda.interface import CarInterface
+from opendbc.car.honda.tests.test_elesys_stock_acc import _FakeCS, _params
+from openpilot.selfdrive.car import helpers
+from openpilot.selfdrive.car.helpers import convert_to_capnp
+
+CARD = Path(__file__).resolve().parents[1] / "card.py"
+SP_HUD_STATUS = 0x500
+ACC_HUD = 0x30C
+SKIP = (0x17C,)   # never compared or read here
+FRAMES = 600
 
 
-def _nested_dataclass_fields(cls) -> list[str]:
+def _state(i: int, **override) -> dict:
+  f32 = lambda x: float(np.float32(x))  # noqa: E731 - the capnp Float32 and the dataclass then carry the same value
+  s = {"mads_enabled": (i // 40) % 2 == 0, "mads_available": (i // 90) % 2 == 0, "integrator": f32(0.8 * np.cos(i / 29.0)),
+       "steer_saturated": (i // 33) % 2 == 1, "integrator_frozen": (i // 21) % 3 == 0,
+       "flash": 27.75 if (i // 120) % 2 else 0.0}
+  s.update(override)
+  return s
+
+
+def _reader(s: dict):
+  """carControlSP as card's SubMaster hands it over: published, serialized, read back."""
+  msg = messaging.new_message('carControlSP')
+  m = msg.carControlSP
+  m.mads.enabled, m.mads.available = s["mads_enabled"], s["mads_available"]
+  m.lateralControl.integrator = s["integrator"]
+  m.lateralControl.steerSaturated = s["steer_saturated"]
+  m.lateralControl.integratorFrozen = s["integrator_frozen"]
+  m.speedLimitNowFlash = s["flash"]
+  return messaging.log_from_bytes(msg.to_bytes()).carControlSP
+
+
+def _dataclass(s: dict) -> structs.CarControlSP:
+  """What push20's convert_carControlSP() built from the same message."""
+  c = structs.CarControlSP()
+  c.mads.enabled, c.mads.available = s["mads_enabled"], s["mads_available"]
+  c.lateralControl.integrator = s["integrator"]
+  c.lateralControl.steerSaturated = s["steer_saturated"]
+  c.lateralControl.integratorFrozen = s["integrator_frozen"]
+  c.speedLimitNowFlash = s["flash"]
+  return c
+
+
+def _car_control(i: int):
+  """carControl as card's SubMaster hands it over."""
+  msg = messaging.new_message('carControl')
+  cc = msg.carControl
+  cc.enabled = True
+  cc.latActive = (i // 50) % 3 != 0
+  cc.longActive = (i // 70) % 2 == 0
+  cc.actuators.torque = float(np.sin(i / 37.0))
+  cc.actuators.accel = float(-2.0 * np.sin(i / 53.0))
+  cc.hudControl.speedVisible = True
+  cc.hudControl.setSpeed = 25.0
+  cc.hudControl.leadVisible = i % 2 == 0
+  cc.hudControl.lanesVisible = True
+  return messaging.log_from_bytes(msg.to_bytes()).carControl
+
+
+def _drive(shape, state=_state, frames: int = FRAMES) -> list[list[tuple[int, bytes, int]]]:
+  """card's CI.apply, frame by frame, on the Elesys Accord with openpilot longitudinal (the comma pedal)."""
+  CP, CP_SP = _params()
+  CI = CarInterface(CP, CP_SP)
+  CI.CS = _FakeCS()   # what CarController.update() reads from CarState
   out = []
-  for f in dataclasses.fields(cls):
-    if f.default_factory is not dataclasses.MISSING and is_dataclass(f.default_factory()):
-      out.append(f.name)
+  for i in range(frames):
+    _, sends = CI.apply(_car_control(i), shape(state(i)), i * int(1e7))
+    frames = [(m[0], bytes(m[1]), m[2]) if isinstance(m, tuple) else (m.address, bytes(m.dat), m.src) for m in sends]
+    out.append([f for f in frames if f[0] not in SKIP])
   return out
 
 
-def run_checks() -> list[tuple[str, bool, str]]:
-  """Returns (name, passed, detail) for every check."""
-  results = []
-
-  def check(name, cond, detail=""):
-    results.append((name, bool(cond), detail))
-
-  # --- CarControlSP: capnp -> dataclass, the direction card uses --------------
-  msg = custom.CarControlSP.new_message()
-  msg.lateralControl.integrator = 0.65
-  msg.lateralControl.saturated = True
-  msg.lateralControl.integratorFrozen = True
-  msg.lateralControl.steerSaturated = True
-  msg.mads.enabled = True
-  cc_sp = convert_carControlSP(msg.as_reader())
-
-  for name in _nested_dataclass_fields(structs.CarControlSP):
-    value = getattr(cc_sp, name)
-    check(f"CarControlSP.{name} arrives as a dataclass, not a dict", is_dataclass(value), f"got {type(value).__name__}")
-
-  # getattr with a default, so a dict arriving here (the original bug) is reported as a
-  # failed check rather than an exception that stops the remaining checks from running
-  integrator = getattr(cc_sp.lateralControl, "integrator", None)
-  check("lateralControl.integrator survives the seam", integrator is not None and abs(integrator - 0.65) < 1e-6,
-        f"{integrator!r} ({type(cc_sp.lateralControl).__name__})")
-  check("lateralControl flags survive the seam",
-        getattr(cc_sp.lateralControl, "saturated", False) and getattr(cc_sp.lateralControl, "integratorFrozen", False))
-  # what hondacan puts in 0x500 OP_SATURATED (selfdrived's steerSaturated decision)
-  check("lateralControl.steerSaturated survives the seam", getattr(cc_sp.lateralControl, "steerSaturated", False))
-  check("lateralControl.steerSaturated defaults False",
-        convert_carControlSP(custom.CarControlSP.new_message().as_reader()).lateralControl.steerSaturated is False)
-
-  # FORK(SPEED-LIMIT): sla-flash - the cluster's set-speed flash, a FLAT field: it crosses by the top-level splat, so the
-  # dataclass must have it by the same name (a capnp-only name would be a TypeError in card every frame it is set)
-  msg_flash = custom.CarControlSP.new_message()
-  msg_flash.speedLimitNowFlash = 22.5
-  flash = getattr(convert_carControlSP(msg_flash.as_reader()), "speedLimitNowFlash", None)
-  check("speedLimitNowFlash survives the seam", flash is not None and abs(flash - 22.5) < 1e-6, f"{flash!r}")
-  check("speedLimitNowFlash defaults 0",
-        convert_carControlSP(custom.CarControlSP.new_message().as_reader()).speedLimitNowFlash == 0.0)
-
-  # the exact expression that crashed card, on a default message too
-  cc_sp_default = convert_carControlSP(custom.CarControlSP.new_message().as_reader())
-  try:
-    _ = cc_sp_default.lateralControl.integrator
-    check("CC_SP.lateralControl.integrator on a default message does not raise", True)
-  except AttributeError as e:
-    check("CC_SP.lateralControl.integrator on a default message does not raise", False, str(e))
-
-  # --- CarStateSP: dataclass -> capnp, the direction card publishes -----------
-  cs_sp = structs.CarStateSP()
-  cs_sp.linbusGateway.present = True
-  cs_sp.linbusGateway.actuating = True
-  cs_sp.linbusGateway.valid = True
-  cap = convert_to_capnp(cs_sp)
-  check("CarStateSP nested linbusGateway converts to capnp", bool(cap.linbusGateway.present) and bool(cap.linbusGateway.actuating))
-  r = cap.as_reader()
-  check("...and round-trips", r.linbusGateway.present and r.linbusGateway.actuating and r.linbusGateway.valid and not r.linbusGateway.dryRun)
-  check("blinkerCapped defaults False", not r.linbusGateway.blinkerCapped)
-  cs_sp.linbusGateway.blinkerCapped = True
-  check("blinkerCapped (0x704 INH_BLINKER) converts", convert_to_capnp(cs_sp).as_reader().linbusGateway.blinkerCapped)
-
-  # The firmware-identity fields, which are the ones most likely to drift: they are
-  # written by a decoder in the opendbc submodule and read by a UI page in this repo,
-  # so nothing else makes the two halves meet. fwGitHash is UInt32 specifically -
-  # about half of all commits have the top bit set, and an Int32 would make those
-  # negative on the wire and unrecognisable against git log.
-  cs_sp_fw = structs.CarStateSP()
-  cs_sp_fw.linbusGateway.fwValid = True
-  cs_sp_fw.linbusGateway.fwGitHash = 0xF1234567
-  cs_sp_fw.linbusGateway.fwAppSlot = True
-  cs_sp_fw.linbusGateway.fwBootloader = True
-  cs_sp_fw.linbusGateway.boardUid = 0x3F2A10
-  rf = convert_to_capnp(cs_sp_fw).as_reader().linbusGateway
-  check("linbusGateway firmware fields convert", rf.fwValid and rf.fwAppSlot and rf.fwBootloader)
-  check("fwGitHash is UInt32: a top-bit-set commit survives", rf.fwGitHash == 0xF1234567)
-  check("boardUid round-trips", rf.boardUid == 0x3F2A10)
-  check("unset firmware fields default false/zero", not rf.fwDirty and not rf.fwReadOnly)
-
-  # FORK(SPEED-LIMIT): sla-flash - the 'now' arm report: zeros from the car layer, written by card on the builder
-  cap_now = convert_to_capnp(structs.CarStateSP())
-  check("speedLimitNow converts as zeros", cap_now.as_reader().speedLimitNow.consumedSeq == 0 and
-        not cap_now.as_reader().speedLimitNow.consumedPlus)
-  cap_now.speedLimitNow.consumedSeq, cap_now.speedLimitNow.consumedLimit, cap_now.speedLimitNow.consumedPlus = 0xFFFFFFFF, 80, True
-  rn = cap_now.as_reader().speedLimitNow
-  check("speedLimitNow is written on the builder (UInt32 seq)", (rn.consumedSeq, rn.consumedLimit, rn.consumedPlus) == (0xFFFFFFFF, 80, True))
-
-  # --- every nested struct in the capnp schema must be rebuilt by the converter
-  schema_nested = [n for n in custom.CarControlSP.schema.fieldnames
-                   if custom.CarControlSP.schema.fields[n].proto.slot.type.which() == "struct"]
-  for name in schema_nested:
-    value = getattr(cc_sp, name, None)
-    check(f"schema nested field '{name}' is rebuilt by convert_carControlSP", is_dataclass(value),
-          f"got {type(value).__name__} -- add it to convert_carControlSP")
-
-  return results
+def _changed(a, b) -> set[int]:
+  """The addresses whose frames differ between two drives."""
+  return {x[0] for fa, fb in zip(a, b, strict=True) for x in set(fa) ^ set(fb)}
 
 
 class TestCarControlSPSeam(unittest.TestCase):
-  def test_car_control_sp_seam(self):
-    failed = [(n, d) for n, ok, d in run_checks() if not ok]
-    assert not failed, failed
+  @classmethod
+  def setUpClass(cls):
+    cls.reader = _drive(_reader)
+
+  def test_card_hands_ci_apply_the_reader(self):
+    src = CARD.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    update = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "controls_update")
+    calls = [ast.unparse(c) for c in ast.walk(update) if isinstance(c, ast.Call) and ast.unparse(c.func) == "self.CI.apply"]
+    self.assertEqual(calls, ["self.CI.apply(CC, CC_SP, now_nanos)"])
+    self.assertIn("self.controls_update(CS, self.sm['carControl'], self.sm['carControlSP'])", src)
+    self.assertFalse(hasattr(helpers, "convert_carControlSP"), "no conversion left to miss a field")
+
+  def test_the_reader_sends_what_push20s_dataclass_sent(self):
+    self.assertEqual(self.reader, _drive(_dataclass))
+    self.assertEqual(sum(a == SP_HUD_STATUS for f in self.reader for a, _, _ in f), FRAMES // 10, "0x500 at 10 Hz")
+
+  def test_lateral_control_reaches_0x500_and_nothing_else(self):
+    for field in ("steer_saturated", "integrator_frozen"):
+      with self.subTest(field=field):
+        flipped = _drive(_reader, lambda i, field=field: _state(i, **{field: not _state(i)[field]}))
+        self.assertEqual(_changed(self.reader, flipped), {SP_HUD_STATUS})
+    zero = _drive(_reader, lambda i: _state(i, integrator=0.0))
+    self.assertEqual(_changed(self.reader, zero), {SP_HUD_STATUS})
+
+  def test_the_now_flash_reaches_the_hud(self):
+    never = _drive(_reader, lambda i: _state(i, flash=0.0))
+    changed = _changed(self.reader, never)
+    self.assertEqual(changed, {ACC_HUD}, "the cluster's set speed, and nothing else")
+    self.assertEqual(_changed(_drive(_dataclass), _drive(_dataclass, lambda i: _state(i, flash=0.0))), changed,
+                     "the same frames as push20's")
+
+  def test_a_default_message(self):
+    """The expression that took card down, on a default message, and a drive on default messages."""
+    def blank(_):
+      return messaging.log_from_bytes(messaging.new_message('carControlSP').to_bytes()).carControlSP
+    default = blank(None)
+    self.assertEqual(default.lateralControl.integrator, 0.0)
+    self.assertFalse(default.lateralControl.steerSaturated)
+    self.assertEqual(default.speedLimitNowFlash, 0.0)
+    self.assertEqual(_drive(blank, frames=50), _drive(lambda _: structs.CarControlSP(), frames=50))
+
+
+class TestCarStateSPToCapnp(unittest.TestCase):
+  """card's other direction: the CarStateSP dataclass it publishes as capnp (convert_to_capnp)."""
+
+  def test_linbus_gateway(self):
+    cs_sp = structs.CarStateSP()
+    cs_sp.linbusGateway.present = True
+    cs_sp.linbusGateway.actuating = True
+    cs_sp.linbusGateway.valid = True
+    cap = convert_to_capnp(cs_sp)
+    self.assertTrue(cap.linbusGateway.present and cap.linbusGateway.actuating)
+    r = cap.as_reader()
+    self.assertTrue(r.linbusGateway.present and r.linbusGateway.actuating and r.linbusGateway.valid)
+    self.assertFalse(r.linbusGateway.dryRun or r.linbusGateway.blinkerCapped)
+    cs_sp.linbusGateway.blinkerCapped = True
+    self.assertTrue(convert_to_capnp(cs_sp).as_reader().linbusGateway.blinkerCapped, "0x704 INH_BLINKER")
+
+  def test_firmware_identity(self):
+    """Written by a decoder in the opendbc submodule and read by a UI page in this repo, so nothing else makes the two
+    halves meet. fwGitHash is UInt32: about half of all commits have the top bit set, and an Int32 would make those
+    negative on the wire and unrecognisable against git log."""
+    cs_sp = structs.CarStateSP()
+    cs_sp.linbusGateway.fwValid = True
+    cs_sp.linbusGateway.fwGitHash = 0xF1234567
+    cs_sp.linbusGateway.fwAppSlot = True
+    cs_sp.linbusGateway.fwBootloader = True
+    cs_sp.linbusGateway.boardUid = 0x3F2A10
+    rf = convert_to_capnp(cs_sp).as_reader().linbusGateway
+    self.assertTrue(rf.fwValid and rf.fwAppSlot and rf.fwBootloader)
+    self.assertEqual((rf.fwGitHash, rf.boardUid), (0xF1234567, 0x3F2A10))
+    self.assertFalse(rf.fwDirty or rf.fwReadOnly)
+
+  def test_speed_limit_now(self):
+    """FORK(SPEED-LIMIT): sla-flash - the 'now' arm report: zeros from the car layer, written by card on the builder."""
+    cap = convert_to_capnp(structs.CarStateSP())
+    self.assertEqual((cap.as_reader().speedLimitNow.consumedSeq, cap.as_reader().speedLimitNow.consumedPlus), (0, False))
+    cap.speedLimitNow.consumedSeq, cap.speedLimitNow.consumedLimit, cap.speedLimitNow.consumedPlus = 0xFFFFFFFF, 80, True
+    rn = cap.as_reader().speedLimitNow
+    self.assertEqual((rn.consumedSeq, rn.consumedLimit, rn.consumedPlus), (0xFFFFFFFF, 80, True))
 
 
 if __name__ == "__main__":
-  results = run_checks()
-  for name, ok, detail in results:
-    print(("  PASS  " if ok else "  FAIL  ") + name + ("" if ok else f"  {detail}"))
-  failed = [n for n, ok, _ in results if not ok]
-  print("\n" + "=" * 60)
-  if failed:
-    print(f"{len(failed)} FAILED: {failed}")
-    sys.exit(1)
-  print("ALL CHECKS PASSED")
+  unittest.main()

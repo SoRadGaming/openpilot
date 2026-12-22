@@ -56,10 +56,12 @@ def _plan(now_key: int = 0, now_limit: int = 0, armed_kph: float = 0., now_targe
 
 
 class _SM(dict):
-  """A SubMaster stand-in: services by name, `alive`, and an update() that does nothing."""
+  """A SubMaster stand-in: services by name, `alive`, `recv_frame` (controlsd_ext's radarState lead cache, sunnypilot
+  #2146), and an update() that does nothing."""
   def __init__(self, alive: dict, **services):
     super().__init__(**services)
     self.alive = alive
+    self.recv_frame = dict.fromkeys(services, 0)
 
   def update(self, *_a, **_k):
     pass
@@ -205,7 +207,7 @@ class TestThePlanCarriesTheArmNotTheOffer(GraceTestBase):
     assert abs(a.armedSpeed - 50 * unit) < 1e-4
 
   def test_imperial(self):
-    planner, unit = self._planner(False, 30, 40, 40 * CV.MPH_TO_MS)
+    planner, _ = self._planner(False, 30, 40, 40 * CV.MPH_TO_MS)
     planner.sla.now_offer = planner.sla.now_confirm.offer(40)
     assert self._publish(planner).armedSpeed == 0.
     assert planner.sla.now_confirm.arm(0.1, 30, False)

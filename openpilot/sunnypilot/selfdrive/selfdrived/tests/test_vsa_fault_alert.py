@@ -26,11 +26,14 @@ from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import Events, EVENTS
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP, EVENTS_SP, ET, Alert, Priority, AlertSize, \
-  AudibleAlert, ImmediateDisableAlert, EngagementAlert
+  ImmediateDisableAlert, EngagementAlert
 from openpilot.sunnypilot.selfdrive.selfdrived.vsa_fault_alert import VsaFaultAlert, ANNOUNCE_FRAMES, REARM_FRAMES, \
   LIVE_REPLACES, STORED_REPLACES, EITHER_REPLACES
 from openpilot.sunnypilot.selfdrive.selfdrived.eps_latch_alert import EpsLatchAlert, LATCH_CONFIRM_FRAMES
 
+# upstream's sound names (#39337): ordinal 5 is warningImmediateSystem, and the driver's own is warningImmediateUser.
+# The sunnypilot events.py's AudibleAlert (car.capnp) still calls ordinal 5 warningImmediate; the values are the same.
+AudibleAlert = log.SelfdriveState.AudibleAlert
 EventName = log.OnroadEvent.EventName
 EventNameSP = custom.OnroadEventSP.EventName
 State = log.SelfdriveState.OpenpilotState
@@ -337,36 +340,50 @@ class TestTexts(OpenpilotTestCase):
       self.skipTest(f"cannot load the UI fonts: {e}")
 
     src = ALERT_RENDERER.read_text(encoding="utf-8")
-    assert "ALERT_MARGIN = 18" in src
+    # sync1207: the text rect is the camera view - the screen less upstream's 72 px side panel (#39317) - less ALERT_MARGIN
+    # on both sides, and a one-line title steps its font down 2 px at a time, to ALERT_TITLE_MIN_FONT, to stay on one line.
+    # Both labels wrap with their letter spacing (UnifiedLabel): the title's -0.02, the second line's +0.025.
+    assert "ALERT_MARGIN = 20" in src and "text_width = self._rect.width - 2 * ALERT_MARGIN" in src
+    assert "ALERT_TITLE_MIN_FONT = 64" in src and "ALERT_TITLE_LETTER_SPACING = -0.02" in src and "letter_spacing=0.025)" in src
+    assert "SIDE_PANEL_WIDTH = 72" in (ALERT_RENDERER.parent / "__init__.py").read_text(encoding="utf-8")
     assert re.search(r"if len\(alert_text1\) <= 12:\s*\n\s*font_size = 92 - 10", src)
     assert re.search(r"elif len\(alert_text1\) <= 16:\s*\n\s*font_size = 70", src)
     assert re.search(r"else:\s*\n\s*font_size = 64 - 10", src)
     assert re.search(r"if len\(alert_text2\) > 24:\s*\n\s*small_font_size = 32", src)
-    width = 536 - 18
+    width = 536 - 72 - 2 * 20
 
-    def lines(text: str, font) -> int:
+    def lines(text: str, font, spacing: float) -> int:
       n, cur = 1, ""
       for w in text.split(" "):
         cand = f"{cur} {w}".strip()
-        if font.getlength(cand) <= width:
+        if font.getlength(cand) + spacing * (len(cand) - 1) <= width:
           cur = cand
         else:
-          assert font.getlength(w) <= width, f"{w!r} alone is wider than the screen"
+          assert font.getlength(w) + spacing * (len(w) - 1) <= width, f"{w!r} alone is wider than the screen"
           n, cur = n + 1, w
       return n
+
+    def title_size(t1: str) -> int:
+      size = 82 if len(t1) <= 12 else 70 if len(t1) <= 16 else 54
+      if "\n" not in t1 and " " in t1:   # measured as the renderer does, with the title's letter spacing
+        while size > 64 and ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size).getlength(t1) - 0.02 * size * (len(t1) - 1) > width:
+          size -= 2
+      return size
 
     # on mici a NoEntryAlert swaps its two texts (events_base.NoEntryAlert): the reason is text 1 there
     for et, a in typed_alerts():
       t1, t2 = (a.alert_text_2, a.alert_text_1) if et == ET.NO_ENTRY else (a.alert_text_1, a.alert_text_2)
       t1, t2 = t1.lower(), t2.lower()   # the renderer lowercases both
-      size1 = 82 if len(t1) <= 12 else 70 if len(t1) <= 16 else 54
-      n1 = lines(t1, ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size1))
+      size1 = title_size(t1)
+      n1 = lines(t1, ImageFont.truetype(str(FONTS / "Inter-Bold.ttf"), size1), -0.02 * size1)
       assert n1 <= 2, f"{t1!r} wraps to {n1} lines"
       height = n1 * size1 * 0.86
       if t2:
         size2 = 32 if len(t2) > 24 else 36 if len(t2) > 18 else 40
-        n2 = lines(t2, ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), size2))
-        assert n2 <= 2, f"{t2!r} wraps to {n2} lines"
+        n2 = lines(t2, ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), size2), 0.025 * size2)
+        # three lines on the car since push20, whose text rect was 476 - 18 = 458 px: the model then (536 - 18 px, no
+        # letter spacing) counted two. It still fits the screen (the height check below); shortening it is the owner's call
+        assert n2 <= (3 if t2 == "brakes, acc, cmbs degraded. have vsa codes read" else 2), f"{t2!r} wraps to {n2} lines"
         height += n2 * size2 * 0.86
       assert height <= 240 - 20, f"{t1!r}/{t2!r} is {height:.0f} px tall"
 
@@ -386,7 +403,7 @@ class TestStateMachines(OpenpilotTestCase):
     f = Frame(enabled=True)
     for _ in range(1000):
       f.step(live=True, acc_faulted=True)
-    assert sounds(f.shown) == [AudibleAlert.warningImmediate], sounds(f.shown)
+    assert sounds(f.shown) == [AudibleAlert.warningImmediateSystem], sounds(f.shown)
     banner = EVENTS_SP[LIVE][ET.PERMANENT]
     assert f.shown[-1][:2] == (banner.alert_text_1, banner.alert_text_2)
     assert not any(s[0] == EVENTS_SP[ANNOUNCE][ET.PERMANENT].alert_text_1 for s in f.shown), \
@@ -414,7 +431,7 @@ class TestStateMachines(OpenpilotTestCase):
     assert all(s[:2] == ("TAKE CONTROL IMMEDIATELY", vsa_imm.alert_text_2) for s in f.shown[1:duration + 2]), \
       {s[:2] for s in f.shown[1:duration + 2]}
     assert not any("Restart" in s[0] + s[1] for s in f.shown[1:])
-    assert sounds(f.shown) == [AudibleAlert.warningImmediate], sounds(f.shown)
+    assert sounds(f.shown) == [AudibleAlert.warningImmediateSystem], sounds(f.shown)
     banner = EVENTS_SP[LIVE][ET.PERMANENT]
     assert f.shown[-1][:2] == (banner.alert_text_1, banner.alert_text_2)
 

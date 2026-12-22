@@ -32,11 +32,19 @@ controlsMismatch (or canBusMissing), and carBusOffDisengage only names it.
 THE REFUSAL. An SP event cannot refuse openpilot (selfdrived's state machine reads `events` only), so carNotReady goes
 into `events` while a reason is set - the vsa_fault_alert.py pattern - and its "Car Not Ready" is dropped for ours.
 MADS reads both lists: the NO_ENTRY of our SP events keeps a paused MADS paused.
+
+STARTUP CRUISE (sync1207, owner decision D6). Upstream's startupCruiseCanceled ("Cruise Canceled / Cruise was on at
+startup", the disengage chime) is raised once, on selfdrived's first frame, when stock cruise is already on: openpilot
+is about to cancel it. On this car openpilot cancels nothing in stock ACC mode (the car's ACC drives, openpilot steers
+only) or while a diagnostic tool keeps the car stock, so there it stays silent (silences_startup_cruise); everywhere
+else it is upstream's. The diagnostic tool is read as for the note above, in params_thread, whose first read normally
+lands well before that first frame (selfdrived adds no events until every service is valid, or for 6 s).
 """
 from openpilot.cereal import log, custom
 from opendbc.car import structs
 from opendbc.car.honda.values import HONDA_ELESYS
 from openpilot.common.realtime import DT_CTRL
+from openpilot.sunnypilot.selfdrive.car.honda_stock_acc import stock_acc_active
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP, ET
 
 EventName = log.OnroadEvent.EventName
@@ -80,6 +88,10 @@ class CarStockAlert:
     if self.armed:
       self.diag = params.get_bool("DiagToolStock")
       self.bus_off = params.get_bool("CarBusOffStock")
+
+  def silences_startup_cruise(self, CP, CP_SP) -> bool:
+    """sync1207 D6: no startupCruiseCanceled in stock ACC mode or while a diagnostic tool keeps the car stock (above)."""
+    return self.armed and (self.diag or stock_acc_active(CP, CP_SP))
 
   def update(self, events, panda_states, mismatch_counter: int, active: bool, mads_moving: bool = False) -> list[int]:
     """One selfdrived frame, after the pandaStates loop has raised controlsMismatch. Edits `events` (the mask and the

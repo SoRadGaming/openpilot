@@ -9,7 +9,7 @@ FORK(HONDA_ACCORD_9G_AU) push20: the driver's VSA OFF switch, said calmly (owner
 carState.espDisabled (0x1A4 ESP_DISABLED, the VSA OFF lamp) raises upstream's espDisabled: SOFT_DISABLE with "TAKE CONTROL
 IMMEDIATELY / Electronic Stability Control Disabled", the looped warningSoft, VisualAlert.steerRequired (which the
 EPS-LKAS board turns into the dash's Steering Required lamp and a chime, through 0x500 STEERING_REQUIRED), the red
-warningImmediate for the last half second, then NO_ENTRY. On route 191 the driver pressed VSA OFF at a red light with
+warningImmediateSystem for the last half second, then NO_ENTRY. On route 191 the driver pressed VSA OFF at a red light with
 only MADS engaged and got all of it, then two refuse sounds trying to turn lane keeping back on.
 
 ONLY THE CONFIRMED SWITCH. opendbc's vsa_switch.py sets carStateSP.vsaOffSwitch only when ESP_DISABLED rose while the
