@@ -34,7 +34,7 @@ class LatControl(ABC):
     self.linbus_gateway_present = False
     self.linbus_gateway_actuating = False
     self._linbus_was_actuating = False
-    # the gateway-caused hold specifically, echoed back to the board as an acknowledgement
+    # the gateway-caused hold specifically, echoed back to the board as an acknowledgment
     self.integrator_frozen = False
 
   def set_linbus_gateway(self, present: bool, actuating: bool) -> None:
@@ -74,6 +74,15 @@ class LatControl(ABC):
         pid.i = float(np.clip(pid.i, -LINBUS_I_CARRY_MAX, LINBUS_I_CARRY_MAX))
       elif not actuating:
         pid.i = float(pid.i * np.exp(-self.dt / LINBUS_I_HOLD_TAU))
+    # sync1223: with NNLC or the lateral-jerk controller on, the extension steers with a PID of its own (openpilot 1.0;
+    # it used to share self.pid), so its trim gets the same bounds. It works in torque, hence the conversion.
+    ext = getattr(self, "extension", None)
+    if ext is not None:
+      if actuating and not self._linbus_was_actuating:
+        lim = LINBUS_I_CARRY_MAX / max(float(ext.torque_params.latAccelFactor), 0.1)
+        ext._pid.i = float(np.clip(ext._pid.i, -lim, lim))
+      elif not actuating:
+        ext._pid.i = float(ext._pid.i * np.exp(-self.dt / LINBUS_I_HOLD_TAU))
     self._linbus_was_actuating = actuating
     self.integrator_frozen = not actuating
     return self.integrator_frozen
