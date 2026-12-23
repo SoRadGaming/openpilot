@@ -6,7 +6,7 @@ What this sync brought, what it does on this car, what was kept, and what the ow
 | | sunnypilot | opendbc |
 |---|---|---|
 | fork before | push20 `5371ef622` | push20 `34841713` |
-| upstream merged | `4dcf9b00f` first, then `fa0c401a4` (openpilot 1.0) | `c9f9841e` first, then `4cae2ae0` |
+| upstream merged | `4dcf9b00f` first, then `fa0c401a4` (openpilot 1.0), then `3f96baee4` (two commits that change nothing on this car) | `c9f9841e` first, then `4cae2ae0` |
 | merge commits | `0675a3c4a`, `d2672eb85` | `d356eeab`, `fd551e97` |
 | branch | `sync1207-merge` | `sync1207-merge` |
 

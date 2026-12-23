@@ -114,13 +114,13 @@ clean since. The mirror does not wait on that job.
 
 | | sunnypilot | opendbc |
 |---|---|---|
-| branch | `sync1207-merge` on push20 `5371ef622`. Not landed: it waits for the owner's port in opendbc. | `sync1207-merge` on push20 `34841713` |
-| upstream = fork point | **`fa0c401a4`** (openpilot 1.0) | **`4cae2ae0`**, which that sunnypilot pins |
-| upstream commits merged since `a5f44653d` / `f95f996f` | 654 | 290 |
+| branch | `master`, merged on `sync1207-merge` from push20 `5371ef622` | `sp-master`, merged on `sync1207-merge` from push20 `34841713` |
+| upstream = fork point | **`3f96baee4`** (openpilot 1.0 and two commits) | **`4cae2ae0`**, which that sunnypilot pins |
+| upstream commits merged since `a5f44653d` / `f95f996f` | 656 | 290 |
 | files the fork changes | 307, 282 of them under `openpilot/` | 61 |
 | submodules | panda `bb6cef0d`, tinygrad `8ece4637`, both upstream's pins | - |
 
-The conflicts and how each was decided are in the bodies of the four merge commits: `git log -1 0675a3c4a`, `d2672eb85`, and in
+The conflicts and how each was decided are in the bodies of the four large merge commits: `git log -1 0675a3c4a`, `d2672eb85`, and in
 opendbc `d356eeab`, `fd551e97`.
 
 ### The state after the 2026-09 sync
