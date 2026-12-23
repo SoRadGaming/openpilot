@@ -411,7 +411,7 @@ drive that decoded a `0x707`. Later comments (card.py `log_flash_trace`, and
 disagree. The same commit moved the write from the 100 Hz loop to `params_thread`, which has
 no `try`/`except` around `write_board_firmware()`. A `TypeError` there today would not kill
 card's control loop. It would end `params_thread` silently, and with it the refresh of
-`IsMetric`, `ExperimentalMode`, `DynamicExperimentalControl`, the custom set-speed params and
+`IsMetric`, the custom set-speed params and
 the board writes, for the rest of that card process.
 
 `EpsLkasFlashState` can take these values:

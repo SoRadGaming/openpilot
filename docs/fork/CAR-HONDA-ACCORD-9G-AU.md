@@ -82,7 +82,7 @@ Signal positions are written `start:length` below, which is the DBC `start|lengt
 | `opendbc/sunnypilot/car/honda/values_ext.py` | M (2026-10-04) | `HondaFlagsSP.ELESYS_STOCK_ACC` = 8 (15) | - |
 | `opendbc/sunnypilot/car/interfaces.py` | M (2026-10-04) | `_initialize_honda()`, the stock ACC mode's one writer (15.2) | - |
 | `opendbc/safety/tests/libsafety/safety.c`, `opendbc/safety/tests/libsafety/libsafety_py.py` | M (2026-10-04) | the test getter `get_honda_elesys_stock_acc()` (15.7) | - |
-| `opendbc/safety/sunnypilot/mads.h`, `opendbc/safety/tests/mads_common.py` | M (2026-10-04) | none: upstream files, every MADS car (8.5) | UF (`FORK(UPSTREAM-FIX)`): a lateral grant zeroes `heartbeat_engaged_mads_mismatches`; the regrant and heartbeat-traffic tests, inherited by every MADS safety class |
+| `opendbc/safety/sunnypilot/mads.h`, `opendbc/safety/tests/mads_common.py` | M (2026-10-04) | none: upstream files, every MADS car (8.5) | UF (`FORK(UPSTREAM-FIX)`): a lateral grant zeroes `heartbeat_engaged_mads_mismatches` (since 2026-12 upstream's reset on the lateral request does it instead, #562); the regrant and heartbeat-traffic tests, inherited by every MADS safety class |
 | `opendbc/sunnypilot/car/honda/test_dynamic_tuning.py` | A | all | - |
 | `opendbc/sunnypilot/car/honda/test_elesys_gas.py` | A (2026-10) | all (9.2) | - |
 | `opendbc/sunnypilot/car/honda/test_elesys_stop.py` | A (2026-10) | all (7.8) | - |
@@ -233,7 +233,7 @@ Cars without a bundle are unchanged. On this car nothing FW-derived is used, so 
 
 | identifier | value | where |
 |---|---|---|
-| `HondaFlags.ELESYS` | `1024`, the slot upstream marked `1024 is available` | `values.py` |
+| `HondaFlags.ELESYS` | `8192` (`1024` until 2026-12; upstream gave that one to `HAS_BSM`) | `values.py` |
 | `HONDA_ELESYS` | `frozenset(c for c in CAR if c.config.flags & HondaFlags.ELESYS)`, in upstream's style since the 2026-09 merge (it was `CAR.with_flags(HondaFlags.ELESYS)`) | `values.py`, after `HONDA_BOSCH_CANFD` |
 | `HondaSafetyFlags.ELESYS_SCM_STANDDOWN` | `32` | `values.py`; mirrored as `HONDA_PARAM_ELESYS_SCM_STANDDOWN = 32` in `honda.h` |
 

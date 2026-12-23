@@ -377,7 +377,7 @@ owner's 20 routes it now raises the plan 31 s in 290 engaged minutes (66 s befor
 long steady queues at 9-17 km/h and does nothing at a crawl, in stop-and-go or while traffic pulls away. This residue
 is the closer gap itself and is the owner's call (the switch); the numbers are in
 [../CHANGELOG_SERIAL_STEERING.md](../CHANGELOG_SERIAL_STEERING.md).
-**The switch:** `CloseFollow` (BOOL, PERSISTENT | BACKUP, **default on**; comma 4 Settings > Toggles 'close follow',
+**The switch:** `CloseFollow` (BOOL, PERSISTENT | BACKUP, **default on**; comma 4 Settings > driving 'close follow',
 since push14 'close follow at 1 bar', shown on this car with openpilot longitudinal only, and sunnylink Vehicle > Honda
 'Close Follow'): on, live - since push14 only at the dash's 1 bar (below); off, shadow - computed and logged, the plan
 untouched. It replaced push13's `CloseFollowMode` (0/1/2, never set by any UI),
@@ -909,7 +909,7 @@ Five of them arrived after the 2026-09 sync, with the 2026-10 work: `elesys_gas.
 | A | `opendbc/car/honda/tests/test_elesys_pump_brake_flags.py` | C | Batch 3 (2026-10-05): the pump and brake-law flags from `_initialize_honda()` (64 and 32 since 2026-10-06) - the contract values, both off byte-identical to no hook (missing, `"0"`, 0, `False`, `None`, `b"0"`), each setting only its own bit, the retired `HondaElesysPumpV6` and flag 16 never read or set, never in stock ACC mode or without openpilot longitudinal, never on another Honda (7 tests). | - | new |
 | A | `opendbc/car/honda/tests/test_elesys_stock_acc.py` | C | Stock ACC mode: toggle-off CarParams/CarParamsSP and sends identical to no hook, the stock values (68), CarController over 1200 frames sends only `0x0E4` and `0x500`, `accFaulted`; since the merge with batch 2 (2026-10-05) `TestStockAccBesideBatch2`: with the dynamic tuner's toggle on, stock ACC mode builds no tuner and no shadow learners and still sends only `0x0E4` and `0x500` (17 tests). | - | new |
 | A | `opendbc/car/honda/tests/test_elesys_radar.py` | C | 2026-10-09: the radar's `REL_SPEED` scale on logged frames of route 113 - the signal on all 13 track messages, a raw value, a stationary object through the real `RadarInterface` reading -vEgo with its `dRel` changing at `vRel`, a B-group track's range rate (4 tests; all four fail on the old 1/128 DBC). | - | new |
-| M | `opendbc/car/honda/values.py` | C | `HondaSafetyFlags.ELESYS_SCM_STANDDOWN`=32, `HondaFlags.ELESYS`=1024, `CAR.HONDA_ACCORD_9G_AU`, `HONDA_ELESYS` (a frozenset), `STEER_THRESHOLD` 600, `non_essential_ecus`. Since 2026-10-04 `HondaSafetyFlags.ELESYS_STOCK_ACC`=64. | 0 | CONFLICT |
+| M | `opendbc/car/honda/values.py` | C | `HondaSafetyFlags.ELESYS_SCM_STANDDOWN`=32, `HondaFlags.ELESYS`=8192 (1024 until 2026-12), `CAR.HONDA_ACCORD_9G_AU`, `HONDA_ELESYS` (a frozenset), `STEER_THRESHOLD` 600, `non_essential_ecus`. Since 2026-10-04 `HondaSafetyFlags.ELESYS_STOCK_ACC`=64. | 0 | CONFLICT |
 | M | `opendbc/car/structs.py` | A+B+C | `CarControlSP.LateralControl`, `CarStateSP.driverTorqueStale`, `CarStateSP.LinbusGateway` (control fields and `fw*` fields; since 2026-10-06 `grantSeq`, since 2026-10-12 `blinkerCapped`, B), `CarControlSP.LateralControl.steerSaturated` (B, 2026-10-12); since 2026-10-03 `CarStateSP.vsaFault` and `vsaStoredFault` (C). BLR (branch `blr`): `CarStateSP.brakeLampRelay` / `BrakeLampRelay`, the capnp struct's twin. | 0 | auto |
 | M | `opendbc/car/tests/routes.py` | C | `CarTestRoute("<device id>/00000019--dd0700eac9", HONDA_ACCORD_9G_AU)`. | 0 | auto |
 | M | `opendbc/car/torque_data/override.toml` | C | `"HONDA_ACCORD_9G_AU" = [1.25, 1.25, 0.18]`, the car's own torqued prior, with a `FORK(HONDA_ACCORD_9G_AU)` comment (2026-10; 1.1 until 2026-10-03, learnable window 0.875-1.625 from the prior, which sunnypilot's `torque_floor.py` narrows to 1.10-1.625 since round 8). **Any change of the board's authority or full scale must change it.** | 0 | new |
@@ -930,7 +930,7 @@ Five of them arrived after the 2026-09 sync, with the 2026-10 work: `elesys_gas.
 | M | `opendbc/safety/tests/libsafety/libsafety_py.py` | C | Declares `get_honda_elesys_stock_acc()` (2026-10-04, stock ACC mode). | 0 | new |
 | M | `opendbc/safety/tests/libsafety/safety.c` | C | `get_honda_elesys_stock_acc()`, the test getter for the stock ACC flag, which has no other observable effect after a Bosch init (2026-10-04). | 0 | new |
 | M | `opendbc/safety/tests/test_honda.py` | C+UF | `TestHondaElesysScmStanddownSafety`, `TestHondaElesysStanddownGasInterceptorSafety`. Since 2026-10-04 `TestHondaElesysStockAccSafety` (param 68: TX list, forward-all, interceptor ignored, engagement, flag reset, the relay check on the radar's frames with `honda_elesys_wire()` open and closed) and `TestHondaElesysStockAccStanddownConflictSafety` (4\|32\|64: transmit nothing, forward everything, the same relay check). Since 2026-10-04 (UF, `FORK(UPSTREAM-FIX)`) `test_route_114_lkas_regrant_survives_the_next_heartbeat_tick` with route 114's 50 real `0x1A6` frames, since 2026-10-05 in the mixin `HondaElesysRoute114Regrant`, so it runs under the stand-down (36) and stock ACC mode (68). | 0 | clean |
-| M | `opendbc/safety/sunnypilot/mads.h` | UF | `m_update_control_state()`: the lateral grant zeroes `heartbeat_engaged_mads_mismatches` (2026-10-04, `FORK(UPSTREAM-FIX)`), as upstream's `safety.h` does for the longitudinal count; a grant inside the tick interval after a heartbeat exit was revoked by the stale count (route 114, `controlsMismatchLateral`). Every MADS car; needs a panda flash. Offer upstream. | 0 | new (2026-10-04) |
+| M | `opendbc/safety/sunnypilot/mads.h` | UF | `m_update_control_state()`: the lateral grant zeroes `heartbeat_engaged_mads_mismatches` (2026-10-04, `FORK(UPSTREAM-FIX)`), as upstream's `safety.h` does for the longitudinal count; a grant inside the tick interval after a heartbeat exit was revoked by the stale count (route 114, `controlsMismatchLateral`). Every MADS car; needs a panda flash. **Since the 2026-12 sync upstream's own reset (sunnypilot opendbc #562, on the lateral request) replaced this line**; the regrant tests stay. | 0 | new (2026-10-04) |
 | M | `opendbc/safety/tests/mads_common.py` | UF | `test_heartbeat_engaged_mads_regrant_is_not_revoked_by_a_stale_count`, `..._still_exits_on_three_fresh_mismatches`, and `test_heartbeat_engaged_mads_exits_with_can_traffic_between_ticks` / `..._regrant_exits_with_can_traffic_between_ticks` (a second of CAN before each 1 Hz tick: a reset on every received frame would switch the exit off) (2026-10-04, `FORK(UPSTREAM-FIX)`), inherited by every MADS safety test class. | 0 | new (2026-10-04) |
 | M | `opendbc/sunnypilot/car/car_list.json` | C | `"Honda Accord 2013-15"` → `HONDA_ACCORD_9G_AU`. | 0 | auto |
 | M | `opendbc/sunnypilot/car/honda/carstate_ext.py` | A+B+C | A: `_update_linbus_firmware`. B: `_update_linbus_gateway` (since 2026-10-12 also `blinkerCapped`), `_update_linbus_grant` (since 2026-10-06 also `grantSeq`, one step per `0x70B` frame that arrived: `_linbus_grant_seq`), `_update_driver_torque_validity`, `_eps_lin_driver_torque_valid`. C: `fuelGauge`; since 2026-10-03 `_update_vsa_fault()` (never raises; reads `VSA_STATUS` and `VEHICLE_DYNAMICS`); since 2026-10-04 `self.pcm_pedal_gas` (0x17C `PEDAL_GAS` on Elesys, nan elsewhere; not a `CarState` field), the shadow launch learner's pedal confirmation. BLR (branch `blr`): `_update_blr(ret_sp, cp)` (never handed `ret`, never raises; status and analog valid while < 1 s old, identity latched on first sight), `BLR_FAULT_SIGNALS`, `BLR_LATCH_REASONS`. | 0 | auto |
@@ -1115,7 +1115,7 @@ hook or page reads is missing from this file, which is how `IsOnroad` would have
 
 | identifier | fork value | upstream at `f95f996f` |
 |---|---|---|
-| `HondaFlags.ELESYS` | 1024 | the slot upstream marked "1024 is available"; free |
+| `HondaFlags.ELESYS` | 8192 | 1024 until 2026-12; upstream gave 1024 to `HAS_BSM` |
 | `HondaSafetyFlags.ELESYS_SCM_STANDDOWN` | 32 | highest upstream is `BOSCH_CANFD` = 16; free |
 | `HONDA_PARAM_ELESYS_SCM_STANDDOWN` (`honda.h`) | 32 | Nidec params 4 / SP 1, 2; Bosch 1, 2, 8, 16; free |
 | `HondaSafetyFlags.ELESYS_STOCK_ACC` / `HONDA_PARAM_ELESYS_STOCK_ACC` (`honda.h`) | 64 (2026-10-04) | free; 32 and 64 together are never sent and the panda reads them as forward-all, transmit-none |
@@ -1701,7 +1701,7 @@ First drive:
     after a hard one (`leadHardBrake`) - a short time to collision (`closing`), a downhill (`downhill`), a warning, a
     cut-in or your pedals. The bend ease and the lead brake are shadow: `customReserved11` (10 Hz) and
     `customReserved13` (on the frames that matter and 1 Hz) with `mode` 1, one `bendease` line per bend and one
-    `leadbrake` line per episode. Radar dots stay off until switched on (comma 4 Settings > toggles, or sunnylink).
+    `leadbrake` line per episode. Radar dots stay off until switched on (comma 4 Settings > driving, or sunnylink).
     'camera (map)' shows only once the weekly NSW Action carries the camera layer
     ([NSW-SPEED-ZONES.md](NSW-SPEED-ZONES.md)); until then `customReserved12` says `cameras` 0.
     **brake320** ([CAR-HONDA-ACCORD-9G-AU.md](CAR-HONDA-ACCORD-9G-AU.md) 7.13): `pandaStates.safetyParam` 164; pandad's
@@ -1721,7 +1721,8 @@ Opendbc `sp-master` should already be pushed from Step 1 (confirm with `git ls-r
 sunnypilot `master` to the merge branch and push it with `GIT_LFS_SKIP_PUSH=1`. The car does not see master directly
 ([How the car gets updates](#how-the-car-gets-updates)). A sync changes `.github/workflows/`, so expect the mirror to
 hold it and push it to `SoRadGaming/openpilot` `sunnypilot` by hand with the commands from the run summary, unless a
-`MIRROR_TOKEN` is set. Before landing, also push a `pre-<date>` snapshot of the old master to this repo; the mirror
+`MIRROR_TOKEN` is set. While GitHub Actions do not run on `SoRadGaming/sunnypilot`, the mirror delivers nothing: push the same
+commit to both repos by hand, one right after the other. Before landing, also push a `pre-<date>` snapshot of the old master to this repo; the mirror
 publishes it as a rollback on the device. Only call it a rollback if the merged `updated.py` can install it: when the
 merge moves `agnos.json` or changes the tree's layout, it cannot (that is why `pre-upstream-2026-09` was deleted on
 2026-10-01, see [How the car gets updates](#how-the-car-gets-updates)); keep it as a tag instead. When the merge only

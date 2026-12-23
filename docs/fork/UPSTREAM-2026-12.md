@@ -10,7 +10,7 @@ What this sync brought, what it does on this car, what was kept, and what the ow
 | merge commits | `0675a3c4a`, `d2672eb85` | `d356eeab`, `fd551e97` |
 | branch | `sync1207-merge` | `sync1207-merge` |
 
-**State.** Merged, adapted and replayed on a PC. Not pushed, not installed, not driven. The panda firmware builds since the
+**State.** Merged, adapted and replayed on a PC. Pushed on 2026-12-23. Not installed and not driven yet. The panda firmware builds since the
 owner's own three lines got upstream's new name ([The owner's port](#the-owners-port)).
 
 ## Changelog for the driver
@@ -31,6 +31,10 @@ owner's own three lines got upstream's new name ([The owner's port](#the-owners-
 * Holding the distance button steps one bar, like a press. Before, a hold switched Experimental mode.
 * A lane change needs a push on the wheel that starts after openpilot is engaged.
 * If the comma restarts while the car's own cruise is on, it chimes and says so. Not in your stock ACC mode.
+* Settings: "toggles" is called "driving" now, and close follow and the radar dots are in it. Metric units and the two
+  recording switches moved to the device page. "initial max speed" is a button of its own.
+* A sleep warning also lights the dash's Steering Required lamp and chimes.
+* The turn arrow over the wheel during a blocked lane change is gone.
 
 **The same as push20 (checked by replay)**
 
@@ -44,16 +48,24 @@ owner's own three lines got upstream's new name ([The owner's port](#the-owners-
 
 ## Before the first drive
 
-Parked, on Wi-Fi, with the charger on or the engine running. Allow an hour.
+**Parked, ignition off, on home Wi-Fi, battery charger on if you have one.** The updater stops while the car is on, so do not
+start the engine to help it. Allow an hour or more, and do not drive between the download and the install: that throws the
+download away, and the software page can then say "up to date" while the old version is still running. If that happens, leave
+it parked on Wi-Fi and do not tap "check".
 
-1. The update downloads about 940 MB of files and a 482 MB system image, installs AGNOS 20.8-sunnypilot.1 and reboots once.
-   If it reboots over and over, or comes back on the old version, stop there and say so.
-2. The panda is reflashed at the first start with the ignition on.
+1. The comma finds the update by itself (it looks every 90 minutes while parked) and downloads **about 3 GB**: 1.6 GB of code
+   history, 940 MB of files and 500 MB of AGNOS 20.8-sunnypilot.1. Not on a phone hotspot. The code step can show no
+   progress for a long time. A finished update installs at the next restart, without asking.
+2. Install it from the software page. It reboots, builds, and reflashes the panda by itself, ignition on or off. Keep it
+   powered until it is done. If it reboots over and over, or comes back on the old version, stop there and say so.
 3. Finish the training guide. openpilot does not go onroad before that.
-4. Settings, models: pick WMI V12 again, wait for the download, then for the warm-up. The red card goes when it is done.
-5. Settings: the initial cruise speed should read 105 km/h by itself. If it reads 40, set it.
+4. Settings, models: pick WMI V12 again and wait for the download. The red card goes when the download is done; leave it
+   parked a few more minutes after that. **Leave "blendful (alpha)" on that page off**: it changes how the car steers. The
+   same for "navigation (alpha)" on the developer page.
+5. Start the car once. Then Settings, driving, "initial max speed" reads 105. Before that first start it reads 40; setting it
+   to 105 by hand is fine too.
 6. Look at the screen: the right-hand column in its place, no text over it.
-7. Settings, gateway: the board page shows the board as up to date.
+7. Settings, gateway: the board page shows the board as up to date. Neither board gets new firmware with this update.
 
 ## The first drive
 
@@ -89,6 +101,11 @@ What to read in the route afterwards:
 push20 is sunnypilot `5371ef622` with opendbc `348417139`. It is a **git ref, not a button on the comma**: its tree wants
 AGNOS 19.7, so installing it is an OS downgrade, and nobody has tried one on this device. If a `pre-*` branch is offered in
 the picker, try it parked first.
+
+**Never uninstall and reinstall push20 on the new AGNOS.** It stays on the comma logo for good: push20's bundled updater
+crashes there (sunnypilot issue 2199). Go back only from a running openpilot 1.0, through the updater or the branch picker. If
+it is stuck anyway, tap the screen repeatedly while it boots, reset, and install the current branch; settings and drives on
+the device are lost. A rollback branch has to be push20 plus the newer `openpilot/common/hardware/comma/updater`.
 
 After going back, turn Experimental mode on again and pick WMI V12 again: openpilot 1.0 deletes the `ExperimentalMode` and
 `DynamicExperimentalControl` settings and the old model bundle.
@@ -233,4 +250,7 @@ real panel, CPU load on core 6, and the real car's closed loop: the gap behind a
 * Whether to try upstream's model-and-radar lead on this car later. It is one condition in the planner (`mpc_radar_only`). It
   braked gentler in some firm stops, and nobody has seen what the new driving model predicts for the car ahead.
 * sunnylink's text for the personalities describes upstream's gaps, not this car's.
+* "locationd Temporary Error" that stays on: after a sensor fault longer than about a second, openpilot can refuse to engage
+  for many minutes, as push20 could. Never seen on this car. Stop, switch the ignition off and on, and send the route. The
+  fix is upstream's open commaai/openpilot pull request 39732 (two lines).
 * From before the sync: the late red-light stop ([RED-LIGHT-STOPS-2026-11.md](RED-LIGHT-STOPS-2026-11.md)).
