@@ -25,8 +25,8 @@ from this tree yet: three lines of the owner's own code need upstream's new name
   openpilot for that drive.
 * A new driving model, Scarab, is the default. Your WMI V12 has to be downloaded again in its new version; until then the
   car drives on Scarab and a red card says so.
-* The planner now uses the model's guess of what the car ahead will do, together with the radar. In the replays it usually
-  brakes as push20 did. Now and then it was sooner, and now and then gentler, by up to half a metre per second squared.
+* With no car ahead, it may slow to a lower set speed a little later and more gently, and in one tight corner it held the
+  slow-down 2 s longer. The small boost after you press the gas (0.2 m/s² at most) is gone.
 * Experimental mode is gone as a switch. openpilot always decides the speed itself now, which is how this car was already set.
 * Holding the distance button steps one bar, like a press. Before, a hold switched Experimental mode.
 * A lane change needs a push on the wheel that starts after openpilot is engaged.
@@ -35,6 +35,9 @@ from this tree yet: three lines of the owner's own code need upstream's new name
 **The same as push20 (checked by replay)**
 
 * Every message sent to the car, given the same plan: the brake, the pedal, the steering and the radar's stand-down.
+* Following a car. It brakes for the car ahead from the radar, and from the camera where the radar has nothing, as early and
+  as hard as push20. openpilot 1.0 also mixes in the driving model's guess of what that car will do next. You chose radar
+  only for now, so that part is off on this car.
 * Red lights and stops, including the late stop you know about. That is still to be fixed, after this sync.
 * The V0 steering controller, bar 4 at 1.75 s, close follow at 1 bar, the road-edge block on lane changes, the VSA OFF
   behavior, CMBS, stock ACC mode, the 105 km/h set speed when you engage, the NSW speed zones.
@@ -59,8 +62,8 @@ Short and in daylight, on a road you know. Then send the route.
 1. Startup: no "Communication Issue", no fault on the dash, ACC and CMBS lamps out.
 2. Engage below 105 km/h: MAX shows 105 (or the speed limit, as today).
 3. Hold a lane on a road you know well. The steering should feel like push20.
-4. Follow a car at bars 2, 3 and 4, then at 1. This is the part that changed: watch how early it brakes for a car that slows,
-   and be ready to brake.
+4. Follow a car at bars 2, 3 and 4, then at 1. It should feel like push20, because upstream's new guess about the car ahead is
+   off. The replays cannot show the real gap, so watch how early it brakes for a car that slows, and be ready to brake.
 5. One queue stop, and one red light with nobody ahead. Expect push20's late stop. Brake if it is later than that.
 6. On a clear road, lower the set speed by 10: it should slow gently. In the replays this was a little weaker than push20.
 7. One lane change: signal, then push.
@@ -111,7 +114,8 @@ write `panda_h7.bin.signed`), and sunnypilot's `test_pandad*`. In a copy without
 
 ## Decisions
 
-The first column is the number in the sync's plan. All are the plan's defaults; the owner can still change any of them.
+The first column is the number in the sync's plan. The numbered ones are the plan's defaults; the owner can still change any
+of them. The radar-only lead is the owner's own choice (2026-12-23).
 
 | # | what | on this car | other cars |
 |---|---|---|---|
@@ -131,6 +135,7 @@ The first column is the number in the sync's plan. All are the plan's defaults; 
 | D16 | `master` in the branch picker (another project on the mirror) | hidden | hidden |
 | D17 | push20 | a git ref only | - |
 | D18 | Upstream's process replay | not run | - |
+| - | **Radar-only lead.** Upstream's MPC mixes the model's predicted lead accel into the radar's lead (#39445, #39525). | **Off for now.** The MPC gets radarState's leads alone, as in push20: `mpc_radar_only` in `longitudinal_planner.py`, which also covers close follow's MPC and the lead brake's comparison. `test_radar_only_lead_elesys.py` pins it. Dropping that one condition brings upstream's back. | upstream |
 | - | StopHold (sunnypilot #2178): a stop is held 0.1 s past its release | bypassed (`NoStopHold` in the sunnypilot `longitudinal_planner.py`), so stops stay push20's. `test_stop_hold_elesys.py` pins both sides. Reconsider it with the red-light work. | upstream |
 | - | Initial cruise speed, 40 km/h upstream | 105, as push20 had with Experimental mode on. Written once, over upstream's default only (`initial_cruise.py`, `ElesysInitialCruiseKept`). | upstream |
 
@@ -138,24 +143,42 @@ The first column is the number in the sync's plan. All are the plan's defaults; 
 
 ### Longitudinal
 
-Five upstream changes move the plan. With all five put back inside plannerd, 44 of 45 replays gave push20's `aTarget` on
-every frame (the 45th from the moment the driver held the distance button, which switched Experimental mode in push20), so
-nothing else moved it, fork code included.
+Five upstream changes move the plan. On this car one of them, the model's guess about the car ahead, is off (Decisions,
+"Radar-only lead"), and four stay. With those four put back inside plannerd, 70 of 72 replays gave push20's `aTarget` and
+`shouldStop` on every frame. One of the other two is off by 1.5e-8 m/s² on 3 frames (rounding). The other is push20's until the
+driver held the distance button, which switched Experimental mode in push20. So nothing else moves the plan, fork code
+included.
 
-| change | upstream | effect in the replays |
+| change | upstream | effect on this car, in the replays |
 |---|---|---|
-| The MPC takes the model's lead trajectory with the radar's lead | #39445, #39525 | the largest behind a lead: up to 0.52 m/s² softer and 0.45 harder while engaged, also in firm braking (-1.86 became -1.44 once). Of 24,823 engaged lead-limited frames in the gate set, 1,232 were more than 0.1 softer and 504 more than 0.1 harder. |
+| The MPC mixes the model's predicted lead accel into the radar's lead | #39445, #39525 | **none, it is off here.** Every other car has it. |
 | Cruise accel from the planner's own predicted speed | #39589 | a weaker or later slow-down to a lower set speed: -0.26 for -0.50 m/s² in one case. In one tight corner at 14 km/h it kept the curve slow-down on for 2 s longer: -0.4 where push20 already asked for +1.4. |
-| The gas-override boost is gone | #39306 | up to 0.1 m/s² less for a moment after a gas press |
+| The gas-override boost is gone | #39306 | up to 0.2 m/s² less than push20 while its boost was on |
 | `hasLead` counts the second lead | #39525 | the lead car on the dash in 130 more or fewer of 158,280 `0x30C` frames |
-| Solver limit 10 to 20 iterations | - | up to 0.017 m/s², rarely |
+| Solver limit 10 to 20 iterations | - | engaged: at most 0.004 m/s². Not engaged: single frames up to 0.85 harder, where push20's solver stopped early. Measured on 12 drives. |
 
-A stopped car seen at long range by the fork's radar guard is fused in the same way when the model sees it too.
-A held lead publishes `modelProb` 0, so it is never fused.
+**Behind a car.** Engaged, with the car ahead setting the speed, each drive counted once: 47,214 frames. 289 are more than
+0.1 m/s² softer than push20 and 235 more than 0.1 harder. 311 of those 524 come after that held button, with another following
+distance; the rest are the cruise change and the missing boost. With the fusion on it was 2,047 softer and 1,007 harder. The
+fusion itself made up to 0.52 and 0.45 of it: a firm brake of -1.86 became -1.44, and one queue stop was asked for 0.10 s late.
+Both are push20's again.
+
+**What radar only means.** No MPC of the plan sees the model's lead predictions: not its own, not close follow's, not the
+lead brake's comparison. The camera's lead still does what it did in push20: radard picks the radar track with it and publishes
+a lead only the camera sees, and the lead brake, close follow and the stop gap read it as evidence. A stopped car that the
+fork's radar guard takes at long range is followed at the radar's speed. If the fusion is ever switched on, that lead would be
+fused; a held lead would not, because it publishes `modelProb` 0.
+
+**The lead is handled as in push20, but not every number is the same.** On made-up drives, engaged, the new solver limit moved
+17 of 8,640 frames by more than 0.02 m/s², once by 1.3 (harder), where a lead vanished and came back.
+
+On the comma 4 the lead marks come from the camera while the model is what limits the plan, and from radarState otherwise
+(upstream's new drawing code). A car only the radar sees then has no mark for that time. It is display only.
 
 With Smart Cruise Control Vision **off**, upstream's own curve slow-down takes over. It is on in this car, so nothing changes.
 
-**The replays used the old model's outputs.** Where Scarab, or the new version of WMI V12, wants to stop or slow is not known.
+**The replays used the old model's outputs.** Where Scarab, or the new version of WMI V12, wants to stop or slow is not known,
+nor which leads it reports to radard.
 
 ### Panda and safety
 
@@ -189,26 +212,28 @@ fails on the venv's size, on upstream's own tree too.
 
 ## Evidence
 
-All on a PC, against push20, on the owner's logged drives. The card replay, 36 of the four-process runs, the collection, the
-NSW replay and lint ran on the final code. The rest ran on `fdd4a89c0`, before the last small fixes, none of which is in opendbc.
+All on a PC, against push20, on the owner's logged drives. The four-process runs, the stops, the collection and the simulated
+following ran on the final code, `6a63ca2a7`. The card replay and the NSW replay ran on `26a766592`, just before the radar-only
+lead; neither runs the planner. Lint ran there too, and again on the files changed since. The rest ran on `fdd4a89c0`, before the
+last small fixes, none of which is in opendbc.
 
 | check | result |
 |---|---|
 | card replay, 13 runs | every frame sent is byte-identical, at the same time: 51,400 stand-down frames on two of the drives, 493,144 `0x1FA` on all. `carState` identical too. |
-| four-process replay (plan, controls, card, selfdrived), 72 runs | every plan difference comes from the five changes above, except where a held distance button switched Experimental mode in push20. With them put back, the close follow, VSA OFF, MADS and stop log lines match too. |
-| the whole test collection | 4,137 passed, 56 skipped, 1 failed: it hashes the model file, which is an LFS pointer here. The hash from the pointer is right. |
-| stops | 163 rows (some drives count three times), 154 as push20. Two with nothing ahead differ by at most 0.005 m/s² on one frame. Seven behind a car differ through the fused lead, by at most 0.10 s in when the stop is asked for. |
+| four-process replay (plan, controls, card, selfdrived), 72 runs | every plan difference comes from the four changes above, except where a held distance button switched Experimental mode in push20. With them put back, the close follow, lead brake, VSA OFF, MADS and stop log lines match too. |
+| the whole test collection | 4,144 passed, 1 failed: it hashes the model file, which is an LFS pointer here. The hash from the pointer is right. |
+| stops | 163 (some drives count three times). In all of them the stop is asked for and released on push20's frame. In the 34 with openpilot engaged, the brake request is within 0.0005 m/s² of push20's; not engaged, a few frames differ, by up to 0.47. |
+| simulated following | upstream's 245 closed-loop cases with this car's planner: none failed, the smallest gap was 2.84 m (1.54 m with the fusion on) |
 | panda safety, in the copy without the owner's lines | opendbc 14,234 tests, safety suite 12,888 with full line and branch coverage, MISRA clean, 2,165 of 2,165 mutants killed; the same verdicts as push20 on every replayed frame, but for one old route at a parameter neither tree uses for it any more |
 | NSW speed zones | the same zones on 15 of 15 drives |
 | lint | clean, but for the venv size noted above |
 
 **Not checked, because it needs the device or the car:** the panda firmware from this tree, the new model, the screen on the
-real panel, CPU load on core 6, and any closed loop: the gap behind a car, where it comes to rest, how it feels.
+real panel, CPU load on core 6, and the real car's closed loop: the gap behind a car, where it comes to rest, how it feels.
 
 **Left open**
 
-* One stopped-lead queue shows the stop 0.10 s later than push20 with the fused lead. Watch queue stops.
-* Whether to keep the model-and-radar lead on this car, or go back to the radar's alone. It brakes gentler in some of the firm
-  stops above; upstream runs it on every car. A one-condition change in the planner if the drives say so.
+* Whether to try upstream's model-and-radar lead on this car later. It is one condition in the planner (`mpc_radar_only`). It
+  braked gentler in some firm stops, and nobody has seen what the new driving model predicts for the car ahead.
 * sunnylink's text for the personalities describes upstream's gaps, not this car's.
 * From before the sync: the late red-light stop ([RED-LIGHT-STOPS-2026-11.md](RED-LIGHT-STOPS-2026-11.md)).
