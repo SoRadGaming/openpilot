@@ -10,8 +10,8 @@ What this sync brought, what it does on this car, what was kept, and what the ow
 | merge commits | `0675a3c4a`, `d2672eb85` | `d356eeab`, `fd551e97` |
 | branch | `sync1207-merge` | `sync1207-merge` |
 
-**State.** Merged, adapted and replayed on a PC. Not pushed, not installed, not driven. The panda firmware does not build
-from this tree yet: three lines of the owner's own code need upstream's new name first ([The owner's port](#the-owners-port)).
+**State.** Merged, adapted and replayed on a PC. Not pushed, not installed, not driven. The panda firmware builds since the
+owner's own three lines got upstream's new name ([The owner's port](#the-owners-port)).
 
 ## Changelog for the driver
 
@@ -96,14 +96,10 @@ After going back, turn Experimental mode on again and pick WMI V12 again: openpi
 ## The owner's port
 
 Upstream moved panda's safety globals into one struct, `safety_setup` (opendbc `c9f9841e`). The fork's variable is
-`safety_setup.honda_elesys_scm_standdown` now. The owner's own lines still use the old name and are his to change:
-
-| file | lines |
-|---|---|
-| `opendbc/safety/modes/honda.h` | 443, 474, 502 |
-
-Then, in this order: `opendbc/safety/tests/test.sh`, `python -m unittest discover` in opendbc, `scons` in sunnypilot (it must
-write `panda_h7.bin.signed`), and sunnypilot's `test_pandad*`. In a copy without those lines all of it passes.
+`safety_setup.honda_elesys_scm_standdown` now. The owner's own lines used the old name, `opendbc/safety/modes/honda.h` 443,
+474 and 502, and the owner changed them on 2026-12-23 (opendbc `ec61e56e`). Since then `scons` writes `panda_h7.bin.signed`.
+The owner's own tests for that code (`test_brake_switch_mirror.py` and the `*BrakeSwitchMirror*` classes of
+`test_honda.py`) are left to the owner, and `opendbc/safety/tests/test.sh` with them: its coverage gate needs them.
 
 ## Landing it
 
@@ -224,11 +220,12 @@ last small fixes, none of which is in opendbc.
 | the whole test collection | 4,144 passed, 1 failed: it hashes the model file, which is an LFS pointer here. The hash from the pointer is right. |
 | stops | 163 (some drives count three times). In all of them the stop is asked for and released on push20's frame. In the 34 with openpilot engaged, the brake request is within 0.0005 m/s² of push20's; not engaged, a few frames differ, by up to 0.47. |
 | simulated following | upstream's 245 closed-loop cases with this car's planner: none failed, the smallest gap was 2.84 m (1.54 m with the fusion on) |
+| panda safety, on the tree with the owner's lines (opendbc `ec61e56e`) | the panda firmware builds; 14,222 opendbc tests and sunnypilot's 730 for the panda, the car and the gateway, none failed; MISRA clean; the same verdicts as push20 on every frame of 8 replayed drives, but for the old route named below. Not run: the 288 tests of the owner's own lines |
 | panda safety, in the copy without the owner's lines | opendbc 14,234 tests, safety suite 12,888 with full line and branch coverage, MISRA clean, 2,165 of 2,165 mutants killed; the same verdicts as push20 on every replayed frame, but for one old route at a parameter neither tree uses for it any more |
 | NSW speed zones | the same zones on 15 of 15 drives |
 | lint | clean, but for the venv size noted above |
 
-**Not checked, because it needs the device or the car:** the panda firmware from this tree, the new model, the screen on the
+**Not checked, because it needs the device or the car:** the panda firmware running on a panda, the new model, the screen on the
 real panel, CPU load on core 6, and the real car's closed loop: the gap behind a car, where it comes to rest, how it feels.
 
 **Left open**
