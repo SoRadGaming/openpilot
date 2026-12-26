@@ -423,7 +423,7 @@ class TestSubscription(OpenpilotTestCase):
 class TestHook(OpenpilotTestCase):
   def test_the_hooks_are_marked(self):
     marked(MODEL_RENDERER, ("radar_dots import RadarDots", "self.radar_dots = RadarDots()", "self.radar_dots.update("))
-    marked(ROAD_VIEW, ("self._model_renderer.radar_dots.draw()",), window=0)
+    marked(ROAD_VIEW, ("self._model_renderer.radar_dots.draw(hud_draw.occupied.turn())",), window=0)
 
   def test_laid_out_after_the_path_engaged_or_not(self):
     src = MODEL_RENDERER.read_text(encoding="utf-8")
@@ -440,7 +440,7 @@ class TestHook(OpenpilotTestCase):
     src = ROAD_VIEW.read_text(encoding="utf-8")
     start = src.index("  def _render(self, rect: rl.Rectangle):", src.index("class AugmentedRoadView"))
     render = src[start:src.index("  def _switch_stream_if_needed")]
-    call = render.index("self._model_renderer.radar_dots.draw()")
+    call = render.index("self._model_renderer.radar_dots.draw(hud_draw.occupied.turn())")
     fade = render.index("rl.draw_texture_ex(self._fade_texture")
     assert render.index("self._model_renderer.render(self._content_rect)") < fade < call, "after the model and the fade"
     assert call < render.index("self._alert_renderer.render(") and call < render.index("self._hud_renderer.render("), \
@@ -523,13 +523,13 @@ def grab():
   return arr
 
 
-def frame(mr, on, bg=rl.BLACK):
+def frame(mr, on, bg=rl.BLACK, keep_off=()):
   # the model renderer lays the dots out, and here (as the road view does after its fade) they are drawn
   settings.on = on
   rl.begin_drawing()
   rl.clear_background(bg)
   mr.render(rect)
-  mr.radar_dots.draw()
+  mr.radar_dots.draw(keep_off)
   rl.end_drawing()
   return grab()
 
@@ -553,6 +553,17 @@ for d in dots:
                                    "lit": int((on[y - 8:y + 9, x - 8:x + 9].sum(axis=2) > 0).sum())}
 res["on_lit"] = int((on.sum(axis=2) > 0).sum())
 
+# a place the HUD has: the dot it would touch is left out, the others are as they were
+d2 = next(d for d in dots if d["track_id"] == 2)
+k = d2["r"] + RD.RIM
+kept = frame(mr, True, keep_off=[(d2["x"] + k - 1, d2["y"] - 5, d2["x"] + k + 2, d2["y"] + 5), (0, 0, 40, 40)])
+clear = frame(mr, True, keep_off=[(d2["x"] + k + 1, d2["y"] - 5, d2["x"] + k + 2, d2["y"] + 5)])
+box2 = (slice(int(d2["y"]) - 12, int(d2["y"]) + 13), slice(int(d2["x"]) - 12, int(d2["x"]) + 13))
+rest = (kept != on).any(axis=2)
+rest[box2] = False
+res["keep_off"] = {"dot2": int((kept[box2].sum(axis=2) > 0).sum()), "others_changed": int(rest.sum()),
+                   "clear_changed": int((clear != on).any(axis=2).sum())}
+
 # the rim (review finding 2): on black it cannot be seen, so the same dots on a light grey sky. The pixels whose centers
 # lie 0.2 px outside a dot's fill up to 0.2 px inside its rim's edge (16-gons: both stay within 2% of the radius)
 light = frame(mr, True, rl.Color(220, 220, 220, 255))
@@ -572,7 +583,7 @@ from openpilot.system.ui.lib.application import ASSETS_DIR
 rl.get_time = lambda: 100.0   # nothing animates between the frames compared
 from opendbc.car.honda.values import HONDA_ELESYS
 from opendbc.car.structs import car
-ui_state.CP = car.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])   # the side panel on the right (D8 (a))
+ui_state.CP = car.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])
 ui_state.started = True
 sm.recv_frame["selfdriveState"], sm.updated["selfdriveState"] = 5, True   # selfdrived is up: no 'waiting to start' alert
 from PIL import Image
@@ -673,6 +684,14 @@ class TestRadarDotsRender(OpenpilotTestCase):
     assert sum(px["3"]["center"]) < 60, f"the held track: hollow (its dark rim inside) {px['3']}"
     for tid in ("1", "2", "3"):
       assert 15 <= px[tid]["lit"] <= 160, f"{tid}: small {px[tid]}"
+
+  def test_no_dot_where_the_hud_draws(self):
+    # 2026-12-26: the rail, the ball and the timer are over the picture now: a dot under one of them reads as part of it
+    k = self.r["keep_off"]
+    assert k["dot2"] == 0 and k["others_changed"] == 0, f"the one it would touch, whole, and no other: {k}"
+    assert k["clear_changed"] == 0, f"a pixel clear of its rim: drawn {k}"
+    assert RD.touches(10, 10, 5, [(14, 0, 20, 20)]) and not RD.touches(10, 10, 5, [(15, 0, 20, 20)])
+    assert not RD.touches(10, 10, 5, [])
 
   def test_the_rim_reads_on_a_bright_sky(self):
     # review finding 2 (push13): every dot's rim darker than a light grey sky all the way round, and the held ring's

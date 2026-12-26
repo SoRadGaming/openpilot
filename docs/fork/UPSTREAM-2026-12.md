@@ -18,8 +18,9 @@ owner's own three lines got upstream's new name ([The owner's port](#the-owners-
 **New**
 
 * The screen after the update looks different in places: upstream draws it another way, moved the driver face, the wheel and
-  the indicator into a left column, and shows a popup when the distance button changes the personality. Your right-hand
-  column (planned stop, curve) stays where you put it.
+  the indicator into a left column, and shows a popup when the distance button changes the personality. The first build
+  kept that column on the right on your car; since 2026-12-26 it is on the left, and your planned stop, curve and the
+  confidence ball are top right over the camera picture.
 * New alert sounds. A driver alert and a system alert no longer sound the same, and the critical ones are louder.
 * Driver monitoring looks for sleep all the time. Expect more alerts at night or with sunglasses, and too many of them end
   openpilot for that drive.
@@ -64,7 +65,8 @@ it parked on Wi-Fi and do not tap "check".
    same for "navigation (alpha)" on the developer page.
 5. Start the car once. Then Settings, driving, "initial max speed" reads 105. Before that first start it reads 40; setting it
    to 105 by hand is fine too.
-6. Look at the screen: the right-hand column in its place, no text over it.
+6. Look at the screen: the black column on the left with the face and the wheel in it, the confidence ball top right, no
+   text over either.
 7. Settings, gateway: the board page shows the board as up to date. Neither board gets new firmware with this update.
 
 ## The first drive
@@ -137,7 +139,7 @@ of them. The radar-only lead is the owner's own choice (2026-12-23).
 | D5 | Relaxed following time, 1.45 s upstream (the same as standard) | 1.75 s (`follow_time.py`) | upstream |
 | D6 | `startupCruiseCanceled` | silent in stock ACC mode and while a diagnostic tool or the bus-off fallback keeps the car stock | upstream |
 | D7 | A push overrides the road edge | the fork's hard block stays | upstream |
-| D8 | Side panel on the left (comma 4) | on the right, with the rail | upstream |
+| D8 | Side panel on the left (comma 4) | upstream since 2026-12-26 (the first build had it on the right, with the rail; the owner asked for it back) | upstream |
 | D9 | Stop bar across the lane | hidden | upstream |
 | D10 | Personality popup | shown; it reads "close follow" in the 1-bar mode | upstream |
 | D11 | `HondaFlags` value 1024 is upstream's `HAS_BSM` now | `ELESYS` is 8192. **Older routes carry 1024.** | - |

@@ -17,7 +17,6 @@ from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_cluster import HudCluster  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_rail import HudRail  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  # FORK(HUD)
-from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HUD): the side panel's side (_panel_on_right)
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets import Widget
@@ -193,7 +192,7 @@ class AugmentedRoadView(CameraView):
     self._confidence_ball = ConfidenceBall()
     # FORK(HUD): the stop time, top right (hud_cluster.py); it also hands the alert renderer to the HUD renderer
     self._hud_cluster = HudCluster(self._hud_renderer, self._alert_renderer)
-    # FORK(HUD): the planned stop or the curve at the top of the confidence ball's strip, the ball kept below it
+    # FORK(HUD): the planned stop or the curve top right, above the confidence ball, the ball kept below it
     self._hud_rail = HudRail(self._confidence_ball)
     self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, 255),
@@ -248,11 +247,9 @@ class AugmentedRoadView(CameraView):
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
-    panel_right = self._panel_on_right() and not show_navigation  # FORK(HUD): sync1207 D8 (a), see _panel_on_right
 
     # Create inner content area with border padding. Without navigation, the black side panel is on the left
-    # (FORK(HUD): on the right on the Elesys Accord)
-    side_panel = 0 if (show_navigation or panel_right) else SIDE_PANEL_WIDTH
+    side_panel = 0 if show_navigation else SIDE_PANEL_WIDTH
     self._content_rect = rl.Rectangle(
       self.rect.x + side_panel,
       self.rect.y,
@@ -278,7 +275,7 @@ class AugmentedRoadView(CameraView):
 
     # Fade out bottom of overlays for looks
     rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
-    self._model_renderer.radar_dots.draw()  # FORK(HUD): over the fade, so a near track stays lit (radar_dots.py)
+    self._model_renderer.radar_dots.draw(hud_draw.occupied.turn())  # FORK(HUD): over the fade, so a near track stays lit; none under the HUD's own
 
     # FORK(HUD): a compact 'set speed changed' draws nothing, so the MAX number shows the new set speed (hud_alerts.py)
     self._hud_renderer.set_can_draw_top_icons(alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))
@@ -290,16 +287,25 @@ class AugmentedRoadView(CameraView):
                                                              alert_to_render.visual_alert == VisualAlert.steerRequired)
     self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
+    hud_alerts.cluster_edge.set_strip(self._content_rect, 0 if show_navigation else SIDE_PANEL_WIDTH)  # FORK(HUD)
     self._hud_cluster.render(self._content_rect)  # FORK(HUD): under the alerts; it fades out while a full one is up
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
-    if not panel_right:
-      ball_hidden = show_navigation or (alert_to_render is not None and not not_animating_out)
-      if not ball_hidden:
-        self._hud_rail.render(self._content_rect)  # FORK(HUD): before the ball - it sets the ball's floor (hud_rail.py)
-      self._confidence_ball.set_hidden(ball_hidden)
-      self._confidence_ball.render(self._content_rect)
+    # FORK(HUD): an alert drawn small, or as nothing, leaves the top right free: the ball stays. Any other hides it, as
+    # upstream does (hud_alerts.covers_road); so does a lane-change tile in that corner (hud_lane_block.py)
+    covered = hud_alerts.covers_road(alert_to_render)
+    tile_right = self._hud_renderer.lane_block_right()
+    ball_hidden = show_navigation or (covered and not not_animating_out) or tile_right
+    # FORK(HUD): the right rail, before the ball - it sets the ball's floor (hud_rail.py)
+    if show_navigation or covered or tile_right:
+      self._hud_rail.hide(ball_hidden)
+    else:
+      self._hud_rail.render(self._content_rect)
+    self._confidence_ball.set_hidden(ball_hidden)
+    self._confidence_ball.render(self._content_rect)
+    if self._confidence_ball.hud_box is not None:
+      hud_draw.occupied.add(*self._confidence_ball.hud_box)  # FORK(HUD): no radar dot under it
 
     # Draw fake rounded border
     rl.draw_rectangle_rounded_lines_ex(self._content_rect, 0.2 * 1.02, 10, 50, rl.BLACK)
@@ -308,17 +314,7 @@ class AugmentedRoadView(CameraView):
     rl.end_scissor_mode()
     hud_draw.clip.rect = None  # FORK(HUD)
 
-    if panel_right:
-      # FORK(HUD): the confidence ball's strip is the black panel on the right, with the right rail at its top, as it
-      # was before sync1207. Neither covers the camera or an alert, so the ball is not hidden for alerts here.
-      self._hud_rail.render(self.rect)  # before the ball - it sets the ball's floor (hud_rail.py)
-      self._confidence_ball.set_hidden(False)
-      self._confidence_ball.render(self.rect)
-
-    # FORK(HUD): with the panel on the right, the DMoji, the longitudinal indicator and the wheel take upstream's column
-    # along the camera's left edge, as they do when navigation takes the side panel. Navigation gives the column up for an
-    # alert; here it is empty while a full-screen alert is up, whose words reach into it (a compact one leaves it alone)
-    self._render_left_panel(show_navigation or panel_right, hidden=panel_right and hud_alerts.covers_road(alert_to_render))
+    self._render_left_panel(show_navigation)
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -326,14 +322,6 @@ class AugmentedRoadView(CameraView):
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
 
     self._bookmark_icon.render(self.rect)
-
-  @staticmethod
-  def _panel_on_right() -> bool:
-    """FORK(HUD): sync1207 decision D8 (a). On the Elesys Accord the black side panel stays on the right, where the
-    confidence ball's strip holds the right rail (planned stop and curve, the ball below; hud_rail.py), as it was before
-    sync1207. Upstream moved the panel to the left; every other car keeps upstream's layout."""
-    CP = ui_state.CP
-    return CP is not None and CP.carFingerprint in HONDA_ELESYS
 
   def _render_offroad_text(self, rect: rl.Rectangle):
     rect = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16)
@@ -347,7 +335,7 @@ class AugmentedRoadView(CameraView):
     self._offroad_label.render(rl.Rectangle(rect.x, y, rect.width, label_h))
     self._offroad_sublabel.render(rl.Rectangle(rect.x, y + label_h + gap, rect.width, sub_h))
 
-  def _render_left_panel(self, show_navigation: bool, hidden: bool = False):  # FORK(HUD): hidden, an empty column
+  def _render_left_panel(self, show_navigation: bool):
     # DMoji, longitudinal indicator, and steering wheel are centered in the black side panel on the left,
     # or in a column along the left edge of the camera when navigation takes the side panel
     left_rect = rl.Rectangle(self._rect.x, self._rect.y, SIDE_PANEL_WIDTH, self._rect.height)
@@ -355,18 +343,17 @@ class AugmentedRoadView(CameraView):
       left_rect = rl.Rectangle(self._content_rect.x, self._content_rect.y, LEFT_COLUMN_WIDTH, self._content_rect.height)
 
     # Grey out DMoji when disengaged unless AlwaysOnDM is enabled. In the side panel nothing overlaps it, otherwise it hides under the set speed
-    self._driver_state_renderer.set_should_draw(not hidden and (not show_navigation or not self._hud_renderer.drawing_top_icons()))
+    self._driver_state_renderer.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
     self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
     self._driver_state_renderer.set_show_under_alerts(not show_navigation)
     # the 52px cone is centered 36px from the top left
     dm_size = self._driver_state_renderer.rect.width
     self._driver_state_renderer.set_position(left_rect.x + (left_rect.width - dm_size) / 2, left_rect.y + 36 - dm_size / 2)
     self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not hidden and (not show_navigation or not self._hud_renderer.drawing_top_icons()))
+    self._long_indicator.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
     self._long_indicator.set_has_lead(ui_state.started and self._model_renderer.has_lead)
     self._long_indicator.render(left_rect)
-    if not hidden:
-      self._hud_renderer.render_steering_wheel(left_rect)
+    self._hud_renderer.render_steering_wheel(left_rect)
 
   def close(self):
     self._navigation.close()

@@ -5,11 +5,13 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 import dataclasses
+import math
 
 import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.ui.mici.onroad import hud_renderer as stock_hud  # FORK(HUD)
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer, CRUISE_DISABLED_CHAR, KM_TO_MILE
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  # FORK(HUD)
@@ -23,17 +25,24 @@ from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (Approach, A
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import hud_settings, STYLE_SPLIT, STYLE_STOCK_PLUS  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockTile  # FORK(HUD)
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import gui_app, FontWeight
 
 
 PENDING_STALE_S = 0.25  # FORK(HUD): no frame drawn for this long - the box's state is old, not fading
 APPROACH_FREE, APPROACH_MAX, APPROACH_CUT = 0, 1, 2  # FORK(HUD): what else has the top left (_approach_blocker)
-CARD_RIGHT_MARGIN = 40  # FORK(HUD): the card in MAX's place stops this far short of the road's right edge (_draw_card)
-# FORK(NSW-CAMERAS): 'camera (map)' (_draw_camera): top, right of the card in MAX's place - its usual right edge (222)
-# + a gap - or further right when a wider card is drawn; under the stop timer when it would reach it
-CAMERA_X, CAMERA_Y = 236, 12
-CAMERA_GAP = 14
+CARD_RIGHT_MARGIN = 40  # FORK(HUD): the card in MAX's place stops this far short of the road's right edge (_draw_card) ...
+CARD_STRIP_GAP = 8      # ... and this far short of the ball's strip, where there is one (cluster_edge.strip_left)
+# FORK(CLOSE-FOLLOW): the personality popup's 'close follow', smaller than upstream's words (FONT_SIZES.personality, 72):
+# at 72 it is 399 px wide and would reach the confidence ball
+CLOSE_FOLLOW_SIZE = 64
+# FORK(NSW-CAMERAS): 'camera (map)' (_draw_camera, _camera_place), px from the road view's top left. Top, right of the MAX
+# number's place, or further right when a wider card is drawn
+CAMERA_X, CAMERA_Y = 228, 12
+CAMERA_GAP = 10         # to the card
 CAMERA_UNDER_TIMER_Y = 72
+CAMERA_UNDER_CARD_X, CAMERA_UNDER_CARD_GAP = 10, 8
+CAMERA_BOTTOM = 196     # never lower: the steering arc
+CAMERA_INTO_STRIP = 5   # px of the ball's strip it may use: the rail's item starts 6 px in, the ball 30
 
 
 class HudRendererSP(HudRenderer):
@@ -76,7 +85,8 @@ class HudRendererSP(HudRenderer):
     self._camera_alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._camera_t = -1e9
     self._camera_shown = None  # the last camera drawn: what fades out once it has gone
-    self._card_right = 0.0     # this frame's card right edge (0: none drawn), which the camera keeps right of
+    # the card drawn this frame, (x0, y0, x1, y1), or None: the camera keeps clear of it, the stop timer gives way to it
+    self._card_box: tuple | None = None
     self.camera_rect: tuple | None = None  # where the camera was drawn this frame (tests)
     self._sp_engaged: bool = False
     # FORK(CLOSE-FOLLOW): sync1207 D10 - selfdriveStateSP.closeFollowOneBar as last seen this drive (None: not yet)
@@ -88,10 +98,6 @@ class HudRendererSP(HudRenderer):
     super()._update_state()
     self._update_one_bar()  # FORK(CLOSE-FOLLOW)
     self.blind_spot_indicators.update()
-    # FORK(HUD): every frame, what the alert renderer will draw - the standstill banner sees the prompt clear even though
-    # the alert renderer stops asking once there is no alert (hud_model.StandstillBanner)
-    if self.alert_renderer is not None:
-      hud_alerts.standstill_banner.observe(self._frame_alert()[0])
     self._lane_block_now()  # FORK(HUD): this frame's tile, before the face and the MAX number's gate ask
 
     sp_engaged = ui_state.engaged
@@ -100,7 +106,7 @@ class HudRendererSP(HudRenderer):
     self._sp_engaged = sp_engaged
 
   def _render(self, rect: rl.Rectangle) -> None:
-    self._card_right = 0.0  # FORK(NSW-CAMERAS)
+    self._card_box = None  # FORK(HUD)
     super()._render(rect)
     self._draw_pending_max(rect)  # FORK(HUD)
     self._draw_approach(rect)  # FORK(HUD)
@@ -113,9 +119,9 @@ class HudRendererSP(HudRenderer):
   # FORK(HUD): the confirm's card, the coming limit, the confirm's end and a left lane-block tile count as top icons, as
   # the stock MAX number does: the driver-monitoring face makes way for them
   def drawing_top_icons(self) -> bool:
-    # Asked again once the frame is drawn - since sync1207 by the road view's left column, which the Elesys Accord's
-    # panel on the right (D8 (a)) uses - it is the frame's answer: a second ask would step the lane-block tile again and
-    # look the alert up again, and the next frame would start from that (a frame late).
+    # Asked again once the frame is drawn - since sync1207 by the road view, for the left column navigation uses - it is
+    # the frame's answer: a second ask would step the lane-block tile again and look the alert up again, and the next
+    # frame would start from that (a frame late).
     if self._drawn_top_icons is not None:
       return self._drawn_top_icons
     return (super().drawing_top_icons() or self._box_top_icon() or self._approach_top_icon() or self._lane_block_left()
@@ -138,15 +144,53 @@ class HudRendererSP(HudRenderer):
   # FORK(HUD): the confirm's end (_done) draws the new MAX itself until the card has become it, then hands over
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     if self._done_t0 is None:
+      if hud_alerts.cluster_edge.timer_left < math.inf and self._popup_due():
+        return   # the stop timer is still up on this frame, in the popup's way: it goes on the next (timer_gives_way)
+      if hud_alerts.banner_up(self._frame_alert()[0]):
+        self._set_speed_alpha_filter.x = self._personality_alpha_filter.x = 0.0   # a banner has the place: no fade under it
       # FORK(CLOSE-FOLLOW): sync1207 D10 - the popup names bar 1 "close follow" while its 1-bar mode is in effect
-      # (the mode implies aggressive); upstream's drawing, only its label swapped for this call
-      personality = self._personality
+      # (the mode implies aggressive); upstream's drawing, only its label - and the size that fits it - swapped for
+      # this call
+      personality, sizes = self._personality, stock_hud.FONT_SIZES
       if self._one_bar_seen:
         self._personality = "close follow"
+        stock_hud.FONT_SIZES = dataclasses.replace(sizes, personality=CLOSE_FOLLOW_SIZE)
       try:
         super()._draw_set_speed(rect)
+        self._occupy_max(rect)
       finally:
-        self._personality = personality
+        self._personality, stock_hud.FONT_SIZES = personality, sizes
+
+  def _popup_due(self) -> bool:  # FORK(HUD)
+    """Upstream's personality popup is up, or upstream's _draw_set_speed would bring it up now."""
+    if not self.is_cruise_set:
+      return False
+    return self._personality_alpha_filter.x > 1e-2 or \
+      (self._show_personality and self._can_draw_top_icons and
+       0 < rl.get_time() - self._set_speed_changed_time < stock_hud.SET_SPEED_PERSISTENCE)
+
+  def timer_gives_way(self) -> bool:  # FORK(HUD)
+    """The stop timer (HudCluster, drawn before this) goes on the frame: the confirm's card is up on it, a card was on
+    the last one - no card starts at a standstill but the confirm's - or the personality popup is up or due. Each of them
+    is up to ~350 px wide, and the timer's left edge is ~220 px from the road view's."""
+    return (hud_alerts.box_alert(self._frame_alert()[0], hud_settings.get()) or self._card_box is not None or
+            self._popup_due())
+
+  def lane_block_right(self) -> bool:  # FORK(HUD)
+    """A lane-block tile has the top right on the frame just drawn: the confidence ball, the right rail and the camera
+    make way (augmented_road_view asks after render(), so this does not step the tile)."""
+    return self._lane_block.covers_right()
+
+  def _occupy_max(self, rect: rl.Rectangle) -> None:  # FORK(HUD)
+    """Where the stock MAX number, or the popup in its place, was drawn: no radar dot there."""
+    if self._personality_alpha_filter.x > 1e-2:
+      sizes = stock_hud.FONT_SIZES
+      w = max(hud_draw.ink(self._personality, sizes.personality)[0],
+              hud_draw.ink("driving personality", sizes.max_speed, w=FontWeight.SEMI_BOLD)[0])
+      hud_draw.occupied.add(rect.x + 17, rect.y + 6, rect.x + 20 + w, rect.y + 88 + sizes.max_speed)
+    elif self._set_speed_alpha_filter.x > 1e-2:
+      x, y, w, _ = hud_draw._max_ink(self._current_text())
+      hud_draw.occupied.add(rect.x + x, rect.y + y, rect.x + x + w, rect.y + 112 - 3 + stock_hud.FONT_SIZES.max_speed)
 
   def _max_place_alpha(self) -> float:  # FORK(HUD)
     """How strongly the stock HUD holds the MAX number's place: the MAX number, or upstream's driving-personality popup,
@@ -165,16 +209,19 @@ class HudRendererSP(HudRenderer):
 
   def _draw_card(self, rect: rl.Rectangle, card: MaxCard) -> None:  # FORK(HUD)
     """The card, drawn by the style's drawer (the 'now' flash's rhythm, the other thing the style decides, is picked in
-    _draw_approach). It keeps left of the stop timer when the timer is up, and CARD_RIGHT_MARGIN short of the road's
-    right edge otherwise (MaxCard.max_right: a card too wide squeezes its words)."""
-    right = min(rect.x + rect.width - CARD_RIGHT_MARGIN, hud_alerts.cluster_edge.timer_left - hud_alerts.BANNER_GAP)
+    _draw_approach). It keeps left of the confidence ball's strip (MaxCard.max_right: a card too wide squeezes its
+    words) and of the stop timer, should it be up (timer_gives_way: it is not)."""
+    edge = hud_alerts.cluster_edge
+    right = min(rect.x + rect.width - CARD_RIGHT_MARGIN, edge.strip_left - CARD_STRIP_GAP,
+                edge.timer_left - hud_alerts.BANNER_GAP)
     card = dataclasses.replace(card, max_right=right)
     if hud_settings.get().limit_style == STYLE_STOCK_PLUS:
       r = hud_draw.stock_plus_card(card, rect.x, rect.y)
     else:
       r = hud_draw.split_card(card, rect.x, rect.y)
-    if r is not None and card.alpha >= 1e-2:  # FORK(NSW-CAMERAS): the camera keeps right of it
-      self._card_right = max(self._card_right, float(r[2]))
+    if card.alpha >= 1e-2:
+      self._card_box = r
+      hud_draw.occupied.add(*r)
 
   # FORK(HUD): the lane-block tile (hud_lane_block.py)
   def _lane_block_now(self) -> LaneBlockTile:
@@ -455,17 +502,25 @@ class HudRendererSP(HudRenderer):
                                   armed=held, digits=digits))
 
   def _draw_camera(self, rect: rl.Rectangle) -> None:  # FORK(NSW-CAMERAS)
-    """'camera (map)' before a camera on the road ahead (hud_model.CameraState): top, right of the card in MAX's place
-    (CAMERA_X, or right of a wider card drawn this frame), under the stop timer when it would reach it. Fades in and out
-    as the coming limit does (0.1 s); goes at once while an alert has the screen - any alert but those that draw nothing
-    and the compact confirm, which is the card it keeps right of - and is never drawn over one. Not a top icon: the
-    driver-monitoring face, top left, is never in its way."""
+    """'camera (map)' before a camera on the road ahead (hud_model.CameraState), where there is room for it
+    (_camera_place). Fades in and out as the coming limit does (0.1 s); goes at once while an alert has the screen - any
+    alert but those that draw nothing and the compact confirm, which is the card it keeps clear of - and is never drawn
+    over one, nor over the personality popup or a lane-block tile in the top right. Not a top icon: the driver-monitoring
+    face is never in its way."""
     self.camera_rect = None
     s = hud_settings.get()
     cam = self._camera.update(ui_state.sm, s, started_frame=hud_alerts.started_frame(), now=rl.get_time())
     now = rl.get_time()
     alert = self._frame_alert()[0] if self.alert_renderer is not None else None
-    blocked = alert is not None and not (hud_alerts.frees_top_icons(alert) or hud_alerts.box_alert(alert, s))
+    blocked = (alert is not None and not (hud_alerts.frees_top_icons(alert) or hud_alerts.box_alert(alert, s))) or \
+      self._popup_due() or self._lane_block.covers_right()
+    from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
+    ahead = cam if cam is not None else self._camera_shown
+    text, place = "", None
+    if ahead is not None and not blocked:
+      text = SpeedLimitRenderer._format_dist(ahead.dist)
+      place = self._camera_place(rect, *hud_draw.camera_badge_size(text, ahead.label))
+      blocked = place is None
     if blocked or now - self._camera_t > PENDING_STALE_S:
       self._camera_alpha.x = 0.0   # (or the road view was not drawn for a while: no tail)
     self._camera_t = now
@@ -473,18 +528,26 @@ class HudRendererSP(HudRenderer):
     if cam is not None:
       self._camera_shown = cam
     shown, alpha = self._camera_shown, self._camera_alpha.x
-    if shown is None or alpha < 1e-2:
+    if shown is None or place is None or alpha < 1e-2:
       if alpha < 1e-2:
         self._camera_shown = None
       return
-    from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
-    text = SpeedLimitRenderer._format_dist(shown.dist)
-    w, _ = hud_draw.camera_badge_size(text, shown.label)
-    x = max(rect.x + CAMERA_X, self._card_right + CAMERA_GAP if self._card_right > 0 else 0.0)
-    y = rect.y + CAMERA_Y
-    if x + w > hud_alerts.cluster_edge.timer_left - hud_alerts.BANNER_GAP:
-      y = rect.y + CAMERA_UNDER_TIMER_Y
-    self.camera_rect = hud_draw.camera_badge(x, y, text, shown.label, shown.kind, alpha)
+    self.camera_rect = hud_draw.camera_badge(*place, text, shown.label, shown.kind, alpha)
+    hud_draw.occupied.add(*self.camera_rect)
+
+  def _camera_place(self, rect: rl.Rectangle, w: float, h: float) -> tuple[float, float] | None:  # FORK(NSW-CAMERAS)
+    """The top left for a w x h camera: at the top, right of the MAX number's place and of a card drawn this frame; with
+    the stop timer in the way, under the timer; with a card too wide to leave room beside it, under the card. None: no
+    room - it waits for the card (one with the key to press reaches down to the steering arc)."""
+    edge, card = hud_alerts.cluster_edge, self._card_box
+    x = max(rect.x + CAMERA_X, card[2] + CAMERA_GAP if card is not None else 0.0)
+    right = edge.strip_left + CAMERA_INTO_STRIP
+    if x + w <= min(right, edge.timer_left - hud_alerts.BANNER_GAP):
+      return x, rect.y + CAMERA_Y
+    if card is None:
+      return (x, rect.y + CAMERA_UNDER_TIMER_Y) if x + w <= right else None
+    y = card[3] + CAMERA_UNDER_CARD_GAP
+    return (rect.x + CAMERA_UNDER_CARD_X, y) if y + h <= rect.y + CAMERA_BOTTOM else None
 
   def _armed_lower(self, limit: int, target: int) -> bool:  # FORK(SPEED-LIMIT): sla-flash
     """The armed limit's chevron: lower than the limit in force (the resolver's map limit), or - with none - its set

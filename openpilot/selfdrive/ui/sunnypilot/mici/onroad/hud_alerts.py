@@ -8,17 +8,20 @@ FORK(HUD): how the comma 4 draws existing alerts. The alerts themselves (text, p
 untouched: this is drawing only, called from one marked line in mici/onroad/alert_renderer.py and one in
 augmented_road_view.py, and with the settings off those lines fall through to the stock drawing.
 
-1. THE STANDSTILL PROMPT AS A COMPACT BANNER (HudStoppedBanner). On this Honda every stop raises 'TAKE CONTROL / Resume
-   Driving Manually' (manualRestart: userPrompt, mid, silent, low priority), drawn over the whole screen for the whole
-   stop. With the setting on it is a 66 px banner top left in the alert's own color instead, and the road - and the
-   stop timer - stay visible. The FULL alert comes back when the car ahead moves off (hud_model.StandstillBanner): the
-   one moment in a stop the prompt is for. It stays full until the prompt clears; the next stop starts compact.
+1. THE TWO TAKE-CONTROL PROMPTS (HudStoppedBanner; the owner, 2026-12-26). On this Honda every stop raises 'TAKE CONTROL /
+   Resume Driving Manually' (manualRestart: userPrompt, mid, silent, low priority), drawn over the whole screen for the
+   whole stop - 66 s of one 6-minute drive. With the setting on nothing is drawn over the road for it, from its first
+   frame to its last, also when the car ahead moves off: upstream's own orange wheel says it, and the stop timer stays.
+   'Take control / turn exceeds limit' (steerSaturated) is a small orange banner top left, with larger words than the
+   notices below, and the orange wheel - or the orange wheel alone: hud_model.STEER_LIMIT_ALERT, one word.
 
 2. COMPACT ALERTS (HudCompactLimitPrompts, HudCompactDisengage, HudCompactTurn; which alerts: hud_model.compact_kind).
    'Auto adjusting to speed limit', 'Set speed changed' and 'Auto adjusting to last speed limit' draw nothing over the
    road: the stock MAX number shows the new set speed (augmented_road_view lets it, frees_top_icons). 'Cruise off',
    'lane centering off' and 'turning left / right' are banners in the alert's color. Every banner stops short of the
-   stop timer when it is drawn (ClusterEdge). Sounds are untouched: soundd plays them from selfdriveState.
+   stop timer when it is drawn (ClusterEdge), and the MAX number goes at once when one comes (banner_up). Sounds are
+   untouched: soundd plays them from selfdriveState. The confidence ball and the right rail stay up beside an alert that
+   is drawn small or as nothing (covers_road).
 
 3. THE COMPACT CONFIRM IN THE MAX NUMBER'S PLACE (HudCompactLimitPrompts; 2026-10-06, restyled 2026-10-12). 'Press +
    (or -) to confirm speed limit' draws, top left where the stock MAX number goes, the set speed the confirm would set
@@ -42,10 +45,9 @@ from dataclasses import dataclass
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (StandstillBanner, pending_limit, target_speed,
-                                                                     short_line2, compact_kind, compact_text, confirm_text,
-                                                                     confirm_lower, confirm_prompt, event_name,
-                                                                     COMPACT_NONE, COMPACT_QUIET, CONFIRM_EVENT)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (pending_limit, target_speed, compact_kind, compact_text,
+                                                                     confirm_text, confirm_lower, confirm_prompt, event_name,
+                                                                     COMPACT_NONE, COMPACT_STEER_KIND, CONFIRM_EVENT)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import frees_top_icons as _frees_top_icons
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import hud_settings
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -54,9 +56,6 @@ BANNER_X = 8
 BANNER_Y = 6
 BANNER_GAP = 14        # a banner stops this far short of the stop timer
 BANNER_MAX_W = 300     # ... and is never wider than this (no timer drawn: about half the road)
-
-# one decision for the cluster and the alert renderer
-standstill_banner = StandstillBanner()
 
 
 def started_frame() -> int:
@@ -67,13 +66,19 @@ def started_frame() -> int:
 
 
 class ClusterEdge:
-  """What the cluster drew this frame - HudCluster._render runs before the alert renderer and fills it in: the left
-  edge of the stop timer (the stopwatch glyph). inf when it drew nothing."""
+  """What the top left keeps clear of, in screen px. timer_left: what the cluster drew this frame - HudCluster._render
+  runs before the alert renderer and fills it in - the left edge of the stop timer (the stopwatch glyph), inf when it
+  drew nothing. strip_left: the left edge of the confidence ball's and the right rail's strip, which the road view sets
+  each frame (the road's right edge while navigation has the ball hidden)."""
   def __init__(self):
+    self.strip_left = math.inf
     self.reset()
 
   def reset(self):
     self.timer_left = math.inf
+
+  def set_strip(self, rect: rl.Rectangle, w: float):
+    self.strip_left = rect.x + rect.width - w
 
 
 cluster_edge = ClusterEdge()
@@ -81,8 +86,8 @@ cluster_edge = ClusterEdge()
 
 class FrameAlert:
   """This frame's (alert, animating_out), as AlertRenderer.will_render() gives it, looked up ONCE a frame for every
-  FORK(HUD) question: the face's (drawing_top_icons: the box, the coming limit), the cluster's, the standstill banner's
-  observe() and the coming limit's drawing. They all see the answer as it was BEFORE the alert renderer drew this frame
+  FORK(HUD) question: the face's (drawing_top_icons: the box, the coming limit), the cluster's and the coming limit's
+  drawing. They all see the answer as it was BEFORE the alert renderer drew this frame
   (its render clears its previous alert once the fade has ended): one decision, never two that disagree on the frame an
   alert finishes fading. A new frame is a new gui_app frame or SubMaster frame, a new selfdriveState message, or
   clear() - which HudRendererSP calls once it has drawn, the last to ask (a sim that advances neither frame counter)."""
@@ -140,9 +145,8 @@ class PendingMax:
 pending_max = PendingMax()
 
 
-def banner_max_w(rect: rl.Rectangle, h: float) -> float:
-  """How wide a banner may be: up to the stop timer, less BANNER_GAP. (h, the banner's height: every banner is within
-  the timer's row.)"""
+def banner_max_w(rect: rl.Rectangle) -> float:
+  """How wide a banner may be: up to the stop timer, less BANNER_GAP (every banner is in the timer's row)."""
   return max(80.0, min(BANNER_MAX_W, cluster_edge.timer_left - BANNER_GAP - (rect.x + BANNER_X)))
 
 
@@ -151,26 +155,31 @@ def frees_top_icons(alert) -> bool:
   return alert is not None and _frees_top_icons(alert, hud_settings.get())
 
 
-def covers_road(alert, settings=None, now: float | None = None) -> bool:
+def covers_road(alert, settings=None) -> bool:
   """alert, up or still fading out this frame, is drawn in the stock full-screen form (draw_compact returns False): its
-  words may be anywhere on the road view. What gives way to it asks here: the stop timer (HudCluster) and, on the Elesys
-  Accord, the road view's left column (augmented_road_view, sync1207)."""
+  words may be anywhere on the road view. What gives way to it asks here: the stop timer (HudCluster), the right rail and
+  the confidence ball (augmented_road_view; upstream hides the ball for every alert, and every setting off is that)."""
   settings = hud_settings.get() if settings is None else settings
-  now = rl.get_time() if now is None else now
-  return alert is not None and not standstill_banner.compact(alert, settings, ui_state.sm, started_frame(), now) and \
-    compact_kind(alert, settings) == COMPACT_NONE
+  return alert is not None and compact_kind(alert, settings) == COMPACT_NONE
+
+
+def banner_up(alert, settings=None) -> bool:
+  """alert is drawn as a banner top left this frame (not as nothing, nor as the confirm's card in MAX's place)."""
+  s = hud_settings.get() if settings is None else settings
+  if alert is None or compact_kind(alert, s) == COMPACT_NONE or _frees_top_icons(alert, s):
+    return False
+  return event_name(alert) != CONFIRM_EVENT or (bool(confirm_text(alert.text1)) and confirm_target(alert) <= 0)
 
 
 def draw_compact(ar, alert) -> bool:
   """Called by AlertRenderer._render with the alert it is about to draw. Draws it compact and returns True, or returns
-  False and the stock full-screen drawing runs: the standstill banner first, then the compact groups."""
-  if draw_compact_standstill(ar, alert):
-    return True
+  False and the stock full-screen drawing runs."""
   s = hud_settings.get()
-  if compact_kind(alert, s) == COMPACT_NONE:
+  kind = compact_kind(alert, s)
+  if kind == COMPACT_NONE:
     return False
   name = event_name(alert)
-  if name in COMPACT_QUIET or (name == CONFIRM_EVENT and not confirm_text(alert.text1)):
+  if _frees_top_icons(alert, s) or (name == CONFIRM_EVENT and not confirm_text(alert.text1)):
     return True   # nothing over the road (a wordless confirm too: no empty pill)
   from openpilot.selfdrive.ui.mici.onroad.alert_renderer import ALERT_COLORS, AlertStatus
   color = ALERT_COLORS.get(alert.status, ALERT_COLORS[AlertStatus.normal])
@@ -179,8 +188,9 @@ def draw_compact(ar, alert) -> bool:
     _draw_confirm(ar, alert, s, x, y, color, alpha)
   else:
     line1, line2 = compact_text(alert)
-    h = hd.BANNER_H if line2 else hd.BANNER_LINE_H
-    hd.compact_banner(x, y, line1, line2, color, alpha=alpha, max_w=banner_max_w(ar._rect, h))
+    w, h = hd.compact_banner(x, y, line1, line2, color, alpha=alpha, max_w=banner_max_w(ar._rect),
+                             big=kind == COMPACT_STEER_KIND)
+    hd.occupied.add(x, y, x + w, y + h)
   return True
 
 
@@ -227,20 +237,8 @@ def _draw_confirm(ar, alert, s, x: float, y: float, color: rl.Color, alpha: floa
                                       note))
     return
   value, offset = pending_limit(ui_state.sm, ui_state.is_metric)   # no limit on screen otherwise (owner decision 7)
-  h = hd.CONFIRM_H if value > 0 else hd.BANNER_LINE_H
-  hd.confirm_banner(x, y, confirm_prompt(alert.text1, _target()), lower, color, alpha=alpha,
-                    key_alpha=(icon_alpha / 255.0) * alpha,
-                    value=value, offset=offset, max_w=banner_max_w(ar._rect, h))
-
-
-def draw_compact_standstill(ar, alert) -> bool:
-  """Called by AlertRenderer._render with the alert it is about to draw. Draws the banner and returns True, or returns
-  False and the stock full-screen drawing runs."""
-  if not standstill_banner.compact(alert, hud_settings.get(), ui_state.sm, started_frame(), rl.get_time()):
-    return False
-  from openpilot.selfdrive.ui.mici.onroad.alert_renderer import ALERT_COLORS, AlertStatus
-  color = ALERT_COLORS.get(alert.status, ALERT_COLORS[AlertStatus.normal])
-  hd.standstill_banner(ar._rect.x + BANNER_X, ar._rect.y + BANNER_Y, alert.text1, short_line2(alert.text2), color,
-                       alpha=ar._alpha_filter.x)
-  return True
+  w, h = hd.confirm_banner(x, y, confirm_prompt(alert.text1, _target()), lower, color, alpha=alpha,
+                           key_alpha=(icon_alpha / 255.0) * alpha,
+                           value=value, offset=offset, max_w=banner_max_w(ar._rect))
+  hd.occupied.add(x, y, x + w, y + h)
 

@@ -23,10 +23,10 @@ from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_settings as HS
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (Approach, ApproachState, HudFrame, StandstillBanner,
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (Approach, ApproachState, HudFrame,
                                                                      approach_now, approach_text, box_outline, build_frame,
-                                                                     next_window_m, pending_limit, short_line2,
-                                                                     target_speed, LEAD_DEPART_S, MAP_EXTRAPOLATE_MAX_S)
+                                                                     next_window_m, pending_limit, target_speed,
+                                                                     MAP_EXTRAPOLATE_MAX_S)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_model as HM
 
 ROOT = Path(__file__).parents[3]   # openpilot/
@@ -271,16 +271,27 @@ class TestTimerRules(OpenpilotTestCase):
   def test_the_cluster_draws_only_the_timer(self):
     src = HUD_CLUSTER.read_text(encoding="utf-8")
     render = src[src.index("  def _render(self"):]
-    assert "hd.big_digits(" in render and "hd.stopwatch_glyph(" in render
+    assert "hd.stop_time(" in render
     for gone in ("hd.sign(", "next_row", "school_cue", "f.speed", "_slide("):
       assert gone not in src, gone
-    # the timer's place is exactly the corner it had with the sign off (rect right - 10, row center 36)
-    assert "right, cy = rect.x + rect.width - MARGIN, rect.y + ROW_CY" in render
+    # the timer's place: left of the ball's strip, there or not; the corner while navigation has no ball (row center 36)
+    assert "right, cy = min(rect.x + rect.width - MARGIN, cluster_edge.strip_left - STRIP_GAP), rect.y + ROW_CY" in render
     import ast
     consts = {n.targets[0].id: n.value.value for n in ast.parse(src).body
               if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and isinstance(n.targets[0], ast.Name)}
     assert (consts["MARGIN"], consts["ROW_CY"], consts["GAP"], consts["TIMER_SIZE"], consts["STOPWATCH_SIZE"]) == \
       (10, 36, 10, 50, 28)
+    assert consts["STRIP_GAP"] == 4
+
+  def test_the_timer_gives_way_on_the_frame(self):
+    # to a card or upstream's popup in MAX's place, which reach past its left edge: gone at once, not a fade under them
+    src = HUD_CLUSTER.read_text(encoding="utf-8")
+    render = src[src.index("  def _render(self"):]
+    assert render.index("if self._gives_way():") < render.index("alpha = self._alpha.x = 0.0") < render.index("hd.stop_time(")
+    up = HUD_RENDERER_SP.read_text(encoding="utf-8")
+    way = up[up.index("  def timer_gives_way"):up.index("  def lane_block_right")]
+    for who in ("hud_alerts.box_alert(", "self._card_box is not None", "self._popup_due()"):
+      assert who in way, who
 
 
 # ------------------------------------------------------------------------------------------- the coming limit
@@ -993,123 +1004,74 @@ class TestCloseFollowCue(OpenpilotTestCase):
 
 
 # ------------------------------------------------------------------------------------------- the alerts' rules
-def alert(kind="manualRestart/warning", text1="TAKE CONTROL", text2="Resume Driving Manually"):
-  return SimpleNamespace(alert_type=kind, text1=text1, text2=text2)
+def prompt(name, status=1, visual=None, et="warning", text1="take control", text2="") -> SimpleNamespace:
+  """manualRestart or steerSaturated as the UI gets it; visual None: the one it is raised with."""
+  visual = int(HM.PROMPT_TYPES[name][1]) if visual is None else visual
+  return SimpleNamespace(alert_type=f"{name}/{et}", text1=text1, text2=text2, status=status, visual_alert=visual)
 
 
-class StopFlow:
-  """The banner's calls in the order the UI makes them, one frame at a time (20 Hz):
-    1. HudCluster._alert_covers: compact() for any alert;
-    2. AlertRenderer._render -> hud_alerts.draw_compact_standstill: compact(), only when there is an alert;
-    3. HudRendererSP._update_state: observe(what the alert renderer will draw) - the alert, the previous one while it
-       fades out, or None - every frame (round 5 moved it there from the cluster).
-  The renderer never asks while there is no alert: that is the call order the first version's test did not follow."""
-  def __init__(self, settings=HS.ALL_ON):
-    self.b, self.sm, self.t, self.settings = StandstillBanner(), FakeSM(), 100.0, settings
-    self.lead = self.sm.put('radarState').leadOne
+class TestTakeControlPrompts(OpenpilotTestCase):
+  """HudStoppedBanner (2026-12-26): the standstill prompt is upstream's orange wheel alone, the steering limit a small banner
+  and the wheel."""
+  NAMES = {'manualRestart': HM.COMPACT_STANDSTILL_KIND, 'steerSaturated': HM.COMPACT_STEER_KIND}
 
-  def frame(self, shown, dt=0.05):
-    self.t += dt
-    if shown is None:
-      self.b.observe(shown)
-      return None
-    cluster = self.b.compact(shown, self.settings, self.sm, STARTED, self.t)
-    renderer = self.b.compact(shown, self.settings, self.sm, STARTED, self.t)
-    assert cluster == renderer, "the cluster and the renderer agree within a frame"
-    self.b.observe(shown)
-    return renderer
+  def test_the_two_and_their_setting(self):
+    assert set(HM.PROMPT_TYPES) == set(self.NAMES)
+    for name, kind in self.NAMES.items():
+      assert HM.compact_kind(prompt(name), HS.ALL_ON) == kind, name
+      assert HM.compact_kind(prompt(name), with_(stopped_banner=False)) == HM.COMPACT_NONE, f"{name}: off, the stock alert"
+      assert HM.compact_kind(prompt(name), HS.ALL_OFF) == HM.COMPACT_NONE, name
+      only = dataclasses.replace(HS.ALL_OFF, stopped_banner=True)
+      assert HM.compact_kind(prompt(name), only) == kind, f"{name}: by this setting alone"
 
-  def frames(self, shown, seconds):
-    return [self.frame(shown) for _ in range(int(round(seconds / 0.05)))]
+  def test_the_standstill_prompt_draws_nothing_whatever_the_car_ahead_does(self):
+    # nothing over the road, so the MAX number is free to show; and no state, no radar: nothing can bring the full-screen
+    # prompt back (until 2026-12-26 the car ahead moving off did)
+    assert HM.frees_top_icons(prompt('manualRestart'), HS.ALL_ON)
+    assert not HM.frees_top_icons(prompt('manualRestart'), with_(stopped_banner=False))
+    for gone in ("StandstillBanner", "LEAD_DEPART_S", "LEAD_DEPART_V", "short_line2"):
+      assert not hasattr(HM, gone), gone
+    for src in (HUD_ALERTS, HUD_CLUSTER, HUD_RENDERER_SP, ROAD_VIEW):
+      assert "standstill_banner" not in src.read_text(encoding="utf-8"), src.name
+    assert "radarState" not in HUD_ALERTS.read_text(encoding="utf-8")
+
+  def test_the_steering_limit_is_one_word_from_the_wheel_alone(self):
+    src = Path(HM.__file__).read_text(encoding="utf-8")
+    assert src.count("\nSTEER_LIMIT_ALERT = ") == 1 and HM.STEER_LIMIT_ALERT in ("banner", "wheel")
+    chosen = HM.STEER_LIMIT_ALERT
+    try:
+      for how, free in (("banner", False), ("wheel", True)):
+        HM.STEER_LIMIT_ALERT = how
+        assert HM.compact_kind(prompt('steerSaturated'), HS.ALL_ON) == HM.COMPACT_STEER_KIND, how
+        assert HM.frees_top_icons(prompt('steerSaturated'), HS.ALL_ON) == free, f"{how}: a banner has the place, the wheel not"
+    finally:
+      HM.STEER_LIMIT_ALERT = chosen
+    assert HM.compact_text(prompt('steerSaturated', text2="turn exceeds limit")) == ("TAKE CONTROL", "turn exceeds limit")
+
+  def test_SAFETY_only_as_they_are_raised_today(self):
+    # any other type, status or visual under the same name - a critical one above all - is drawn as stock
+    for name in self.NAMES:
+      for et in ("noEntry", "softDisable", "immediateDisable", "userDisable", "permanent", "enable", ""):
+        assert HM.compact_kind(prompt(name, et=et), HS.ALL_ON) == HM.COMPACT_NONE, f"{name}/{et}"
+      for status in (0, 2):
+        assert HM.compact_kind(prompt(name, status=status), HS.ALL_ON) == HM.COMPACT_NONE, (name, status)
+      for visual in (0, *VISUALS):
+        if visual != int(HM.PROMPT_TYPES[name][1]):
+          assert HM.compact_kind(prompt(name, visual=visual), HS.ALL_ON) == HM.COMPACT_NONE, (name, visual)
+      for t1, t2 in (("openpilot Unavailable", "x"), ("x", "openpilot unavailable")):
+        assert HM.compact_kind(prompt(name, text1=t1, text2=t2), HS.ALL_ON) == HM.COMPACT_NONE, (name, t1, t2)
+
+  def test_the_wheel_is_upstreams(self):
+    # what is left of the prompt is upstream's own: it must still turn the wheel orange for both of them
+    road = ROAD_VIEW.read_text(encoding="utf-8")
+    assert "self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)" in road
+    warning = road[road.index("    warning = showing"):road.index("    self._hud_renderer.set_wheel_critical_icon(warning")]
+    assert "alert_to_render.status != log.SelfdriveState.AlertStatus.normal" in warning and \
+      "alert_to_render.visual_alert == VisualAlert.steerRequired" in warning
+    assert "FORK" not in warning
 
 
 class TestAlertRules(OpenpilotTestCase):
-  def test_the_standstill_prompt_is_compact_with_the_setting_on(self):
-    b, sm = StandstillBanner(), FakeSM()
-    assert b.compact(alert(), HS.ALL_ON, sm, STARTED, 0.0)
-    assert not b.compact(alert(), with_(stopped_banner=False), sm, STARTED, 0.0)
-    for other in ("speedLimitPreActive/warning", "steerSaturated/warning", "resumeRequired/warning", ""):
-      assert not b.compact(alert(kind=other), HS.ALL_ON, sm, STARTED, 0.0), other
-
-  def test_the_full_prompt_returns_when_the_car_ahead_moves_off_and_stays(self):
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 0.2
-    assert all(s.frames(alert(), 2.0)), "a stopped car ahead: compact"
-    s.lead.vLead = 1.5
-    moving = s.frames(alert(), 1.0)
-    assert not moving[-1], "it moves off: the full alert"
-    assert all(moving[:int(LEAD_DEPART_S / 0.05) - 1]), f"after {LEAD_DEPART_S} s of moving, not on the first frame"
-    s.lead.vLead = 0.0
-    assert not any(s.frames(alert(), 2.0)), "and it stays full until the prompt clears"
-    s.lead.present, s.lead.vLead = False, 5.0
-    assert not any(s.frames(alert(), 1.0)), "the car ahead gone from the radar: still full"
-
-  def test_two_stops_in_a_drive_both_start_compact(self):
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 0.1
-    assert all(s.frames(alert(), 2.0)), "stop 1: compact"
-    s.lead.vLead = 2.0
-    assert not s.frames(alert(), 1.0)[-1], "stop 1: the car ahead moves off - full"
-    # we drive away: the prompt clears; the renderer keeps drawing it while it fades out (will_render returns it),
-    # then there is no alert at all and the renderer stops asking
-    s.lead.vLead = 8.0
-    assert not any(s.frames(alert(), 0.3)), "still full while it fades out"
-    s.frames(None, 5.0)
-    s.lead.vLead = 0.1
-    assert all(s.frames(alert(), 2.0)), "stop 2: compact again"
-    s.lead.vLead = 2.0
-    assert not s.frames(alert(), 1.0)[-1], "stop 2: full again when the car ahead moves off"
-
-  def test_another_alert_in_between_also_ends_the_prompt(self):
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 2.0
-    assert not s.frames(alert(), 1.0)[-1]
-    s.frames(alert(kind="steerSaturated/warning", text1="TAKE CONTROL", text2="Turn Exceeds Steering Limit"), 0.5)
-    s.lead.vLead = 0.0
-    assert all(s.frames(alert(), 1.0))
-
-  def test_a_moment_of_radar_noise_does_not_bring_the_full_prompt_back(self):
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 0.0
-    for _ in range(5):
-      s.lead.vLead = 1.6
-      assert all(s.frames(alert(), LEAD_DEPART_S - 0.1)), "under the debounce"
-      s.lead.vLead = 0.3
-      assert all(s.frames(alert(), 0.2))
-
-  def test_a_held_lead_never_brings_the_full_prompt_back(self):
-    # radard's clutter guard holds a lead with vLead = vEgo and marks it (held_lead.held_id()); only the MPC reads it
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 2.0
-    s.lead.radarTrackId = -2 - 2633
-    assert all(s.frames(alert(), 2 * LEAD_DEPART_S + 0.5)), "a held lead moving off: still compact"
-    s.lead.radarTrackId = 2633
-    assert not s.frames(alert(), 1.0)[-1], "the same track, not held: the full alert"
-
-  def test_a_radar_state_from_before_this_drive_or_stale_is_ignored(self):
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 3.0
-    s.sm.recv_frame['radarState'] = STARTED - 1   # seen, but last drive's
-    assert all(s.frames(alert(), 2.0))
-    s.sm.recv_frame['radarState'] = STARTED + 5
-    s.sm.alive['radarState'] = False              # this drive's, but no longer arriving
-    assert all(s.frames(alert(), 2.0))
-    s.sm.alive['radarState'] = True
-    assert not s.frames(alert(), 1.0)[-1], "fresh: it counts"
-
-  def test_the_setting_off_mid_stop_draws_it_full_and_forgets(self):
-    s = StopFlow()
-    s.lead.present, s.lead.vLead = True, 2.0
-    assert not s.frames(alert(), 1.0)[-1]
-    s.settings = with_(stopped_banner=False)
-    assert not any(s.frames(alert(), 0.2))
-    s.settings, s.lead.vLead = HS.ALL_ON, 0.0
-    assert all(s.frames(alert(), 0.2)), "on again: a fresh start, compact"
-
-  def test_second_line(self):
-    assert short_line2("Resume Driving Manually") == "resume manually"
-    assert short_line2("Something Else") == "something else"
-
   def test_the_pending_limit(self):
     sm = drive(limit=50)
     assert pending_limit(sm, True) == (50, 0)
@@ -1160,7 +1122,7 @@ class TestAlertRules(OpenpilotTestCase):
     # the HUD renderer's 'is the box up this frame' and the confirm's own drawing share confirm_target(): the cluster can
     # never hide the speed for a box that is not drawn, nor show it beside one that is
     src = (Path(HM.__file__).parent / "hud_alerts.py").read_text(encoding="utf-8")
-    confirm = src[src.index("def _draw_confirm("):src.index("def draw_compact_standstill(")]
+    confirm = src[src.index("def _draw_confirm("):]
     box = src[src.index("def box_alert("):src.index("def _draw_confirm(")]
     assert "target = confirm_target(alert)" in confirm and "confirm_target(alert) > 0" in box
     assert "target_speed(" not in confirm, "one place computes the target"
@@ -1214,6 +1176,7 @@ def every_alert():
 
 
 LISTED = HM.COMPACT_LIMIT | HM.COMPACT_DISENGAGE | HM.COMPACT_TURN
+PROMPTS = {'manualRestart', 'steerSaturated'}   # the two take-control prompts: the only ones above normal ever drawn small
 VISUALS = [v for k, v in HM.VisualAlert.schema.enumerants.items() if k != 'none']   # fcw, steerRequired, ...
 
 
@@ -1226,6 +1189,7 @@ class TestCompactAlerts(OpenpilotTestCase):
     names = {n for n, _, _ in every_alert()}
     assert LISTED <= names, f"a listed event no longer exists: {LISTED - names}"
     assert set(HM.COMPACT_TYPES) == LISTED
+    assert set(HM.PROMPT_TYPES) == PROMPTS <= names and not PROMPTS & LISTED
 
   def test_SAFETY_each_listed_name_has_exactly_its_recorded_type(self):
     # the allow-list is keyed by the full alert type: an upstream table giving a listed name a new type (a '/noEntry'
@@ -1235,9 +1199,10 @@ class TestCompactAlerts(OpenpilotTestCase):
     types = defaultdict(set)
     for table, names in ((EVENTS, EVENT_NAME), (EVENTS_SP, EVENT_NAME_SP)):
       for ev, by_type in table.items():
-        if names[ev] in LISTED:
+        if names[ev] in LISTED | PROMPTS:
           types[names[ev]] |= set(by_type)
-    assert {n: {t} for n, t in HM.COMPACT_TYPES.items()} == dict(types), dict(types)
+    recorded = {**HM.COMPACT_TYPES, **{n: et for n, (et, _) in HM.PROMPT_TYPES.items()}}
+    assert {n: {t} for n, t in recorded.items()} == dict(types), dict(types)
 
   def test_SAFETY_a_new_type_of_a_listed_name_is_drawn_as_stock(self):
     from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET, NoEntryAlert
@@ -1269,12 +1234,29 @@ class TestCompactAlerts(OpenpilotTestCase):
       assert a.visual_alert == VisualAlert.none, f"{name}/{et}: {a.visual_alert}"
     assert seen == LISTED
 
-  def test_SAFETY_no_critical_prompt_or_steer_required_alert_is_ever_compact(self):
-    # every alert of every event, with every compact setting on: compact only if listed AND normal / LOW / none
+  def test_SAFETY_the_two_prompts_are_low_and_no_more(self):
+    # what they are today, both of openpilot's tables (the comma 4's words are shorter): a prompt of LOW priority, warning
+    from openpilot.sunnypilot.selfdrive.selfdrived.events_base import AlertStatus, Priority, VisualAlert
+    seen = defaultdict(int)
+    for name, et, a in every_alert():
+      if name in PROMPTS:
+        seen[name] += 1
+        assert (et, a.alert_status) == ('warning', AlertStatus.userPrompt) and a.priority <= Priority.LOW, f"{name}/{et}"
+        assert a.visual_alert == {'manualRestart': VisualAlert.none, 'steerSaturated': VisualAlert.steerRequired}[name], name
+    assert set(seen) == PROMPTS, dict(seen)
+
+  def test_SAFETY_no_other_critical_prompt_or_steer_required_alert_is_ever_compact(self):
+    # every alert of every event, with every compact setting on: compact only if listed AND normal / LOW / none - or one of
+    # the two take-control prompts, by name
     from openpilot.sunnypilot.selfdrive.selfdrived.events_base import AlertStatus, Priority, VisualAlert
     n_compact = n_stock = 0
+    prompts = set()
     for name, et, a in every_alert():
       kind = HM.compact_kind(ui_alert(name, et, a), HS.ALL_ON)
+      if name in PROMPTS:
+        prompts.add(name)
+        assert kind == TestTakeControlPrompts.NAMES[name], f"{name}/{et}: {kind}"
+        continue
       if kind != HM.COMPACT_NONE:
         n_compact += 1
         assert name in LISTED and a.alert_status == AlertStatus.normal and a.priority <= Priority.LOW and \
@@ -1284,11 +1266,21 @@ class TestCompactAlerts(OpenpilotTestCase):
         assert name not in LISTED, f"{name}/{et}: listed, yet drawn as stock"
       if a.alert_status != AlertStatus.normal or a.visual_alert != VisualAlert.none or a.priority > Priority.LOW:
         assert kind == HM.COMPACT_NONE, f"{name}/{et}: {a.alert_status} {a.visual_alert} {a.priority}"
-    assert n_compact > 10 and n_stock > 100, (n_compact, n_stock)
-    # by name too: AEB, FCW, take control, steer required, the disengage-immediately ones, the gateway's own
+    assert n_compact > 10 and n_stock > 100 and prompts == PROMPTS, (n_compact, n_stock, prompts)
+    # every critical alert and every no-entry, whatever its name
+    from openpilot.sunnypilot.selfdrive.selfdrived.events_base import ET
+    n_critical = n_no_entry = 0
     for name, et, a in every_alert():
-      if name in ('aeb', 'stockAeb', 'fcw', 'stockFcw', 'steerSaturated', 'controlsMismatchLateral', 'steerUnavailable',
-                  'driverDistracted3', 'driverUnresponsive3', 'manualRestart', 'speedTooLow', 'pedalPressedAlertOnly',
+      if a.alert_status == AlertStatus.critical or et == ET.NO_ENTRY:
+        n_critical += a.alert_status == AlertStatus.critical
+        n_no_entry += et == ET.NO_ENTRY
+        assert HM.compact_kind(ui_alert(name, et, a), HS.ALL_ON) == HM.COMPACT_NONE, f"{name}/{et}"
+    assert n_critical >= 15 and n_no_entry > 30, (n_critical, n_no_entry)
+    # by name too: AEB, FCW, steer required, the disengage-immediately ones, the gateway's own
+    for name, et, a in every_alert():
+      if name in ('aeb', 'stockAeb', 'fcw', 'stockFcw', 'controlsMismatchLateral', 'steerUnavailable',
+                  'steerTempUnavailable', 'resumeRequired', 'ldw', 'preLaneChangeLeft', 'laneChangeBlocked',
+                  'driverDistracted3', 'driverUnresponsive3', 'speedTooLow', 'pedalPressedAlertOnly',
                   'lkasGatewayEpsLatched', 'lkasGatewayEpsLatchedReminder', 'vsaFault', 'vsaFaultAnnounce'):
         assert HM.compact_kind(ui_alert(name, et, a), HS.ALL_ON) == HM.COMPACT_NONE, f"{name}/{et}"
 
@@ -1329,15 +1321,18 @@ class TestCompactAlerts(OpenpilotTestCase):
       assert kind(name, HS.ALL_ON) == HM.COMPACT_TURN_KIND and kind(name, with_(compact_turn=False)) == HM.COMPACT_NONE
     for name in LISTED:
       assert kind(name, HS.ALL_OFF) == HM.COMPACT_NONE
-    assert kind("manualRestart", HS.ALL_ON) == HM.COMPACT_NONE, "the standstill banner is its own (HudStoppedBanner)"
+    for name in PROMPTS:   # (their own setting: TestTakeControlPrompts)
+      p = with_(compact_limit=False, compact_disengage=False, compact_turn=False)
+      assert HM.compact_kind(prompt(name), p) == TestTakeControlPrompts.NAMES[name], name
 
-  def test_only_a_set_speed_change_frees_the_max_number(self):
+  def test_only_what_draws_nothing_frees_the_max_number(self):
     def a(name):
       return SimpleNamespace(alert_type=f"{name}/{HM.COMPACT_TYPES.get(name, 'warning')}", status=0, visual_alert=0)
     for name in HM.COMPACT_QUIET:
       assert HM.frees_top_icons(a(name), HS.ALL_ON) and not HM.frees_top_icons(a(name), with_(compact_limit=False))
-    for name in (HM.CONFIRM_EVENT, *HM.COMPACT_DISENGAGE, *HM.COMPACT_TURN, "steerSaturated"):
+    for name in (HM.CONFIRM_EVENT, *HM.COMPACT_DISENGAGE, *HM.COMPACT_TURN, "steerSaturated", "manualRestart"):
       assert not HM.frees_top_icons(a(name), HS.ALL_ON), "a banner and the MAX number would share the top left"
+    assert not HM.frees_top_icons(prompt("steerSaturated"), HS.ALL_ON), "the steering limit is a banner"
 
   def test_banner_words(self):
     def a(name, t1="x", t2=""):
@@ -1346,7 +1341,7 @@ class TestCompactAlerts(OpenpilotTestCase):
     assert HM.compact_text(a('manualSteeringRequired')) == ("LANE CENTERING OFF", "manual steering")
     assert HM.compact_text(a('laneTurnRight')) == ("TURNING RIGHT", "")
     assert HM.compact_text(a('other', "Some Text", "Line Two")) == ("Some Text", "line two")
-    assert set(HM.COMPACT_TEXT) == HM.COMPACT_DISENGAGE | HM.COMPACT_TURN
+    assert set(HM.COMPACT_TEXT) == HM.COMPACT_DISENGAGE | HM.COMPACT_TURN | {'steerSaturated'}
     assert HM.confirm_text("Press + to confirm speed limit") == "press + to confirm"
     assert HM.confirm_text("Press - to confirm speed limit") == "press - to confirm"
     assert HM.confirm_text("Speed Limit Assist: set to 60 km/h to engage") == "speed limit assist: set to 60 km/h to engage"
@@ -1369,7 +1364,7 @@ class TestCompactAlerts(OpenpilotTestCase):
     for src in (Path(HM.__file__).parent / n for n in ("hud_draw.py", "hud_renderer.py")):
       assert "to confirm" not in src.read_text(encoding="utf-8"), f"{src.name}: the old wording"
     alerts = (Path(HM.__file__).parent / "hud_alerts.py").read_text(encoding="utf-8")
-    confirm = alerts[alerts.index("def _draw_confirm("):alerts.index("def draw_compact_standstill(")]
+    confirm = alerts[alerts.index("def _draw_confirm("):]
     assert "confirm_text(" not in confirm and confirm.count("confirm_prompt(alert.text1, ") == 2, "the card and the banner"
 
 
@@ -1445,15 +1440,18 @@ class TestUpstreamHunks(OpenpilotTestCase):
   def test_every_hook_in_an_upstream_file_is_marked(self):
     marked(ROAD_VIEW, ("hud_cluster import HudCluster", "self._hud_cluster = HudCluster(", "self._hud_cluster.render(",
                        "hud_rail import HudRail", "self._hud_rail = HudRail(", "self._hud_rail.render(",
-                       "import hud_alerts", "hud_alerts.frees_top_icons("))
-    marked(BALL, ("self.hud_floor_y = -math.inf", "max(dot_height, self.hud_floor_y)"), window=0)
+                       "import hud_alerts", "hud_alerts.frees_top_icons(", "radar_dots.draw(hud_draw.occupied.turn())",
+                       "cluster_edge.set_strip(", "hud_alerts.covers_road(", "self._hud_renderer.lane_block_right()",
+                       "self._hud_rail.hide(ball_hidden)", "hud_draw.occupied.add("), window=4)
+    marked(BALL, ("self.hud_floor_y = -math.inf", "max(dot_height, self.hud_floor_y)", "self.hud_box: tuple",
+                  "self.hud_box = None", "self.hud_box = (dot_x"), window=0)
     marked(ALERTS, ("import hud_alerts", "hud_alerts.draw_compact(", "meta.laneChangeDirection"))
     marked(PARAMS_KEYS, [f'"{k}"' for k in HS.KEYS], window=12)
     marked(VISUALS_YAML, ("id: hud_comma4",))
     marked(MICI_SETTINGS, ("import cloudlog", "def gateway_icon():", "icons_mici/gateway.png", "gateway_icon())"), window=5)
     marked(REPO / ".gitattributes", ("icons_mici/gateway.png -filter",))
     marked(HUD_RENDERER_SP, ("import hud_alerts, hud_draw", "pending_max.drawer = True", "self._draw_pending_max(rect)",
-                             "def drawing_top_icons", "def _draw_pending_max", "standstill_banner.observe(",
+                             "def drawing_top_icons", "def _draw_pending_max", "def timer_gives_way", "def lane_block_right",
                              "self._draw_approach(rect)", "def _draw_approach", "def _approach_blocker",
                              "def _draw_set_speed", "def _draw_card"))
 
@@ -1480,8 +1478,17 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert road.index("self._hud_cluster.render(") < road.index("self._alert_renderer.render(self._content_rect)"), \
       "the cluster is drawn under the alerts"
     assert road.index("self._hud_cluster.render(") > road.index("rl.begin_scissor_mode("), "inside the content rect"
-    rail, ball = road.index("self._hud_rail.render(self.rect)"), road.index("self._confidence_ball.render(self.rect)")
-    assert road.index("rl.end_scissor_mode()") < rail < ball, "the rail is in the ball's strip, and sets its floor first"
+    rail, ball = road.index("self._hud_rail.render(self._content_rect)"), \
+      road.index("self._confidence_ball.render(self._content_rect)")
+    assert road.index("self._hud_renderer.render(self._content_rect)") < rail < ball < road.index("rl.end_scissor_mode()"), \
+      "the rail is in the ball's strip, over the picture, and sets its floor first"
+    # 2026-12-26: D8 (a), the panel on the right on this car, is gone - the panel is upstream's, for every car
+    for gone in ("_panel_on_right", "panel_right", "HONDA_ELESYS"):
+      assert gone not in road, gone
+    assert "side_panel = 0 if show_navigation else SIDE_PANEL_WIDTH" in road
+    assert "def _render_left_panel(self, show_navigation: bool):" in road and "self._render_left_panel(show_navigation)" in road
+    panel = road[road.index("  def _render_left_panel("):road.index("  def close(self")]
+    assert "FORK" not in panel, "upstream's own"
     src = BALL.read_text(encoding="utf-8")
     render = src[src.index("  def _render(self"):]
     assert render.index("dot_height = self._rect.y + dot_height") < render.index("max(dot_height, self.hud_floor_y)") < \
@@ -1498,14 +1505,9 @@ class TestUpstreamHunks(OpenpilotTestCase):
       assert gone not in draw, gone
     assert not hasattr(HM, "confirm_pending") and not hasattr(HM, "SignSlot")
 
-  def test_the_standstill_banner_is_observed_every_frame(self):
-    # deletion trap 1: the cluster used to call observe(); without it the first departure of a drive would keep the
-    # full take-control prompt for the rest of the drive. HudRendererSP renders every frame, with or without an alert.
+  def test_the_frames_alert_is_one_answer_for_all(self):
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    upd = src[src.index("  def _update_state(self)"):src.index("  def _render(self")]
-    assert "hud_alerts.standstill_banner.observe(self._frame_alert()[0])" in upd
-    assert "observe(" not in HUD_CLUSTER.read_text(encoding="utf-8"), "one place calls it"
-    # deletion trap 2: the cluster still hands the alert renderer to the HUD renderer (the box's top-icon question)
+    # the cluster still hands the alert renderer to the HUD renderer (the box's top-icon question)
     cluster = HUD_CLUSTER.read_text(encoding="utf-8")
     assert "hud_renderer.alert_renderer = alert_renderer" in cluster
     # the frame's alert is looked up once a frame (hud_alerts.FrameAlert), for every fork question, and forgotten once
@@ -1563,7 +1565,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert road.index("self._alert_renderer.render(self._content_rect)") < \
       road.index("self._hud_renderer.render(self._content_rect)"), "the alerts publish before the HUD draws, each frame"
     alerts = HUD_ALERTS.read_text(encoding="utf-8")
-    confirm = alerts[alerts.index("def _draw_confirm("):alerts.index("def draw_compact_standstill(")]
+    confirm = alerts[alerts.index("def _draw_confirm("):]
     assert confirm.index("pending_max.publish(") < confirm.index("return\n") < confirm.index("hd.confirm_banner("), \
       "the box or the banner, never both"
 
@@ -1593,7 +1595,13 @@ class TestUpstreamHunks(OpenpilotTestCase):
     cur = src[src.index("  def _current_text"):src.index("  def _draw_card")]
     assert "not self._engaged" in cur, "no MAX named while the stock MAX is not drawn (review M1)"
     card = src[src.index("  def _draw_card"):src.index("  def _frame_alert")]
-    assert "cluster_edge.timer_left" in card and "max_right=" in card, "the card keeps left of the stop timer (review M2)"
+    assert "edge.timer_left" in card and "edge.strip_left" in card and "max_right=" in card, \
+      "the card keeps left of the stop timer (review M2) and of the ball's strip"
+    # 2026-12-26: the popup's 'close follow' at a size that fits, through upstream's own FONT_SIZES, put back at once
+    assert "personality: int = " in up and "FONT_SIZES.personality" in up and "SET_SPEED_PERSISTENCE" in up
+    speed = src[src.index("  def _draw_set_speed"):src.index("  def _popup_due")]
+    assert "dataclasses.replace(sizes, personality=CLOSE_FOLLOW_SIZE)" in speed and \
+      "self._personality, stock_hud.FONT_SIZES = personality, sizes" in speed[speed.index("finally:"):]
 
 
 # ------------------------------------------------------------------------------------------- the gateway icon

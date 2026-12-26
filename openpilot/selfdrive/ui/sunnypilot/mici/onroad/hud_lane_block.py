@@ -29,7 +29,8 @@ that alert is up a refused nudge has no answer at all - no flash, as the tile is
 (Priority.LOWER) never takes the place of an alert at LOW or above (a banner at LOWER or LOWEST it does preempt for its
 0.2 s, so there the chime plays without the flash). That alert has the screen and the sound; the refusal itself is
 unchanged and the tile is back when the alert has gone. A left tile has the top left: the driver-monitoring
-face, the stock MAX number, the coming limit and the confirm's box make way while it shows.
+face, the stock MAX number, the coming limit and the confirm's box make way while it shows; a right one has the top
+right: the confidence ball (as for upstream's own alert), the right rail and 'camera (map)' make way.
 """
 from dataclasses import dataclass
 
@@ -49,7 +50,7 @@ EDGE, CAR = "EDGE", "CAR"
 
 # the tile (device px)
 TILE_W, TILE_H = 92, 100
-MARGIN = 8               # from the content rect's top and side edges; the ball's strip is never drawn on
+MARGIN = 8               # from the content rect's top and side edges
 RADIUS = 18              # concentric with the content rect's corner
 FILL = rl.Color(0, 0, 0, 230)
 ORANGE = rl.Color(255, 115, 0, 255)       # ALERT_COLORS[userPrompt]: today's block alerts
@@ -182,6 +183,9 @@ class LaneBlockTile:
   def covers_left(self) -> bool:
     return self.side() == LEFT
 
+  def covers_right(self) -> bool:
+    return self.side() == RIGHT
+
   def render(self, rect: rl.Rectangle) -> None:
     """Draws this frame's tile, and ends the frame: the next update() steps."""
     self._key = None
@@ -189,7 +193,9 @@ class LaneBlockTile:
     if b is None or self._alpha.x < 1e-2:
       return
     lit = self._flash_t0 is not None and flash_lit(self._t - self._flash_t0)
-    draw_tile(tile_x(rect, b.side), rect.y + MARGIN, b.side, b.word, self._alpha.x, lit)
+    x, y = tile_x(rect, b.side), rect.y + MARGIN
+    draw_tile(x, y, b.side, b.word, self._alpha.x, lit)
+    hd.occupied.add(x, y, x + TILE_W, y + TILE_H)
 
 
 def _arrow(cx: float, cy: float, side: str, col: rl.Color):

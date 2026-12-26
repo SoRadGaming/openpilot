@@ -40,6 +40,7 @@ class ConfidenceBall(Widget, ConfidenceBallSP):
     self._status = StatusFade(0.1)
     self._hidden = False
     self.hud_floor_y = -math.inf  # FORK(HUD): the ball's center stays at or below this; the right rail sets it (hud_rail.py)
+    self.hud_box: tuple | None = None  # FORK(HUD): where the ball was drawn this frame: no radar dot under it (hud_draw.occupied)
 
   def set_hidden(self, hidden: bool):
     self._hidden = hidden
@@ -55,6 +56,7 @@ class ConfidenceBall(Widget, ConfidenceBallSP):
 
   def _render(self, _):
     alpha = self._alpha_filter.update(0.0 if self._hidden else 1.0)
+    self.hud_box = None  # FORK(HUD)
     if alpha < 1e-2:
       return
 
@@ -65,6 +67,7 @@ class ConfidenceBall(Widget, ConfidenceBallSP):
     dot_height = (1 - self._confidence_filter.x) * (self._rect.height - 2 * (status_dot_radius + margin)) + status_dot_radius + margin
     dot_height = self._rect.y + dot_height
     dot_height = max(dot_height, self.hud_floor_y)  # FORK(HUD): below the rail's item, only when it would reach it
+    self.hud_box = (dot_x - status_dot_radius, dot_height - status_dot_radius, dot_x + status_dot_radius, dot_height + status_dot_radius)  # FORK(HUD)
 
     # confidence zones while engaged, top and bottom gradient colors
     if self._confidence_filter.x > 0.5:

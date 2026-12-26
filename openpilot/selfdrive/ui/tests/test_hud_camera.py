@@ -7,10 +7,10 @@ See the LICENSE.md file in the root directory for more details.
 FORK(NSW-CAMERAS): the comma 4's 'camera (map)' (HudCameraAlerts): what decides it (hud_model.CameraState, on mapd's
 customReserved12 - this drive's, still arriving, a camera ahead, its distance run down by vEgo between the 1 Hz
 messages) and how it is drawn, on the real AugmentedRoadView in a headless raylib window (the harness of
-test_hud_render.py): right of the card in MAX's place, under the stop timer at a standstill, never under an alert that
-has the screen, nothing with its setting off - then the frame is pixel-identical to one with no camera at all.
-Set HUD_RENDER_OUT=<dir> to keep the PNGs. (sync1207: the camera view is x 0..464 - the Elesys Accord's side panel on
-the right, D8 (a) - as in test_hud_render.py.)
+test_hud_render.py): right of the card in MAX's place, or under a card too wide to leave room beside it, under the stop
+timer at a standstill, always short of the rail and the ball, touching nothing else the HUD draws on any frame; never
+under an alert that has the screen, nothing with its setting off - then the frame is pixel-identical to one with no
+camera at all. Set HUD_RENDER_OUT=<dir> to keep the PNGs. (The camera view is x 72..536, as in test_hud_render.py.)
 """
 import json
 import os
@@ -126,7 +126,6 @@ def run_cam(name, params, phases):
   20 frames) with its distance run down, as mapd sends it; 'stale': left as it was, no new message."""
   ui_state.params.v = dict(params)
   HS.hud_settings.get(force=True)
-  hud_alerts.standstill_banner.reset()
   view = AugmentedRoadView()
   view.set_rect(rect)
   t = 100.0
@@ -141,13 +140,14 @@ def run_cam(name, params, phases):
           camera(**dict(cam, dist=max(cam.get("dist", 0.0) - v * (i // 20), 0.0)))
       clock["t"] = t
       t += 0.05
-      frame_once(view)
+      frame_once(view, name)
   arr = grab()
   save(arr, name)
   hr = view._hud_renderer
   res[name] = {"rect": [round(x, 1) for x in hr.camera_rect] if hr.camera_rect else None,
                "approach_rect": calls.get("approach_rect"), "box_rect": calls.get("box_rect"),
-               "white": count(arr, (226, 0, CONTENT_R, 150), "white")}
+               "timer_left": hud_alerts.cluster_edge.timer_left if hud_alerts.cluster_edge.timer_left < 1e6 else None,
+               "white": count(arr, (X0 + 226, 0, STRIP, 150), "white")}
   view.close()
   return arr
 
@@ -162,7 +162,13 @@ plain = run_cam("cam_ref_no_camera", ON, [(CRUISE, None, 60), (CRUISE, None, 30)
 on = run_cam("cam_on", ON, [(CRUISE, None, 60), (CRUISE, dict(kind=1, dist=300.0), 30)])
 red = run_cam("cam_red_beside_card", ON, [(CRUISE, None, 60), (COMING, dict(kind=2, dist=260.0), 30)])
 school = run_cam("cam_school_stock_plus", D1, [(CRUISE, None, 60), (COMING, dict(kind=3, dist=150.0), 30)])
+COMING_WIDE = dict(v=110 / KPH, limit=110, ahead=100, ahead_dist=300.0, set_kph=110)
+wide = run_cam("cam_under_wide_card", ON, [(dict(v=110 / KPH), None, 60), (COMING_WIDE, dict(kind=2, dist=390.0), 25)])
+rail = run_cam("cam_beside_rail", ON, [(CRUISE, None, 60), (dict(CRUISE, rail=dict(curve_kph=40, confident=True)),
+                                                            dict(kind=2, dist=300.0), 30)])
 conf = run_cam("cam_beside_confirm", ON, [(CRUISE, None, 60), (dict(v=V60, limit=40, set_kph=60, alert=CONFIRM), dict(kind=1, dist=250.0), 30)])
+conf_wide = run_cam("cam_no_room_beside_confirm", ON, [(CRUISE, None, 60), (dict(v=V60, limit=100, offset=10, set_kph=130, alert=CONFIRM),
+                                                                       dict(kind=1, dist=250.0), 30)])
 stop = run_cam("cam_stopped_under_timer", ON, [(STOP, dict(kind=2, dist=22.0), 60)])
 off = run_cam("cam_setting_off", OFF_CAM, [(CRUISE, None, 60), (CRUISE, dict(kind=1, dist=300.0), 30)])
 crit_ref = run_cam("cam_ref_critical", ON, [(CRUISE, None, 60), (dict(CRUISE, alert=CRITICAL), None, 30)])
@@ -179,6 +185,7 @@ res["stale_vs_plain"] = same(stale, plain_long)
 res["all_off_vs_ref"] = same(all_off, all_off_ref)
 res["on_vs_plain"] = same(on, plain)
 res["on_diff_box"] = diff_box(on, plain)
+res["overlaps"] = overlaps
 print("RESULT " + json.dumps(res), flush=True)
 '''
 
@@ -204,22 +211,38 @@ class TestCameraRender(OpenpilotTestCase):
 
   def test_drawn_top_right_of_the_max_place(self):
     rect = self.r["cam_on"]["rect"]
-    assert rect is not None and rect[:2] == [236.0, 12.0], rect
+    assert rect is not None and rect[:2] == [300.0, 12.0], rect
     assert 100 < rect[2] - rect[0] < 200 and 50 < rect[3] - rect[1] < 90, rect
     assert self.r["cam_on"]["white"] > 200, "the camera and its words, in white"
     x0, y0, x1, y1 = self.r["on_diff_box"]
-    assert x0 >= 236 and y0 >= 12 and x1 <= rect[2] + 1 and y1 <= rect[3] + 1, "nothing else on the screen changes"
+    assert x0 >= 300 and y0 >= 12 and x1 <= rect[2] + 1 and y1 <= rect[3] + 1, "nothing else on the screen changes"
 
-  def test_right_of_the_card_in_both_styles_and_beside_the_confirm(self):
-    for name, key in (("cam_red_beside_card", "approach_rect"), ("cam_school_stock_plus", "approach_rect"),
-                      ("cam_beside_confirm", "box_rect")):
+  def test_beside_the_card_or_under_a_wide_one(self):
+    for name, key, where in (("cam_red_beside_card", "approach_rect", "beside"), ("cam_beside_confirm", "box_rect", "beside"),
+                             ("cam_under_wide_card", "approach_rect", "under")):
       rect, card = self.r[name]["rect"], self.r[name][key]
-      assert rect is not None and card is not None, name
-      assert rect[0] >= card[2] + 10, f"{name}: the camera {rect} keeps right of the card {card}"
+      assert rect is not None and card is not None, f"{name}: {self.r[name]}"
+      if where == "beside":
+        assert rect[0] >= card[2] + 10 and rect[1] == 12.0, f"{name}: the camera {rect} right of the card {card}"
+      else:
+        assert rect[1] >= card[3] + 8 and rect[3] <= 196, f"{name}: the camera {rect} under the card {card}, over the arc"
+    # stock-plus's card with a school camera: where there is room, or nowhere - never over the card or the ball's strip
+    r = self.r["cam_school_stock_plus"]
+    assert r["rect"] is None or r["rect"][0] >= r["approach_rect"][2] + 10 or r["rect"][1] >= r["approach_rect"][3] + 8, r
+    # a three-digit confirm with its key row leaves no room beside or under it: the camera waits
+    r = self.r["cam_no_room_beside_confirm"]
+    assert r["rect"] is None and r["box_rect"] is not None, r
+
+  def test_never_over_anything_else(self):
+    assert self.r["overlaps"] == {}, self.r["overlaps"]
+    for name, r in self.r.items():
+      if isinstance(r, dict) and r.get("rect"):
+        assert r["rect"][2] < 470, f"{name}: short of the rail's item and the ball: {r}"
+    assert self.r["cam_beside_rail"]["rect"][:2] == [300.0, 12.0], self.r["cam_beside_rail"]
 
   def test_under_the_stop_timer_at_a_standstill(self):
-    rect = self.r["cam_stopped_under_timer"]["rect"]
-    assert rect is not None and rect[1] == 72.0, rect
+    r = self.r["cam_stopped_under_timer"]
+    assert r["rect"] is not None and r["rect"][1] == 72.0 and r["timer_left"] is not None, r
 
   def test_nothing_with_its_setting_off_under_an_alert_with_none_ahead_or_when_mapd_is_silent(self):
     for name in ("cam_setting_off", "cam_under_critical", "cam_none_ahead", "cam_mapd_silent"):

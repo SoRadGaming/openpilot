@@ -23,16 +23,19 @@ One toggle defaults OFF: HudRadarDots (push13, 2026-10-24) - the radar's tracks 
 them, and off it draws nothing and opens no socket.
 
 Round 5 (2026-10-09, the owner's option A) took the live speed, the speed-limit sign and its zone styling, and the next
-lower limit off the screen, with their settings; the stop timer stays top right. The coming limit is now announced in
+lower limit off the screen, with their settings; the stop timer stays, top right, left of the confidence ball. The coming limit is now announced in
 the stock MAX number's place (HudApproachingLimit, hud_model.ApproachState).
 
 FORK(NSW-CAMERAS) push13: HudCameraAlerts - 'camera (map)' right of that place, before a fixed speed, red-light or
 school-zone camera on the road ahead (hud_model.CameraState). Display only; no chime (a chime needs a selfdrived event,
 which this batch may not add to cereal).
 
-FORK(CLOSE-FOLLOW) release13: HudCloseFollow - a small two-car mark at the foot of the right strip while close follow is
+FORK(CLOSE-FOLLOW) release13: HudCloseFollow - a small two-car mark at the foot of the ball's strip while close follow is
 live and raising the plan, so following closer (hud_model.CloseFollowCue, customReserved15); the planned stop and the
 curve keep the strip's top, and the confidence ball draws over the mark when it comes down that far.
+
+2026-12-26: HudStoppedBanner kept its key and changed what it draws - the two take-control prompts small (hud_model.py):
+stopped, the orange wheel and nothing over the road; the steering limit, a small orange banner and the wheel.
 """
 import math
 import time
@@ -42,9 +45,9 @@ from dataclasses import dataclass
 REFRESH_S = 1.0
 
 PARAM_STOPPED_TIMER = "HudStoppedTimer"     # at a standstill a stopwatch and m:ss, top right
-PARAM_STOPPED_BANNER = "HudStoppedBanner"   # 'take control / resume driving manually' as a compact banner
-PARAM_PLANNED_STOP = "HudPlannedStop"       # right strip: where the model's speed plan comes to a stop, and how far
-PARAM_CURVE = "HudCurve"                    # right strip: slowing for a curve, and openpilot's target speed for it
+PARAM_STOPPED_BANNER = "HudStoppedBanner"   # the two take-control prompts small: stopped, only the orange wheel
+PARAM_PLANNED_STOP = "HudPlannedStop"       # above the confidence ball: where the model's speed plan comes to a stop, and how far
+PARAM_CURVE = "HudCurve"                    # the same place: slowing for a curve, and openpilot's target speed for it
 PARAM_COMPACT_LIMIT = "HudCompactLimitPrompts"  # the speed-limit prompts small: the box in MAX's place, or nothing
 PARAM_COMPACT_DISENGAGE = "HudCompactDisengage"  # 'cruise off' / 'lane centering off' as a banner
 PARAM_COMPACT_TURN = "HudCompactTurn"       # 'turning left / right' as a banner
@@ -55,7 +58,7 @@ PARAM_LANE_BLOCK = "HudLaneBlock"
 PARAM_LIMIT_STYLE = "HudLimitStyle"         # INT: how the coming limit and the confirm are drawn there (STYLES)
 PARAM_RADAR_DOTS = "HudRadarDots"           # every radar track as a dot on the road (radar_dots.py); defaults OFF
 PARAM_CAMERA = "HudCameraAlerts"            # FORK(NSW-CAMERAS): 'camera (map)' before a camera on the road ahead
-PARAM_CLOSE_FOLLOW = "HudCloseFollow"       # FORK(CLOSE-FOLLOW): the right strip's foot - close follow following closer
+PARAM_CLOSE_FOLLOW = "HudCloseFollow"       # FORK(CLOSE-FOLLOW): bottom right, under the ball - close follow following closer
 
 STYLE_SPLIT, STYLE_STOCK_PLUS = 0, 1        # D3 'split card' (the default), D1 'stock-plus'
 STYLES = (STYLE_SPLIT, STYLE_STOCK_PLUS)

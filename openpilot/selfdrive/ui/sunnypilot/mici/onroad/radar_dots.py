@@ -27,7 +27,9 @@ When. The model renderer lays the dots out (update(), where the transform and th
 them (draw(), mici augmented_road_view.py) right after its bottom fade, still inside the camera's scissor and under the
 alerts. Drawn under the fade, a track nearer than about 10-12 m - exactly the range where the clutter guard holds one
 and a stopped queue sits - was dimmed to nothing (review, push13). draw() draws only what update() laid out since the
-last draw, so a frame the model renderer leaves early (no model or calibration yet) draws no dots.
+last draw, so a frame the model renderer leaves early (no model or calibration yet) draws no dots. A dot that would touch
+something the HUD draws over the road - the stop timer, the rail, the ball, a card, a banner - is left out
+(hud_draw.occupied: where they were on the frame before).
 
 Cost. With the toggle off the UI does no work for it: radarTracks is NOT in the UI's shared SubMaster, no socket is
 open, nothing is parsed, projected or drawn - one cached settings read a frame (hud_settings, re-read from the params
@@ -41,7 +43,7 @@ only CAN errors invalid (commaai #39185), so the rest are read here, once per me
 """
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -169,6 +171,10 @@ def draw_dot(center, r: float, mark: int) -> None:
     rl.draw_ring(center, 0.0, r, 0.0, 360.0, SEGMENTS, FILL[mark])
 
 
+def touches(x: float, y: float, r: float, boxes: Iterable[tuple]) -> bool:
+  return any(x0 - r < x < x1 + r and y0 - r < y < y1 + r for x0, y0, x1, y1 in boxes)
+
+
 class TracksSocket:
   """radarTracks on a conflated socket of its own, read without waiting and without a poller."""
   def __init__(self):
@@ -240,10 +246,12 @@ class RadarDots:
       self._draw = [(rl.Vector2(d.x, d.y), d.r, d.mark) for d in self.dots]
     return self.dots
 
-  def draw(self) -> None:
-    """The dots update() laid out, over the bottom fade; nothing on a frame update() did not run."""
+  def draw(self, keep_off: Iterable[tuple] = ()) -> None:
+    """The dots update() laid out, over the bottom fade; nothing on a frame update() did not run. keep_off: the HUD's
+    places, (x0, y0, x1, y1) in screen px; a dot that would touch one is not drawn."""
     if not self._fresh:
       return
     self._fresh = False
     for center, r, mark in self._draw:
-      draw_dot(center, r, mark)
+      if not touches(center.x, center.y, r + RIM, keep_off):
+        draw_dot(center, r, mark)

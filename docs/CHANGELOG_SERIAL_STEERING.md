@@ -15,6 +15,44 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-26 — the comma 4 screen after the first openpilot 1.0 drives (branch `hud-1226`, not pushed, not driven; boards unchanged)
+
+You said the driver face, the speed indicator and the steering wheel look wrong outside the black bar, and that the 'take
+control' message is useless: just make the wheel orange. Both were ours. The openpilot 1.0 sync had kept the black bar on
+the right on this car (decision D8), so upstream's three items for it landed on the camera picture. And every stop raises
+'TAKE CONTROL / Resume Driving Manually' on this car: 66 s of a 6 minute drive, each time only because the car was stopped.
+Drawing only: no sound, alert, priority, steering, braking, panda or board change.
+
+### What you will notice
+
+* **The black bar is on the left**, as in stock openpilot 1.0, with the face, the speed indicator and the wheel in it.
+* **Your planned stop, the curve and the confidence ball are top right**, over the camera picture, with a soft dark edge so
+  they read against a bright sky. The stopwatch and the close-follow mark have the same edge.
+* **Stopped: only the orange wheel.** No words over the road, and no full-screen version when the car ahead moves off. The
+  stopwatch stays up through the whole stop.
+* **'Take control, turn exceeds limit'** - openpilot is steering as hard as it can and it is not enough - is a small orange
+  banner top left and the orange wheel, with its usual sound. If you would rather have the wheel alone for this one too, it
+  is one word: `STEER_LIMIT_ALERT` in `hud_model.py`, `"banner"` to `"wheel"`.
+* **Nothing lies on anything else.** The stopwatch makes way while a speed limit card or the personality popup is up, the
+  cards stop short of the ball, `camera (map)` goes under a card that is too wide (and waits while a wide confirm leaves no
+  room at all), a lane-block tile on the right has the ball's place while it shows, and no radar dot is drawn under any of
+  them.
+* The personality popup's 'close follow' is a little smaller, so it stays clear of the ball.
+* The setting is still `HudStoppedBanner`. In sunnylink it is now called **Small Take Control Prompts**; off gives both
+  prompts back full screen. With every HUD setting off the screen is stock openpilot, pixel for pixel.
+
+### What has not changed
+
+Every red alert, AEB and forward-collision warning, every 'openpilot unavailable', and every other 'take control' covers the
+screen as before. The two prompts are drawn small only in the exact form they have today; anything else under the same name
+is drawn stock.
+
+### Where
+
+The code is in `selfdrive/ui/sunnypilot/mici/onroad/hud_*.py`; how upstream's road view calls it is in `fork/README.md`
+(area HUD). `test_hud_render.py` checks on every frame it draws that no two of the parts touch and that the side panel is
+upstream's.
+
 ## 2026-12-23 — openpilot 1.0 (pushed, not driven; boards unchanged)
 
 The fork is on upstream sunnypilot `3f96baee4`, which is openpilot 1.0, with opendbc `4cae2ae0`. What you will notice, what

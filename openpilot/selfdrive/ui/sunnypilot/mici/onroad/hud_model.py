@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 FORK(HUD): what the comma 4 HUD shows, decided from the messages - no drawing here (hud_cluster.py, hud_alerts.py and
 hud_renderer.py draw it), so every rule is testable without a window.
 
-THE CLUSTER, top right (HudStoppedTimer), is the stop time only: after TIMER_DELAY_S at a standstill (carState), a
+THE CLUSTER, top, left of the ball's strip (HudStoppedTimer), is the stop time only: after TIMER_DELAY_S at a standstill (carState), a
 stopwatch and m:ss. Round 5 (2026-10-09, the owner's option A) removed the live speed, the speed-limit sign with its
 school-zone lamps and electronic-sign styling, and the next lower limit, with their settings: the car's own dash has the
 speed, and the coming limit is announced top left instead (below). Nothing on the screen marks a school zone now.
@@ -40,11 +40,21 @@ vEgo since):
 COMPACT ALERTS (HudCompactLimitPrompts / HudCompactDisengage / HudCompactTurn, drawn by hud_alerts.py): an alert is drawn
 small only when its FULL ALERT TYPE (event name AND event type, COMPACT_TYPES) is in an enabled group below AND it is
 AlertStatus.normal AND VisualAlert.none AND it is not an 'openpilot Unavailable'. Anything else - any critical or
-userPrompt alert, any 'take control' or steer-required one, AEB / FCW, a no-entry ('openpilot unavailable', which is
-itself normal / LOW / none, so the status test alone would not stop it), the UI's own 'system unresponsive' alerts (no
-event name), an alert upstream adds tomorrow, under a new name or a new type of a listed one - is drawn exactly as stock.
+userPrompt alert, any 'take control' or steer-required one but the two named below, AEB / FCW, a no-entry ('openpilot
+unavailable', which is itself normal / LOW / none, so the status test alone would not stop it), the UI's own 'system
+unresponsive' alerts (no event name), an alert upstream adds tomorrow, under a new name or a new type of a listed one -
+is drawn exactly as stock.
 test_hud_cluster walks every event, proves no listed one can be anything but normal / LOW / none, and fails if a listed
 name gains or loses an event type.
+
+THE TWO TAKE-CONTROL PROMPTS (HudStoppedBanner, PROMPT_TYPES; 2026-12-26). The two orange userPrompt / LOW alerts this car
+raises in ordinary driving are the only exceptions to 'any userPrompt is stock', each under its one full type AND its
+one status AND its one visual:
+  manualRestart         'TAKE CONTROL / Resume Driving Manually', up for the whole of every stop: nothing over the road,
+                        also when the car ahead moves off. Upstream's orange wheel says it (augmented_road_view).
+  steerSaturated        'take control / turn exceeds limit': STEER_LIMIT_ALERT picks a small orange banner (and the orange
+                        wheel) or the orange wheel alone. The sound is soundd's, from selfdriveState: untouched.
+With the setting off both are upstream's full-screen alerts.
 
 WHAT FEEDS THE RIGHT RAIL (RailState, drawn by hud_rail.py in the confidence ball's strip), one item at a time, a planned
 stop before a curve, and what a missing message does:
@@ -113,9 +123,13 @@ TIMER_DELAY_S = 1.0     # a standstill this long before the stopwatch shows
 # down by vEgo this long at most, then it goes), APPROACH_JUMP_M (10 m: mapd's figure coming back up by one period's
 # run-down + this is noise, held; more is news), NSW_NO_LOOKAHEAD and reached().
 
+# the two take-control prompts HudStoppedBanner draws small (above)
 STANDSTILL_EVENT = 'manualRestart'
-LEAD_DEPART_MS = 1.0    # m/s: the car ahead is moving off ...
-LEAD_DEPART_S = 0.4     # ... continuously for this long (radarState is 20 Hz: 8 frames), so radar noise cannot do it
+STEER_LIMIT_EVENT = 'steerSaturated'
+# HOW 'turn exceeds limit' IS DRAWN, the one word to change:
+#   "banner"  a small orange banner top left and the orange wheel
+#   "wheel"   the orange wheel alone
+STEER_LIMIT_ALERT = "banner"
 
 # the compact confirm's card outline, from the frame it is first half visible: it flashes solid BOX_BLINKS times,
 # BOX_BLINK_ON_S lit and BOX_BLINK_OFF_S not - 2.8 flashes a second, under the 3 Hz photosensitivity line - then, while
@@ -159,8 +173,11 @@ COMPACT_TURN = frozenset({'laneTurnLeft', 'laneTurnRight'})
 # either table gives a listed name any other
 COMPACT_TYPES = dict.fromkeys(COMPACT_LIMIT | COMPACT_TURN | {'manualLongitudinalRequired'}, 'warning')
 COMPACT_TYPES['manualSteeringRequired'] = 'userDisable'
+# the two prompts: the one (event type, visual) each is raised with, always userPrompt; anything else is stock
+PROMPT_TYPES = {STANDSTILL_EVENT: ('warning', VisualAlert.none), STEER_LIMIT_EVENT: ('warning', VisualAlert.steerRequired)}
 NO_ENTRY_TEXT = 'openpilot unavailable'   # NoEntryAlert's words: never compact, whatever its type
 COMPACT_NONE, COMPACT_LIMIT_KIND, COMPACT_DISENGAGE_KIND, COMPACT_TURN_KIND = 0, 1, 2, 3
+COMPACT_STANDSTILL_KIND, COMPACT_STEER_KIND = 4, 5
 # the banners' words: the stock texts, shortened to fit top left ('Smart/Adaptive Cruise Control: OFF / Manual Speed
 # Control Required', 'Automatic Lane Centering is OFF / Manual Steering Required', 'Turning Left')
 COMPACT_TEXT = {
@@ -168,6 +185,7 @@ COMPACT_TEXT = {
   'manualSteeringRequired': ("LANE CENTERING OFF", "manual steering"),
   'laneTurnLeft': ("TURNING LEFT", ""),
   'laneTurnRight': ("TURNING RIGHT", ""),
+  STEER_LIMIT_EVENT: ("TAKE CONTROL", "turn exceeds limit"),
 }
 
 
@@ -428,10 +446,16 @@ def compact_kind(alert, s: HudSettings) -> int:
   """Which compact group draws this alert (COMPACT_*_KIND), or COMPACT_NONE: the stock drawing. Only a listed EVENT NAME
   under its one recorded EVENT TYPE (COMPACT_TYPES) with its group's setting on, and only while the alert is normal, asks
   for no visual and is not an 'openpilot Unavailable': a listed event raised critical, userPrompt, steer-required or as a
-  no-entry by some future table is drawn as stock."""
+  no-entry by some future table is drawn as stock. The two prompts (PROMPT_TYPES) likewise, but userPrompt with their own
+  visual."""
   if alert is None or not alert.alert_type:
     return COMPACT_NONE
   name, _, event_type = alert.alert_type.partition('/')
+  if name in PROMPT_TYPES:
+    if not s.stopped_banner or _enum(alert.status) != AlertStatus.userPrompt or \
+       (event_type, _enum(alert.visual_alert)) != PROMPT_TYPES[name] or _says_unavailable(alert):
+      return COMPACT_NONE
+    return COMPACT_STANDSTILL_KIND if name == STANDSTILL_EVENT else COMPACT_STEER_KIND
   if COMPACT_TYPES.get(name) != event_type or _enum(alert.status) != AlertStatus.normal or \
      _enum(alert.visual_alert) != VisualAlert.none or _says_unavailable(alert):
     return COMPACT_NONE
@@ -445,12 +469,15 @@ def compact_kind(alert, s: HudSettings) -> int:
 
 
 def frees_top_icons(alert, s: HudSettings) -> bool:
-  """Drawn as nothing at all (the set speed changed): the stock MAX number may show, as with no alert."""
-  return compact_kind(alert, s) == COMPACT_LIMIT_KIND and event_name(alert) in COMPACT_QUIET
+  """Drawn as nothing at all (the set speed changed, the standstill prompt, 'turn exceeds limit' as the wheel alone): the
+  stock MAX number may show, as with no alert."""
+  kind = compact_kind(alert, s)
+  return kind == COMPACT_STANDSTILL_KIND or (kind == COMPACT_STEER_KIND and STEER_LIMIT_ALERT == "wheel") or \
+    (kind == COMPACT_LIMIT_KIND and event_name(alert) in COMPACT_QUIET)
 
 
 def compact_text(alert) -> tuple[str, str]:
-  """(line 1, line 2) of a compact disengage or turn banner: COMPACT_TEXT, or the alert's own words."""
+  """(line 1, line 2) of a compact banner: COMPACT_TEXT, or the alert's own words."""
   return COMPACT_TEXT.get(event_name(alert), (alert.text1, alert.text2.lower()))
 
 
@@ -485,52 +512,6 @@ def confirm_lower(text1: str) -> bool | None:
   """The direction the confirm text asks for: True '-', False '+', None neither (the PCM text)."""
   t = text1.lower()
   return True if "press -" in t else False if "press +" in t else None
-
-
-def short_line2(text2: str) -> str:
-  """The banner's second line: 'Resume Driving Manually' fits the banner as 'resume manually'."""
-  t = text2.lower()
-  return "resume manually" if t == "resume driving manually" else t
-
-
-class StandstillBanner:
-  """Whether the standstill prompt is drawn compact. The FULL alert comes back once the car ahead moves off (this
-  drive's radarState, still arriving, with leadOne faster than LEAD_DEPART_MS for LEAD_DEPART_S) and stays full until
-  the prompt clears; the next stop starts compact again.
-
-  "Until the prompt clears" needs observe(): HudRendererSP._update_state calls it EVERY frame with the alert the renderer
-  will draw (the previous one while it fades out, None when there is none). compact() alone cannot see the prompt go - the alert
-  renderer stops asking the moment there is no alert - and the first departure of a drive would stick for all of it.
-  Since round 5 the HUD renderer, drawn AFTER the alert renderer, calls it (the cluster did, before it); it is handed
-  the frame's alert as it was before the alert renderer drew (hud_alerts.frame_alert, looked up once a frame), so it
-  ends the prompt on the same frame as when the cluster called it: the frame after the fade-out finished."""
-  def __init__(self):
-    self.departed = False
-    self._moving_since: float | None = None
-
-  def reset(self):
-    self.departed = False
-    self._moving_since = None
-
-  def observe(self, alert):
-    """Every frame, with what the alert renderer will draw: anything but the standstill prompt (or nothing) ends it."""
-    if event_name(alert) != STANDSTILL_EVENT:
-      self.reset()
-
-  def compact(self, alert, settings: HudSettings, sm, started_frame: int, now: float) -> bool:
-    """Idempotent within a frame (the same now): the cluster and the alert renderer both ask."""
-    if not settings.stopped_banner or event_name(alert) != STANDSTILL_EVENT:
-      self.reset()
-      return False
-    lead = sm['radarState'].leadOne
-    if fresh(sm, 'radarState', started_frame) and real_lead(lead) and lead.vLead > LEAD_DEPART_MS:
-      if self._moving_since is None:
-        self._moving_since = now
-      if now - self._moving_since >= LEAD_DEPART_S:
-        self.departed = True
-    else:
-      self._moving_since = None
-    return not self.departed
 
 
 def pending_limit(sm, is_metric: bool) -> tuple[int, int]:

@@ -12,11 +12,13 @@ one step a frame however many times it is asked.
 
 Then the real AugmentedRoadView in a headless raylib window (a child process, as test_hud_render.py; skipped where no
 window opens; HUD_RENDER_OUT=<dir> keeps the PNGs), each frame against the same view with the tile neutralised - the
-stock drawing. The car is the Elesys Accord, so the side panel is on the right (sync1207 D8 (a)): the camera view is
-536 - 72 = 464 px wide and the right tile's edge is at 464 - 8. (Until sync1207 the turn-intent arrow over the wheel was
-kept up under the tile; upstream removed that arrow with the side panel's move, commaai #39317.)
+stock drawing. The camera view is x 72..536, right of the side panel, and the right tile's edge is at 536 - 8. (Until
+sync1207 the turn-intent arrow over the wheel was kept up under the tile; upstream removed that arrow with the side
+panel's move, commaai #39317.)
   * the tile on the blinker's side - right or left - and only there; EDGE and CAR differ only in the word;
-  * a left tile has the top left: the face and the stock MAX number make way - and (push7, with the MAX card of
+  * a right tile has the top right, as upstream's lane-change alert does: the confidence ball and the right rail are hidden
+    while it is up;
+  * a left tile has the top left: the stock MAX number makes way - and (push7, with the MAX card of
     HudLimitStyle) the coming limit's card in either style, which goes on the frame and comes back once the tile has
     faded out; a right tile leaves the card drawn, clear of it; the confirm's card, an alert, cuts the tile;
   * a refused nudge flashes the rim twice, then the rim is still;
@@ -208,7 +210,7 @@ class TestHooks(OpenpilotTestCase):
     render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): the confirm's card, the coming limit")]
     assert render.index("self._draw_approach(rect)") < render.index("self._lane_block.render(") < \
       render.index("hud_alerts.frame_alert.clear()"), "drawn last of the top items, before the frame's alert is forgotten"
-    # sync1207: the road view's left column (the panel on the right, D8 (a)) asks drawing_top_icons() after the HUD has
+    # sync1207: the road view (its left column, while navigation has the panel) asks drawing_top_icons() after the HUD has
     # drawn; it gets the frame's answer, taken before the tile's render ends the frame - no second step of the tile
     assert render.index("self._drawn_top_icons = self.drawing_top_icons()") < render.index("self._lane_block.render(")
     top = src[src.index("  def drawing_top_icons"):src.index("  def _update_one_bar")]
@@ -262,7 +264,7 @@ class FakeParams:
 ui_state.params = FakeParams()
 from opendbc.car.honda.values import HONDA_ELESYS
 from opendbc.car.structs import car
-ui_state.CP = car.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])   # the side panel on the right (D8 (a))
+ui_state.CP = car.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])
 ui_state.started = True
 ui_state._started_frame = 1   # (private since sync1207, commaai #39385; the HUD reads it via hud_alerts)
 ui_state.is_metric = True
@@ -377,7 +379,6 @@ def run(params, steps, stock=False):
   alpha on every frame."""
   ui_state.params.v = dict(params)
   HS.hud_settings.get(force=True)
-  hud_alerts.standstill_banner.reset()
   view = AugmentedRoadView()
   view.set_rect(rect)
   if stock:
@@ -405,6 +406,8 @@ def mask(arr, kind):
     return (r > 200) & (g > 70) & (g < 160) & (b < 60)
   if kind == "white":
     return (r > 200) & (g > 200) & (b > 200)
+  if kind == "grey":    # the ball of a model with no confidence yet
+    return (abs(r - g) < 12) & (abs(g - b) < 12) & (r > 50) & (r < 180)
   if kind == "green":   # the turn-signal arrow, at any point of its blink
     return (g > 30) & (g > 2 * r) & (g > 1.5 * b)
   raise KeyError(kind)
@@ -426,11 +429,12 @@ def diff_outside(a, b, boxes):
   return int(d.sum())
 
 
-CONTENT_R = 536 - 72                    # the camera view's right edge: the side panel is on the right (D8 (a))
+X0, CONTENT_R = 72, 536                 # the camera view, right of the side panel
 TILE_R = (CONTENT_R - 8 - 92, 8, CONTENT_R - 8, 108)
-TILE_L = (8, 8, 100, 108)
+TILE_L = (X0 + 8, 8, X0 + 100, 108)
 ARROW_SLOT_R = (CONTENT_R - 106, 5, CONTENT_R - 2, 101)
-LEFT_TOP = (0, 0, 200, 170)             # the stock MAX number, the face and the longitudinal indicator: the top left
+LEFT_TOP = (X0, 0, X0 + 200, 170)       # the stock MAX number: the top left
+STRIP = (464, 0, 536, 240)              # the confidence ball's and the rail's, under a right tile
 HALO_R = (CONTENT_R - 114, 0, CONTENT_R, 122)
 out = {}
 
@@ -441,9 +445,9 @@ for name, kw in {"edge_right": dict(lc="pre", edge=True), "edge_left": dict(lc="
   (st,), _, (stock_top,) = run(ON, [(kw, 100, name)], stock=True)
   tile = TILE_L if kw.get("side") == "left" else TILE_R
   other = TILE_R if tile is TILE_L else TILE_L
-  # on the left the face, the stock MAX number and the longitudinal indicator (upstream's left column, which gives way
-  # to the top icons) make way: their place too
-  out[name] = {"outside": diff_outside(on, st, [tile] + ([LEFT_TOP] if tile is TILE_L else [])),
+  # on the left the stock MAX number makes way, on the right the ball: their place too
+  out[name] = {"outside": diff_outside(on, st, [tile, LEFT_TOP if tile is TILE_L else STRIP]),
+               "ball": count(on, STRIP, "grey"), "stock_ball": count(st, STRIP, "grey"),
                "tile_orange": count(on, tile, "orange"), "other_orange": count(on, other, "orange"),
                "tile_white": count(on, tile, "white"), "top_icons": top, "stock_top_icons": stock_top}
   out[name + "_img"] = on.tolist() if name in ("edge_right", "car_right") else None
@@ -456,7 +460,8 @@ out["edge_vs_car_box"] = [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.ma
 # a left tile takes the top left from the stock MAX number (the first 2.5 s after engaging)
 (on,), _, _ = run(ON, [(dict(lc="pre", side="left", edge=True), 20, "max_left")])
 (st,), _, _ = run(ON, [(dict(lc="pre", side="left", edge=True), 20, "max_left")], stock=True)
-out["max"] = {"on": count(on, (100, 0, 200, 140), "white"), "stock": count(st, (100, 0, 200, 140), "white")}
+MAX_RIGHT = (X0 + 100, 0, X0 + 200, 140)   # right of the tile
+out["max"] = {"on": count(on, MAX_RIGHT, "white"), "stock": count(st, MAX_RIGHT, "white")}
 
 # a refused nudge: the rim flashes twice, then is still
 steps = [(dict(lc="pre", edge=True), 40, "flash_before")] + \
@@ -513,7 +518,6 @@ def run_cards(params, steps):
   """run(), but every frame's cards, the tile's alpha and side and the face's answer (as the view asked it)."""
   ui_state.params.v = dict(params)
   HS.hud_settings.get(force=True)
-  hud_alerts.standstill_banner.reset()
   view = AugmentedRoadView()
   view.set_rect(rect)
   hr = view._hud_renderer
@@ -613,7 +617,7 @@ class TestLaneBlockRender(OpenpilotTestCase):
 
   def test_edge_and_car_differ_only_in_the_word(self):
     x0, y0, x1, y1 = self.r["edge_vs_car_box"]
-    assert 464 - 8 - 92 <= x0 and x1 < 464 - 8 and y0 >= 8 + 60 and y1 < 108, self.r["edge_vs_car_box"]
+    assert 536 - 8 - 92 <= x0 and x1 < 536 - 8 and y0 >= 8 + 60 and y1 < 108, self.r["edge_vs_car_box"]
 
   def test_a_left_tile_has_the_top_left(self):
     left, right = self.r["edge_left"], self.r["edge_right"]
@@ -676,7 +680,7 @@ class TestLaneBlockRender(OpenpilotTestCase):
       right = m["phases"][3]
       assert all(r["side"] == "right" and self.kinds(r, style) == [self.APPROACH] for r in right), f"{tag} {right}"
       x1 = max(c[2][2] for r in right for c in r["cards"])
-      assert m["tile_r_orange"] > 400 and x1 < 464 - 8 - 92, f"{tag}: the card ends at x {x1}, left of the tile's 364"
+      assert m["tile_r_orange"] > 400 and x1 < 536 - 8 - 92, f"{tag}: the card ends at x {x1}, left of the tile's 436"
 
   def test_the_confirms_card_cuts_the_tile(self):
     for tag, style in (("d3", "split"), ("d1", "plus")):

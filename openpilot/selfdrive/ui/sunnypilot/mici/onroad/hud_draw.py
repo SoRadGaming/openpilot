@@ -20,6 +20,7 @@ scale.
 """
 import itertools
 import math
+from collections.abc import Callable
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -69,6 +70,25 @@ class Clip:
 
 
 clip = Clip()
+
+
+class Occupied:
+  """Where the HUD draws, (x0, y0, x1, y1) in screen px: the radar dots, drawn under it, keep off it (radar_dots.py). The
+  dots come first in a frame, so they go by the frame before: whoever draws add()s, and the road view turn()s once a
+  frame."""
+  def __init__(self):
+    self._now: list[tuple] = []
+
+  def add(self, x0: float, y0: float, x1: float, y1: float) -> None:
+    self._now.append((x0, y0, x1, y1))
+
+  def turn(self) -> list[tuple]:
+    """The last frame's places; a new frame starts."""
+    last, self._now = self._now, []
+    return last
+
+
+occupied = Occupied()
 
 # (font, character) -> (advance, ink x, ink y, ink width, ink height) at the font's own size (baseSize), from the pen
 # position and the top of the line box; ink width 0: no ink (a space)
@@ -123,6 +143,72 @@ def _measure(w: FontWeight, chars: list[str]) -> None:
       _glyphs[(w, ch)] = (adv, x0, y0, x1 - x0, y1 - y0)
     region[:] = saved
     clip.restore()
+
+
+# ---- a glyph with a soft dark edge, for the things drawn straight on the camera picture (the right rail, the stop timer)
+STAMP_PAD = 14                 # px round a stamp for its shadow
+STAMP_EDGE = (1.5, 1.8, 0.8)   # (sigma px, gain, at most): a tight dark edge, which holds a white stroke on a white sky ...
+STAMP_SOFT = (4.0, 1.0, 0.75)  # ... and upstream's text shadow round it (mici confidence_ball: SHADOW_SIGMA, SHADOW_ALPHA)
+STAMP_OFFSET = 2               # the soft one is this many px down, as upstream's
+STAMPS_MAX = 128             # kept: a stop's distance alone runs through ~60
+
+
+class Stamp(NamedTuple):
+  glyph: np.ndarray    # coverage, 0..255, k device px a px
+  shadow: np.ndarray   # the shadow's alpha outside the glyph, 0..255, 1x, STAMP_PAD px larger on every side
+  w: int
+  h: int
+
+
+_stamps: dict[tuple, Stamp] = {}
+
+
+def _blur(m: np.ndarray, sigma: float) -> np.ndarray:
+  ys, xs = (np.arange(n) for n in m.shape)
+  ky, kx = (np.exp(-np.subtract.outer(n, n) ** 2 / (2 * sigma ** 2)) for n in (ys, xs))
+  return ky @ m @ kx / (2 * math.pi * sigma ** 2)
+
+
+def stamp(key: tuple, w: int, h: int, draw: Callable[[], object]) -> Stamp:
+  """What draw() draws in white inside (0, 0, w, h), once per key, as coverage and its shadow. It is drawn at the screen's
+  top left and read back, and the screen put back as it was, as upstream's _text_shadow does."""
+  if key in _stamps:
+    return _stamps[key]
+  rl.cpu.target_raylib()
+  screen = rl.cpu.screen()
+  k = screen.shape[1] // gui_app.width
+  region = screen[screen.shape[0] - h * k:, :w * k]
+  saved = region.copy()
+  region[:] = 0
+  rl.begin_scissor_mode(0, 0, w, h)
+  draw()
+  rl.cpu.target_raylib()
+  glyph = np.ascontiguousarray(region[::-1, :, 0]).copy()
+  region[:] = saved
+  clip.restore()
+  m = np.pad(glyph.reshape(h, k, w, k).mean(axis=(1, 3)) / 255, STAMP_PAD)
+  edge, soft = (most * np.minimum(1.0, gain * _blur(m, sigma)) for sigma, gain, most in (STAMP_EDGE, STAMP_SOFT))
+  soft = np.roll(soft, STAMP_OFFSET, axis=0)
+  # nothing under the glyph itself, so a glyph fading in or out is never darkened by its own shadow
+  dark = (1.0 - (1.0 - edge) * (1.0 - soft)) * (1.0 - m)
+  if len(_stamps) >= STAMPS_MAX:
+    _stamps.pop(next(iter(_stamps)))
+  _stamps[key] = Stamp(glyph, np.ascontiguousarray(np.rint(255 * dark), dtype=np.uint8), w, h)
+  return _stamps[key]
+
+
+def draw_stamp(s: Stamp, x: float, y: float, col: rl.Color, alpha: float) -> None:
+  """The stamp with its top left at (x, y), in col, over its shadow; alpha fades both."""
+  alpha = max(0.0, min(1.0, alpha))
+  x, y = round(x), round(y)
+  gh, gw = s.glyph.shape
+  sh, sw = s.shadow.shape
+  rl.cpu.target_raylib()
+  rl.cpu.blit(s.shadow, sw, sh, sw, True, rl.Rectangle(0, 0, sw, sh),
+              rl.Rectangle(x - STAMP_PAD, y - STAMP_PAD, sw, sh), rl.Vector2(0, 0), 0.0,
+              rl.Color(0, 0, 0, int(255 * alpha)), True)
+  rl.cpu.blit(s.glyph, gw, gh, gw, True, rl.Rectangle(0, 0, gw, gh), rl.Rectangle(x, y, s.w, s.h), rl.Vector2(0, 0), 0.0,
+              rl.Color(col.r, col.g, col.b, int(col.a * alpha)), True)
 
 
 @lru_cache(maxsize=512)
@@ -207,15 +293,6 @@ def soft_disc(cx: float, cy: float, r: float, alpha: float = 0.45):
   rl.draw_circle_gradient(rl.Vector2(cx, cy), r, rl.Color(0, 0, 0, int(255 * max(0.0, min(1.0, alpha)))), rl.BLANK)
 
 
-def text_shadow(right_x: float, cy: float, w: float, h: float, alpha: float = 0.42):
-  """Radial shadow behind a run of digits, like the stock MAX number's circle gradient."""
-  n = max(1, int(round(w / max(h * 0.9, 1.0))))
-  r = h * 0.95
-  per = 1 - (1 - alpha) ** (1 / n) if n > 1 else alpha
-  for i in range(n):
-    soft_disc(right_x - w * (i + 0.5) / n, cy, r, per)
-
-
 # ------------------------------------------------------------------------------------------- signs
 def sign(cx: float, cy: float, d: float, value: int, alpha: float = 1.0, dashed: bool = False, shadow: bool = True,
          ring_frac: float = 0.18):
@@ -239,14 +316,13 @@ def sign(cx: float, cy: float, d: float, value: int, alpha: float = 1.0, dashed:
   text_ink(txt, size, cx, cy, a(AU_BLACK, alpha), sx=sx)
 
 
-def stopwatch_glyph(right_x: float, cy: float, size: float = 28, alpha: float = 0.95) -> float:
-  """Filled stopwatch: a disc with its hand cut out, the crown on top. size = overall height. Returns its width."""
+def stopwatch_glyph(right_x: float, cy: float, size: float = 28) -> float:
+  """Filled white stopwatch, for a stamp(): a disc with its hand cut out, the crown on top. size = overall height. Returns
+  its width."""
   r = size * 0.40
   cx = right_x - r
   ccy = cy + size * 0.08
-  col = rl.Color(255, 255, 255, int(255 * alpha))
-  cut = rl.Color(0, 0, 0, int(255 * alpha))
-  rl.draw_circle_v(rl.Vector2(cx + 1.2, ccy + 1.2), r, rl.Color(0, 0, 0, int(140 * alpha)))
+  col, cut = WHITE, rl.Color(0, 0, 0, 255)
   rl.draw_circle_v(rl.Vector2(cx, ccy), r, col)
   rl.draw_rectangle_rounded(rl.Rectangle(cx - size * 0.13, ccy - r - size * 0.17, size * 0.26, size * 0.13), 0.5, 6, col)
   rl.draw_line_ex(rl.Vector2(cx, ccy), rl.Vector2(cx, ccy - r * 0.62), 2.4, cut)
@@ -254,32 +330,23 @@ def stopwatch_glyph(right_x: float, cy: float, size: float = 28, alpha: float = 
   return 2 * r
 
 
-def big_digits(right_x: float, cy: float, txt: str, size: float = 50, alpha: float = 1.0) -> tuple[float, float]:
-  """The stop time: ~35 px white digits on a soft radial shadow, right-aligned at right_x."""
-  w, h, _, _ = ink(txt, size)
-  text_shadow(right_x, cy, w, h, 0.45 * alpha)
-  return text_ink(txt, size, right_x, cy, a(WHITE, alpha), anchor="right", shadow=0.75)
+def stop_time(right_x: float, cy: float, txt: str, size: float, watch: float, gap: float, alpha: float = 1.0) -> float:
+  """The stop time: a stopwatch (watch px tall) and ~35 px white digits, gap px apart, on one soft dark edge (stamp),
+  right-aligned at right_x. Returns its left edge."""
+  tw, th, _, _ = ink(txt, size)
+  w, h = math.ceil(tw + gap + 0.8 * watch) + 1, math.ceil(max(th, watch * 1.1)) + 2
+
+  def draw():
+    text_ink(txt, size, w, h / 2, WHITE, anchor="right")
+    stopwatch_glyph(w - tw - gap, h / 2, watch)
+  draw_stamp(stamp(("stop time", txt, size, watch, gap), w, h, draw), right_x - w, cy - h / 2, WHITE, alpha)
+  return right_x - w
 
 
 # ------------------------------------------------------------------------------------------- alerts
 BANNER_H = 66
-
-
-def standstill_banner(x: float, y: float, line1: str, line2: str, color: rl.Color, alpha: float = 1.0,
-                      width: float | None = None) -> tuple[float, float]:
-  """The 'take control / resume driving manually' prompt as a compact 66 px banner: ~16 px caps on the first line,
-  ~15 px on the second. Returns (w, h)."""
-  w1, _, _, _ = ink(line1, 24)
-  w2, _, _, _ = ink(line2, 22, w=FontWeight.MEDIUM)
-  w = width or (max(w1, w2) + 28)
-  h = BANNER_H
-  rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.3, 10, rl.Color(color.r, color.g, color.b, int(238 * alpha)))
-  text_ink(line1, 24, x + 14, y + 21, a(WHITE, alpha), anchor="left")
-  text_ink(line2, 22, x + 14, y + 47, rl.Color(255, 255, 255, int(235 * alpha)), w=FontWeight.MEDIUM, anchor="left")
-  return w, h
-
-
 BANNER_LINE_H = 40   # a one-line compact alert
+BANNER_BIG_H = 80    # 'take control / turn exceeds limit': a prompt, read at a glance
 CONFIRM_H = 46       # the compact confirm, with room for the pending sign
 CONFIRM_SIGN_D = 36  # the pending sign it carries
 KEY_W, KEY_H = 22, 10
@@ -295,22 +362,23 @@ def _fit(txt: str, size: float, max_w: float, w: FontWeight = FontWeight.BOLD) -
 
 
 def compact_banner(x: float, y: float, line1: str, line2: str, color: rl.Color, alpha: float = 1.0,
-                   max_w: float | None = None) -> tuple[float, float]:
-  """A compact alert, in the standstill banner's style: line1 in ~16 px caps and, when there is one, line2 under it in
-  ~15 px. One line is BANNER_LINE_H tall, two BANNER_H. Wider than max_w: the text is squeezed, then shrunk.
-  Returns (w, h)."""
+                   max_w: float | None = None, big: bool = False) -> tuple[float, float]:
+  """A compact alert, in a rounded box of the alert's color: line1 in ~16 px caps and, when there is one, line2 under it in
+  ~15 px. One line is BANNER_LINE_H tall, two BANNER_H. big (two lines): ~24 and ~18 px, BANNER_BIG_H tall. Wider than
+  max_w: the text is squeezed, then shrunk. Returns (w, h)."""
   pad = 14
-  s1, sx1 = _fit(line1, 24, (max_w or 1e9) - 2 * pad)
+  size1, size2 = (34, 27) if big else (24, 22)
+  s1, sx1 = _fit(line1, size1, (max_w or 1e9) - 2 * pad)
   w1 = ink(line1, s1, sx1)[0]
   w2 = 0.0
   if line2:
-    s2, sx2 = _fit(line2, 22, (max_w or 1e9) - 2 * pad, FontWeight.MEDIUM)
+    s2, sx2 = _fit(line2, size2, (max_w or 1e9) - 2 * pad, FontWeight.MEDIUM)
     w2 = ink(line2, s2, sx2, FontWeight.MEDIUM)[0]
-  w, h = max(w1, w2) + 2 * pad, (BANNER_H if line2 else BANNER_LINE_H)
+  w, h = max(w1, w2) + 2 * pad, (BANNER_LINE_H if not line2 else BANNER_BIG_H if big else BANNER_H)
   rl.draw_rectangle_rounded(rl.Rectangle(x, y, w, h), 0.3, 10, rl.Color(color.r, color.g, color.b, int(238 * alpha)))
-  text_ink(line1, s1, x + pad, y + (21 if line2 else h / 2), a(WHITE, alpha), sx=sx1, anchor="left")
+  text_ink(line1, s1, x + pad, y + (h / 2 if not line2 else 26 if big else 21), a(WHITE, alpha), sx=sx1, anchor="left")
   if line2:
-    text_ink(line2, s2, x + pad, y + 47, rl.Color(255, 255, 255, int(235 * alpha)), sx=sx2, w=FontWeight.MEDIUM,
+    text_ink(line2, s2, x + pad, y + (57 if big else 47), rl.Color(255, 255, 255, int(235 * alpha)), sx=sx2, w=FontWeight.MEDIUM,
              anchor="left")
   return w, h
 
@@ -893,16 +961,11 @@ def offset_badge(cx: float, cy: float, r: float, offset: int, alpha: float = 1.0
 
 # ------------------------------------------------------------------------------------------- the right rail
 # The glyphs of the approved style-B rail mockup (hud2/design/glyphs.py: SVGs on a 100x100 box), drawn here with raylib
-# primitives instead of PNGs: round-capped strokes are a line plus a disc at each end and joint. Every color is opaque,
-# so the overlaps never show - fading in and out included: the strip is black, so a fade is the color dimmed toward
-# black (dim()), still opaque.
-RAIL_GREY = rl.Color(143, 143, 143, 255)  # the model's plan, which openpilot is not following
-
-
-def dim(c: rl.Color, k: float) -> rl.Color:
-  """c at k (0..1) over the black strip, as an opaque color."""
-  k = max(0.0, min(1.0, k))
-  return rl.Color(int(round(c.r * k)), int(round(c.g * k)), int(round(c.b * k)), 255)
+# primitives instead of PNGs: round-capped strokes are a line plus a disc at each end and joint. They are drawn on the
+# camera picture, so each is drawn once in white, opaque - the overlaps never show - and read back as a stamp() with a
+# dark edge, which is then drawn in its color and faded as one.
+RAIL_GREY = rl.Color(170, 170, 170, 255)  # the model's plan, which openpilot is not following
+RAIL_UNIT_GAP = 1.5     # the figures to their unit
 
 
 def _tri(p0: rl.Vector2, p1: rl.Vector2, p2: rl.Vector2, col: rl.Color):
@@ -920,12 +983,11 @@ def _stroke(points: list[rl.Vector2], w: float, col: rl.Color):
     rl.draw_circle_v(p, w / 2, col)
 
 
-def stop_glyph(cx: float, top: float, size: float, solid: bool, fade: float = 1.0):
+def stop_glyph(cx: float, top: float, size: float, solid: bool, col: rl.Color = WHITE):
   """The planned stop: an arrow coming down onto a stop line, in a size x size box. solid = openpilot is driving the
-  speed and stopping on this plan: white, a solid line. Otherwise grey with the line dashed: the model's plan only.
-  fade < 1 dims it toward the black strip."""
+  speed and stopping on this plan: a solid line (the rail draws it white). Otherwise the line is dashed (grey): the
+  model's plan only."""
   k = size / 100.0
-  col = dim(WHITE if solid else RAIL_GREY, fade)
 
   def p(x: float, y: float) -> rl.Vector2:
     return rl.Vector2(cx + (x - 50) * k, top + y * k)
@@ -955,25 +1017,34 @@ def curve_glyph(cx: float, top: float, size: float, left: bool, col: rl.Color = 
   _stroke(head + [head[0]], 7 * k, col)
 
 
+def rail_figure_size(num: str, unit: str, cap: float, max_w: float) -> tuple[float, float, float, float, float, float]:
+  """(the figures' size and squeeze, the unit's size and squeeze, the figures' width, the total width) of rail_figure."""
+  size, sx = fit_digits(num, round(cap, 2), round(max_w, 2), sx=0.9, min_sx=0.72)
+  nw = ink(num, size, sx)[0]
+  usize, usx = size * 0.66, 0.95
+  uw = ink(unit, usize, usx, FontWeight.SEMI_BOLD)[0]
+  unit_baseline(usize, FontWeight.SEMI_BOLD)   # (so every glyph rail_figure needs has been measured)
+  total = nw + RAIL_UNIT_GAP + uw
+  if total > max_w:
+    f = max_w / total
+    sx, usx, nw, total = sx * f, usx * f, nw * f, max_w
+  return size, sx, usize, usx, nw, total
+
+
 def rail_figure(num: str, unit: str, cx: float, cy: float, cap: float, max_w: float, col: rl.Color) -> float:
   """Condensed bold figures (cap px tall in ink) centered on cx, and their unit ('m', 'km/h') smaller after them on the
   same baseline; both squeezed together if they would be wider than max_w - the figures never lose height for their
   unit. Returns the total width."""
-  size, sx = fit_digits(num, round(cap, 2), round(max_w, 2), sx=0.9, min_sx=0.72)
-  nw, nh, _, _ = ink(num, size, sx)
-  usize, usx, gap = size * 0.66, 0.95, 1.5
-  uw, uh, _, uy0 = ink(unit, usize, usx, FontWeight.SEMI_BOLD)
-  total = nw + gap + uw
-  if total > max_w:
-    f = max_w / total
-    sx, usx, nw, uw, total = sx * f, usx * f, nw * f, uw * f, max_w
+  size, sx, usize, usx, nw, total = rail_figure_size(num, unit, cap, max_w)
+  nh = ink(num, size, sx)[1]
+  _, uh, _, uy0 = ink(unit, usize, usx, FontWeight.SEMI_BOLD)
   x0 = cx - total / 2
   text_ink(num, size, x0, cy, col, sx=sx, anchor="left")
   # the unit's BASELINE on the figures' (their ink bottom: digits have no descenders) - not its ink bottom, which for
   # 'mph' is the p's descender and lifted the whole unit above the digits
   base = cy + nh / 2
   ucy = base - unit_baseline(usize, FontWeight.SEMI_BOLD) + uy0 + uh / 2
-  text_ink(unit, usize, x0 + nw + gap, ucy, col, sx=usx, w=FontWeight.SEMI_BOLD, anchor="left")
+  text_ink(unit, usize, x0 + nw + RAIL_UNIT_GAP, ucy, col, sx=usx, w=FontWeight.SEMI_BOLD, anchor="left")
   return total
 
 
@@ -1039,8 +1110,8 @@ def camera_badge(x: float, y: float, dist_text: str, label: str, kind: int, alph
 # ------------------------------------------------------------------------------------------- FORK(CLOSE-FOLLOW): the mark
 def close_follow_glyph(cx: float, bottom: float, w: float, col: rl.Color):
   """Close follow holding the closer gap: two cars seen from behind, the far one smaller, one close behind the other -
-  a queue - in a w x 0.9w box whose bottom edge is at `bottom`, centered on cx. Opaque, like the rail's other glyphs
-  (the strip is black: a fade is col dimmed toward black)."""
+  a queue - in a w x 0.9w box whose bottom edge is at `bottom`, centered on cx. Opaque, for a stamp(), like the rail's
+  other glyphs; the rear windows are cut out."""
   k = w / 100.0
   top = bottom - 90 * k
 
