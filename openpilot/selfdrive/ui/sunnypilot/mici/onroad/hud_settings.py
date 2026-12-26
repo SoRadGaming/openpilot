@@ -32,7 +32,7 @@ which this batch may not add to cereal).
 
 FORK(CLOSE-FOLLOW) release13: HudCloseFollow - a small two-car mark at the foot of the ball's strip while close follow is
 live and raising the plan, so following closer (hud_model.CloseFollowCue, customReserved15); the planned stop and the
-curve keep the strip's top, and the confidence ball draws over the mark when it comes down that far.
+curve keep the strip's top, and the mark is away while the confidence ball is down there.
 
 2026-12-26: HudStoppedBanner kept its key and changed what it draws - the two take-control prompts small (hud_model.py):
 stopped, the orange wheel and nothing over the road; the steering limit, a small orange banner and the wheel.

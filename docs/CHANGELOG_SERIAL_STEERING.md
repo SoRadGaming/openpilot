@@ -36,7 +36,8 @@ Drawing only: no sound, alert, priority, steering, braking, panda or board chang
 * **Nothing lies on anything else.** The stopwatch makes way while a speed limit card or the personality popup is up, the
   cards stop short of the ball, `camera (map)` goes under a card that is too wide (and waits while a wide confirm leaves no
   room at all), a lane-block tile on the right has the ball's place while it shows, and no radar dot is drawn under any of
-  them.
+  them. The ball now moves down before the planned stop or the curve comes in, and back up after it has gone; the close-follow
+  mark is away while the ball is at the bottom (low confidence).
 * The personality popup's 'close follow' is a little smaller, so it stays clear of the ball.
 * The setting is still `HudStoppedBanner`. In sunnylink it is now called **Small Take Control Prompts**; off gives both
   prompts back full screen. With every HUD setting off the screen is stock openpilot, pixel for pixel.

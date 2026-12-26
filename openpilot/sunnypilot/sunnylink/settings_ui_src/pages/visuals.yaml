@@ -173,8 +173,8 @@ sections:
       shows 1 bar and it has openpilot following the car ahead closer than it otherwise would, in slow traffic. It is
       never shown at a stop. It
       goes the moment Close Follow steps out for a car braking, a short time to collision, a downhill, a warning, your
-      pedals or a disengage, and within a few seconds once the traffic ahead pulls away. The confidence ball covers it
-      when it comes down that far. Display only.
+      pedals or a disengage, and within a few seconds once the traffic ahead pulls away. It is away while the confidence
+      ball is down there. Display only.
   # FORK(HUD): HudRadarDots (push13) - the radar's tracks as dots (radar_dots.py), the one HUD toggle that defaults off
   - key: HudRadarDots
     widget: toggle
