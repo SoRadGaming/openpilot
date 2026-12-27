@@ -274,6 +274,7 @@ class AugmentedRoadView(CameraView):
 
     # Fade out bottom of overlays for looks
     rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
+    self._model_renderer.draw_stop_bar()  # FORK(HUD): over the fade, so only its strength says whether openpilot brakes
     self._model_renderer.radar_dots.draw(hud_draw.occupied.turn())  # FORK(HUD): over the fade, so a near track stays lit; none under the HUD's own
 
     # FORK(HUD): a compact 'set speed changed' draws nothing, so the MAX number shows the new set speed (hud_alerts.py)

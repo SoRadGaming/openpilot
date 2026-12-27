@@ -13,7 +13,8 @@ wide camera. test_hud_render.py's own scenes have no calibration, so upstream dr
     on the Elesys Accord too) and the radar's dots are really drawn;
   * what is ours in that bar, on every car and behind no setting: on a bend it lies across the path, from lane line to lane
     line (upstream draws it straight ahead of the car); a plan that hovers around the speed that counts as stopping does not
-    blink it; and it is bright only while openpilot brakes for that stop, else faint (upstream's looks the same in both);
+    blink it; it is bright only while openpilot brakes for that stop, else faint (upstream's looks the same in both); and it
+    lies over the road view's dark bottom edge, so in the last meters too bright looks bright (upstream's sinks into it);
   * with every HUD setting off (and Car and Distance Bars on) the frame is the stock drawing's, pixel for pixel;
   * as installed, the HUD changes nothing of the road: every pixel that differs lies in the HUD's own places and the dots;
   * neither the bars nor the path run under a part of the HUD on any frame, but for the card in MAX's place (known, below),
@@ -31,6 +32,7 @@ from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import WIDE_CAM
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.ui.mici.onroad import model_renderer as MR
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
+from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import radar_dots
 
 ON_DOTS = {**ON, HS.PARAM_RADAR_DOTS: True}
@@ -49,9 +51,12 @@ class Tracks:
     self.recv_t = now
 
 
+ground = [rl.BLACK]   # the road's color
+
+
 def black_camera(self, r, *a):
   self._calc_frame_matrix(r)   # what a camera picture asks for: it gives the model renderer its transform
-  rl.draw_rectangle_rec(r, rl.BLACK)
+  rl.draw_rectangle_rec(r, ground[0])
 
 
 CameraView._render = black_camera
@@ -235,6 +240,7 @@ ui_state.active_bundle = None
 BRAKES = {
   "openpilot": ("ENGAGED", {}, None),
   "openpilot, no lane centering": ("LONG_ONLY", {}, None),
+  "openpilot, too weakly to stop there": ("ENGAGED", dict(plan=("e2e", -0.5), asks=-0.5), None),
   "a car ahead asks for a little more": ("ENGAGED", dict(plan=("lead0", -1.5)), None),
   "the set speed asks for a little more": ("ENGAGED", dict(plan=("cruise", -1.4)), None),
   "lane centering only": ("LAT_ONLY", dict(pedals=False), None),
@@ -267,6 +273,28 @@ for name, args in BRAKES.items():
     _, m = road_render("road_stop_" + name.replace(" ", "_").replace(",", ""), OFF if how == "off" else ON)
     strength[f"{name}/{how}"] = [round(m._stop_point.fade_filter.x, 2), bar_box(m, m._stop_point)]
 ui_state.status = UIStatus.ENGAGED
+
+
+# what the driver sees of that strength, near and far: on a grey road, without upstream's steering arc, which lies over a near bar
+def brightness(img, m):
+  """The middle line of the stop bar in the picture, 0 to 255."""
+  p = m._stop_point.bar + m._draw_offset()
+  x0, x1 = (int(max(p[:, 0].min(), X0)), int(min(p[:, 0].max(), W)))
+  return int(np.median(img[int(p[:, 1].mean()), x0 + (x1 - x0) // 8:x1 - (x1 - x0) // 8]))
+
+
+seen = {}
+appear, MR.STOP_APPEAR_DISTANCE = MR.STOP_APPEAR_DISTANCE, (0.0, 50.0)   # it came up further out
+ground[0] = rl.Color(90, 90, 90, 255)
+TorqueBar.render = lambda *a: None
+for wide, stop_m in ((False, 20.0), (False, 9.0), (True, 4.0), (True, 3.0)):
+  for braking in (True, False):
+    scene(v=0.0 if wide else 20 / KPH, limit=50)
+    road(stop_m=stop_m, pedals=braking)
+    img, m = road_render(f"road_seen_{'wide' if wide else 'narrow'}_{stop_m:.0f}_{'braking' if braking else 'faint'}", ON, wide)
+    seen[f"{'wide' if wide else 'narrow'} {stop_m:.0f} m {'braking' if braking else 'not'}"] = brightness(img, m)
+del TorqueBar.render   # (Widget's)
+ground[0], MR.STOP_APPEAR_DISTANCE = rl.BLACK, appear
 
 # the stop bar's rule over time, at the screen's rate with a new plan 20 times a second
 FPS = gui_app.target_fps
@@ -348,9 +376,16 @@ change_of = {
   "hop": change({}, CAR_AHEAD, back_after=0.25), "for good": change({}, CAR_AHEAD),
   "pedals taken": change({}, dict(pedals=False)), "pedals taken in a hop": change({}, dict(CAR_AHEAD, pedals=False)),
   "pedals given": change(dict(pedals=False), {}), "blink": change(dict(pedals=False), {}, back_after=0.05)}
+
+# a frame that lays no bar out: the calibration is not this drive's. The bar itself is still what it was
+approach(lambda t, left: dict(stop_m=left), v0=10.0, stop_m=40.0, seconds=1.5, view=view)
+laid_out = brightness(grab(), view._model_renderer)
+sm.recv_frame["extrinsicsCalibration"] = 0
+frame_once(view, "road_no_calibration")
+left_early = [laid_out, brightness(grab(), view._model_renderer), round(view._model_renderer._stop_point.fade_filter.x, 2)]
 view.close()
 print("RESULT " + json.dumps({"scenes": out, "overlaps": overlaps, "offset": offset, "strength": strength, "stop_bar": stop_bar,
-                             "change": change_of, "fps": FPS}), flush=True)
+                             "change": change_of, "fps": FPS, "seen": seen, "left_early": left_early}), flush=True)
 '''
 
 
@@ -425,11 +460,27 @@ class TestHudOnTheRoad(OpenpilotTestCase):
     # the owner, 2026-12-27: 'make the bar fainter when its not braking'. The names are those of BRAKES above. The same with
     # every setting off, and in the same place in every state
     q = self.r["strength"]
-    bright = {"openpilot", "openpilot, no lane centering", "a car ahead asks for a little more", "the set speed asks for a little more"}
-    assert len(q) == 16 and bright < {name.split("/")[0] for name in q}, q
+    # (bright: it brakes now. Not that this will do: "too weakly" would stop the car 40 m past it, and the owner's text says so)
+    bright = {"openpilot", "openpilot, no lane centering", "openpilot, too weakly to stop there",
+              "a car ahead asks for a little more", "the set speed asks for a little more"}
+    assert len(q) == 17 and bright < {name.split("/")[0] for name in q}, q
     for name, (strength, place) in q.items():
       assert strength == (self.BRIGHT if name.split("/")[0] in bright else self.FAINT), f"{name}: {strength}, {q}"
       assert place == q["openpilot/on"][1], f"{name}: {q}"
+
+  def test_a_bright_stop_bar_looks_bright_in_the_last_meters_too(self):
+    # under the road view's bottom fade, as upstream draws it, a braking bar 10 m ahead was darker than a faint one 20 m ahead, and
+    # 9 m ahead hardly there: 'openpilot has stopped braking', while it had not
+    q = self.r["seen"]
+    braking, faint = ([v for name, v in q.items() if name.endswith(end)] for end in ("braking", "not"))
+    assert len(braking) == len(faint) == 4, q
+    assert min(braking) >= 250 and max(faint) <= 180, f"every braking bar is brighter than any other {q}"
+    assert min(faint) >= 110, f"and a faint one is there to the end {q}"
+
+  def test_no_stop_bar_on_a_frame_that_lays_none_out(self):
+    # the model renderer lays it out, the road view draws it: with no calibration upstream draws none, so not the last one either
+    there, gone, strength = self.r["left_early"]
+    assert there >= 250 and gone == 0 and strength > 0.9, self.r["left_early"]
 
   def seconds_until(self, name, level):
     rows, fps = self.r["change"][name], self.r["fps"]
@@ -462,7 +513,7 @@ class TestHudOnTheRoad(OpenpilotTestCase):
   def test_the_hud_changes_nothing_of_the_road(self):
     # as installed, with the radar's dots: what differs from the stock screen lies in the HUD's places and the dots - so the
     # path, the lane lines and both bars are the stock screen's, pixel for pixel (upstream's, but for the stop bar's place on a
-    # bend, its hold and its strength, which no setting changes: the tests above)
+    # bend, its hold, its strength and that it lies over the bottom fade, which no setting changes: the tests above)
     n = 0
     for name, s in self.scenes.items():
       assert (s["lead"], s["stop"]) == (s["stock_lead"], s["stock_stop"]), f"{name}: {s}"

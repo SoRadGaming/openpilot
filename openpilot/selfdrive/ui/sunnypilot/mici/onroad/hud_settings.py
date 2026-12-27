@@ -29,7 +29,7 @@ Round 5 (2026-10-09, the owner's option A) took the live speed, the speed-limit 
 lower limit off the screen, with their settings. The coming limit is announced in the stock MAX number's place instead
 (HudApproachingLimit, hud_model.ApproachState). 2026-12-27: the stop timer and the planned stop's distance went the same
 way: openpilot 1.0 draws where the driving model would stop as a white bar on the road. No setting is about that bar, nor
-about what is ours in it (mici model_renderer.py): its two corrections, and that it is faint while openpilot does not brake
+about what is ours in it (mici model_renderer.py): its three corrections, and that it is faint while openpilot does not brake
 for that stop. They stay with every setting here off. A value the device still has for a
 removed key is read by nothing, and the manager deletes it at its next start (Params::clearAll drops what is not in
 params_keys.h).

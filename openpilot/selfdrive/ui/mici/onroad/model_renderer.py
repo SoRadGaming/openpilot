@@ -130,6 +130,7 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     self._status = StatusFade(0.1)
     self._visible = 0.0
     self.radar_dots = RadarDots()  # FORK(HUD): the radar's tracks as dots, off unless HudRadarDots (radar_dots.py)
+    self._stop_bar_laid_out = False  # FORK(HUD): this frame has a stop bar for draw_stop_bar
 
   def _draw_offset(self) -> np.ndarray:
     # car space transform maps to rect-origin space
@@ -317,6 +318,17 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
       draw_polygon(self._rect, path_pts, rl.Color(255, 255, 255, round(30 * self._visible)))
 
   def _draw_lead_indicator(self):
-    offset = self._draw_offset()
-    for lead in (*self._lead_bars, self._stop_point):
-      draw_polygon(self._rect, lead.bar + offset, rl.Color(255, 255, 255, int(255 * lead.fade_filter.x)))
+    for lead in self._lead_bars:
+      self._draw_bar(lead)
+    self._stop_bar_laid_out = True  # FORK(HUD): not drawn here, as upstream does, but over the road view's fade
+
+  def _draw_bar(self, lead):
+    draw_polygon(self._rect, lead.bar + self._draw_offset(), rl.Color(255, 255, 255, int(255 * lead.fade_filter.x)))
+
+  def draw_stop_bar(self):
+    """FORK(HUD): the stop bar, drawn by the road view over its bottom fade (augmented_road_view.py). The fade takes more off
+    a bar in the last 10 m of a stop than STOP_FAINT does: under it, openpilot still braking would look like not braking.
+    Nothing on a frame that laid none out"""
+    if self._stop_bar_laid_out:
+      self._draw_bar(self._stop_point)
+    self._stop_bar_laid_out = False

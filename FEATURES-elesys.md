@@ -486,7 +486,8 @@ What the comma 4 shows on the road since openpilot 1.0, and what is ours:
   The car and the distance bars that openpilot draws between them are **hidden**, because your dash shows the same thing more
   clearly. **Settings → driving → car and distance bars** brings them back, also while driving.
 - **A white bar across your lane is where the driving model would stop.** That is openpilot's own drawing. **It is bright only
-  while openpilot is braking for that stop.** A faint bar means that openpilot is not: only lane centering is on, you press the
+  while openpilot is braking for that stop.** Bright means that it is braking for it now, not that it will manage the whole
+  stop: be ready to brake. A faint bar means that openpilot is not braking for it: only lane centering is on, you press the
   gas, openpilot is off, or something else decides your speed. Then the stop is yours. It first appears when the stop is 8 to
   50 m ahead, and not when a car ahead is what you are stopping for. There is no distance number and no stopwatch any more.
 - **Top right is the confidence ball**, and above it an arrow with a speed when the car slows down for a curve.
