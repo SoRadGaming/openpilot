@@ -11,9 +11,9 @@ wide camera. test_hud_render.py's own scenes have no calibration, so upstream dr
 
   * the path, upstream's bar behind the car ahead, its bar across the lane where the driving model would stop (since 2026-12-27
     on the Elesys Accord too) and the radar's dots are really drawn;
-  * that bar's two corrections, on every car and behind no setting: on a bend it lies across the path, from lane line to lane
-    line (upstream draws it straight ahead of the car), and a plan that hovers around the speed that counts as stopping does
-    not blink it. What it does not say, as upstream: whether openpilot brakes for it;
+  * what is ours in that bar, on every car and behind no setting: on a bend it lies across the path, from lane line to lane
+    line (upstream draws it straight ahead of the car); a plan that hovers around the speed that counts as stopping does not
+    blink it; and it is bright only while openpilot brakes for that stop, else faint (upstream's looks the same in both);
   * with every HUD setting off (and Car and Distance Bars on) the frame is the stock drawing's, pixel for pixel;
   * as installed, the HUD changes nothing of the road: every pixel that differs lies in the HUD's own places and the dots;
   * neither the bars nor the path run under a part of the HUD on any frame, but for the card in MAX's place (known, below),
@@ -21,6 +21,8 @@ wide camera. test_hud_render.py's own scenes have no calibration, so upstream dr
 
 Set HUD_RENDER_OUT=<dir> to keep the PNGs.
 """
+from itertools import pairwise
+
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.ui.tests.test_hud_render import CHILD, run_child
 
@@ -55,11 +57,12 @@ def black_camera(self, r, *a):
 CameraView._render = black_camera
 
 
-def road(stop_m=None, lead_d=None, v0=8.0, bend=0.0, lines=0.95, slowest=0.0):
+def road(stop_m=None, lead_d=None, v0=8.0, bend=0.0, lines=0.95, slowest=0.0, pedals=None, plan=None, asks=None):
   """After scene(): a lane with its edges, the model's plan - a steady brake from v0 to a stop stop_m ahead, or cruising
   at v0 - the calibration, the comma 4's camera, and the radar's tracks, the car lead_d ahead one of them. bend: the lane
   and the path bend * x^2 m to the right, x m ahead. lines: how sure the model is of the lane's two lines. slowest: the
-  plan brakes to this speed, m/s, and keeps it."""
+  plan brakes to this speed, m/s, and keeps it. Openpilot follows the model to a stop, unless given: pedals, whether it has
+  them (carControl.longActive); plan, its planner's (source, m/s2); asks, the model's own demand, m/s2."""
   a = v0 ** 2 / (2 * stop_m) if stop_m else 0.0
   slowest = min(slowest, v0)
   end = (v0 - slowest) / a if a else float("inf")
@@ -75,13 +78,18 @@ def road(stop_m=None, lead_d=None, v0=8.0, bend=0.0, lines=0.95, slowest=0.0):
         line.x, line.y, line.z, line.t = X, [y + bend * x * x for x in X], [1.22] * len(X), T
     m.laneLineProbs, m.roadEdgeStds = [0.4, lines, lines, 0.4], [0.6, 0.6]
     m.meta.disengagePredictions.brakeDisengageProbs = m.meta.disengagePredictions.steerOverrideProbs = [0.0] * 6
-    m.init("leadsV3", 3)
+    for lead in m.init("leadsV3", 3):   # none, as the model says it: a place, and a probability of 0
+      lead.x, lead.y = [50.0], [0.0]
+    m.action.desiredAcceleration = -a if asks is None else asks
   put("modelV2", model)
+  if stop_m is not None or pedals is not None:
+    put("carControl", lambda c: setattr(c, "longActive", pedals is not False))
+  source, target = plan or (("e2e", -a) if stop_m else ("cruise", 0.0))
 
   def calib(c):
     c.rpyCalib, c.height, c.calStatus = [0.0, 0.0, 0.0], [1.22], "calibrated"
   put("extrinsicsCalibration", calib)
-  put("longitudinalPlan", lambda p: setattr(p, "longitudinalPlanSource", "cruise"))
+  put("longitudinalPlan", lambda p: (setattr(p, "longitudinalPlanSource", source), setattr(p, "aTarget", target)))
   put("deviceState", lambda d: setattr(d, "deviceType", "mici"))
   put("narrowRoadCameraState", lambda c: setattr(c, "sensor", "os04c10"))
   tracks[:] = [(4, 22.0, -2.6), (5, 45.0, 6.0), (6, 60.0, 10.0), (7, 70.0, -14.0)]
@@ -222,15 +230,42 @@ _, m = road_render("road_stop_offset", {**ON_DOTS, "CameraOffset": -0.3})
 offset = dict(across(m, -0.3), offset=m._camera_offset)
 ui_state.active_bundle = None
 
-# and whoever has the pedals: the bar is the model's plan, not openpilot's braking. The planner's source is 'cruise' in all
-# of these (road()), as in chill mode
-strength = {}
-for status in ("ENGAGED", "LAT_ONLY", "LONG_ONLY", "OVERRIDE", "DISENGAGED"):
+# the same stop, who brakes for it: (status, road()'s arguments, the service that is not there). A steady 1.28 m/s2 stops the car
+# there. The strength and the place of the bar after 5 s
+BRAKES = {
+  "openpilot": ("ENGAGED", {}, None),
+  "openpilot, no lane centering": ("LONG_ONLY", {}, None),
+  "a car ahead asks for a little more": ("ENGAGED", dict(plan=("lead0", -1.5)), None),
+  "the set speed asks for a little more": ("ENGAGED", dict(plan=("cruise", -1.4)), None),
+  "lane centering only": ("LAT_ONLY", dict(pedals=False), None),
+  "gas": ("OVERRIDE", dict(pedals=False), None),
+  "disengaged": ("DISENGAGED", dict(pedals=False), None),
+  "a car ahead, the model hardly": ("ENGAGED", dict(plan=("lead0", -1.28), asks=-0.4), None),
+  "the set speed, the model not": ("ENGAGED", dict(plan=("cruise", -1.0), asks=0.1), None),
+  "the model speeds up": ("ENGAGED", dict(plan=("e2e", 0.4), asks=0.4), None),
+  "no plan": ("ENGAGED", {}, "longitudinalPlan"),
+  "no carControl": ("ENGAGED", {}, "carControl"),
+}
+
+
+def brakes(status, rd, missing, how):
   scene(v=30 / KPH, limit=50, enabled=status != "DISENGAGED")
-  road(stop_m=25.0)
+  road(stop_m=25.0, **rd)
   ui_state.status = UIStatus[status]
-  _, m = road_render(f"road_stop_{status.lower()}", ON)
-  strength[status] = [round(m._stop_point.fade_filter.x, 2), bar_box(m, m._stop_point)]
+  if missing is not None:
+    if how == "last drive":
+      sm.recv_frame[missing] = 0
+    else:
+      sm.alive[missing] = False   # it has stopped arriving; what it said last is that openpilot brakes
+
+
+strength = {}
+for name, args in BRAKES.items():
+  # on: every setting on. off: every setting off. last drive: the message is there, but from before this drive started
+  for how in ("on", *(["last drive"] if args[2] else []), *(["off"] if name in ("openpilot", "lane centering only") else [])):
+    brakes(*args, how)
+    _, m = road_render("road_stop_" + name.replace(" ", "_").replace(",", ""), OFF if how == "off" else ON)
+    strength[f"{name}/{how}"] = [round(m._stop_point.fade_filter.x, 2), bar_box(m, m._stop_point)]
 ui_state.status = UIStatus.ENGAGED
 
 # the stop bar's rule over time, at the screen's rate with a new plan 20 times a second
@@ -239,7 +274,8 @@ FPS = gui_app.target_fps
 
 def approach(plan, v0=12.0, stop_m=45.0, brake=True, seconds=6.0, view=None):
   """The car on its way to a stop stop_m ahead, braking steadily for it or (brake=False) not. plan(t, m left): road()'s
-  plan. Per frame: is the bar up, its distance, its place on the road, the plan's slowest speed. view: through the real view, the bar's strength."""
+  plan. Per frame: is the bar up, its distance, its place on the road, the plan's slowest speed. view: through the real view,
+  the bar's strength."""
   sp, s, rows = MR.StopPoint(), 0.0, []
   for k in range(int(seconds * FPS)):
     t = k / FPS
@@ -297,8 +333,24 @@ view.set_rect(rect)
 rows = approach(hover, view=view)
 first = next((k for k, r in enumerate(rows) if r[0] > 0.9), 0)
 stop_bar["hover_drawn"] = [round(first / FPS, 2), round(min(r[0] for r in rows[first:]), 2)]
+
+
+# on the way to a light at 10 m/s, 1.25 m/s2, through the real view: the bar's strength per frame, from 1.5 s on. The change comes there
+def change(before, then, back_after=None):
+  def plan(t, left):
+    changed = t >= 1.5 and (back_after is None or t < 1.5 + back_after)
+    return dict(stop_m=left, **(then if changed else before))
+  return [round(r[0], 3) for r in approach(plan, v0=10.0, stop_m=40.0, seconds=3.5, view=view)][int(1.5 * FPS):]
+
+
+CAR_AHEAD = dict(plan=("lead0", -1.5), asks=-0.3)   # it decides, and the model hardly brakes
+change_of = {
+  "hop": change({}, CAR_AHEAD, back_after=0.25), "for good": change({}, CAR_AHEAD),
+  "pedals taken": change({}, dict(pedals=False)), "pedals taken in a hop": change({}, dict(CAR_AHEAD, pedals=False)),
+  "pedals given": change(dict(pedals=False), {}), "blink": change(dict(pedals=False), {}, back_after=0.05)}
 view.close()
-print("RESULT " + json.dumps({"scenes": out, "overlaps": overlaps, "offset": offset, "strength": strength, "stop_bar": stop_bar}), flush=True)
+print("RESULT " + json.dumps({"scenes": out, "overlaps": overlaps, "offset": offset, "strength": strength, "stop_bar": stop_bar,
+                             "change": change_of, "fps": FPS}), flush=True)
 '''
 
 
@@ -367,12 +419,40 @@ class TestHudOnTheRoad(OpenpilotTestCase):
       n, gone_after = q[name]
       assert n == 1 and gone_after <= 0.6, f"{name}: gone as fast as upstream's {q}"
 
-  def test_the_stop_bar_is_the_models_plan_whoever_brakes(self):
-    # as upstream: it does not say that openpilot brakes for it, and the texts say so (FEATURES-elesys.md, the changelog)
+  BRIGHT, FAINT = 1.0, 0.45
+
+  def test_the_stop_bar_is_bright_only_while_openpilot_brakes_for_it(self):
+    # the owner, 2026-12-27: 'make the bar fainter when its not braking'. The names are those of BRAKES above. The same with
+    # every setting off, and in the same place in every state
     q = self.r["strength"]
-    for status in ("ENGAGED", "LAT_ONLY", "LONG_ONLY", "OVERRIDE"):
-      assert q[status] == [1.0, q["ENGAGED"][1]], f"{status}: {q}"
-    assert q["DISENGAGED"] == [0.6, q["ENGAGED"][1]], f"dimmer: {q}"
+    bright = {"openpilot", "openpilot, no lane centering", "a car ahead asks for a little more", "the set speed asks for a little more"}
+    assert len(q) == 16 and bright < {name.split("/")[0] for name in q}, q
+    for name, (strength, place) in q.items():
+      assert strength == (self.BRIGHT if name.split("/")[0] in bright else self.FAINT), f"{name}: {strength}, {q}"
+      assert place == q["openpilot/on"][1], f"{name}: {q}"
+
+  def seconds_until(self, name, level):
+    rows, fps = self.r["change"][name], self.r["fps"]
+    return next((k + 1 for k, x in enumerate(rows) if abs(x - level) < 0.05), 10 ** 6) / fps
+
+  def test_the_driver_taking_the_pedals_shows_within_a_third_of_a_second(self):
+    for name in ("pedals taken", "pedals taken in a hop"):
+      assert self.r["change"][name][-1] == self.FAINT and self.seconds_until(name, self.FAINT) <= 0.3, f"{name}: {self.r['change'][name]}"
+    assert self.r["change"]["pedals given"][0] < 0.55 and self.seconds_until("pedals given", self.BRIGHT) <= 0.3, self.r["change"]
+
+  def test_a_short_hop_of_the_plan_does_not_flicker_the_stop_bar(self):
+    # the plan's source and target hopped to a car well past the stop for 0.12 s on the way to a recorded red light
+    q = self.r["change"]
+    assert min(q["hop"]) >= 0.99, f"a quarter of a second of it: {q['hop']}"
+    assert q["for good"][-1] == self.FAINT and 0.3 < self.seconds_until("for good", self.FAINT) <= 0.7, q["for good"]
+
+  def test_the_stop_bars_strength_changes_softly(self):
+    for name, rows in self.r["change"].items():
+      assert max(abs(b - a) for a, b in pairwise(rows)) <= 0.55 * 1.05 / (0.1 * self.r["fps"] + 1), f"{name}: {rows}"
+    for name, down in (("pedals taken", True), ("for good", True), ("pedals given", False)):   # one change, one way
+      rows = self.r["change"][name]
+      assert rows == sorted(rows, reverse=down), f"{name}: {rows}"
+    assert max(self.r["change"]["blink"]) < 0.8 and self.r["change"]["blink"][-1] == self.FAINT, self.r["change"]["blink"]
 
   def test_every_setting_off_is_the_stock_screen_with_the_road_too(self):
     assert len(self.scenes) >= 19
@@ -382,7 +462,7 @@ class TestHudOnTheRoad(OpenpilotTestCase):
   def test_the_hud_changes_nothing_of_the_road(self):
     # as installed, with the radar's dots: what differs from the stock screen lies in the HUD's places and the dots - so the
     # path, the lane lines and both bars are the stock screen's, pixel for pixel (upstream's, but for the stop bar's place on a
-    # bend and its hold, which no setting changes: the tests above)
+    # bend, its hold and its strength, which no setting changes: the tests above)
     n = 0
     for name, s in self.scenes.items():
       assert (s["lead"], s["stop"]) == (s["stock_lead"], s["stock_stop"]), f"{name}: {s}"

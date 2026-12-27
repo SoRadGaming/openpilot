@@ -9,8 +9,8 @@ FORK(HUD): the comma 4 onroad view, drawn for real in a headless raylib window, 
   * with every setting off (every piece off, Car and Distance Bars on), the frame is PIXEL-IDENTICAL to the stock drawing,
     i.e. the same view with the FORK(HUD) call sites neutralised (the rail's render a no-op - so the ball's floor stays
     unset - the alert hook answering "not mine", the bars and the wheel upstream's, and the coming limit never drawn nor
-    counted); with a road drawn under the HUD too: test_hud_road.py, which also has the one exception - our corrections
-    to upstream's stop bar, on in both of these pictures;
+    counted); with a road drawn under the HUD too: test_hud_road.py, which also has the one exception - what is ours in
+    upstream's stop bar (its place, its hold, its strength), on in both of these pictures;
   * the black side panel on the left with upstream's face and wheel, pixel for pixel, in every state; between them the car
     and distance bars, upstream's with HudDistanceBars on and nothing as installed (2026-12-27);
   * nothing top right, moving or stopped (round 5, option A: no speed, no sign, no next limit; 2026-12-27: no stop timer);

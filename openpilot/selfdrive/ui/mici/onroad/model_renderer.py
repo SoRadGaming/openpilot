@@ -24,6 +24,10 @@ STOP_SPEED = 1.0  # m/s, planned speed that counts as stopping
 STOP_APPEAR_DISTANCE = (8.0, 50.0)  # m
 STOP_LEAD_MARGIN = 15.0  # m, a lead this close past the stop is what it's stopping for
 STOP_HOLD_SPEED = 2.0  # m/s, FORK(HUD): the stop bar stays up while the plan slows below this, see StopPoint.update
+# FORK(HUD): the stop bar is at full strength only while openpilot brakes for the stop, see StopPoint.update_braking
+STOP_FAINT = 0.45  # its strength otherwise
+STOP_BRAKE_SHARE = 0.5  # of the plan's braking that the model itself has to ask for
+STOP_BRAKE_HOLD = 0.3  # s, for the plan only: the driver taking the pedals shows at once
 
 LANE_LINE_COLORS = {
   UIStatus.DISENGAGED: rl.Color(200, 200, 200, 255),
@@ -61,6 +65,7 @@ class StopPoint:
     # lateral offsets of the bar's edges from the path, at the lane lines
     self.edges = [FirstOrderFilter(y, 0.2, 1 / gui_app.target_fps, initialized=False) for y in LANE_EDGES]
     self.fade_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    self._brake_hold = 0.0  # s, FORK(HUD): what is left of STOP_BRAKE_HOLD
 
   def update(self, model, model_updated: bool, v_ego: float, lead_distances: list[float]) -> bool:
     # the stop point is fixed on the road, so move it with the car between model frames
@@ -84,6 +89,18 @@ class StopPoint:
     appear = STOP_APPEAR_DISTANCE[0] < self.d < STOP_APPEAR_DISTANCE[1]
     self.visible = self._planning and not self._behind_lead and (self.visible or appear)
     return self.visible
+
+  def update_braking(self, long_active: bool, a_plan: float | None, a_model: float) -> bool:
+    """FORK(HUD): whether openpilot brakes for this stop: it has the pedals, its plan (a_plan, None if missing or stale)
+    brakes, and the model itself (a_model) asks for at least STOP_BRAKE_SHARE of that.
+
+    Not longitudinalPlanSource == e2e: the source only names the lowest of the plan's candidates. A car ahead or the set speed
+    that asks for a little more takes the name while the car still brakes for the light"""
+    if long_active and a_plan is not None and a_plan < 0 and a_model <= STOP_BRAKE_SHARE * a_plan:
+      self._brake_hold = STOP_BRAKE_HOLD
+    else:
+      self._brake_hold = max(self._brake_hold - 1 / gui_app.target_fps, 0.0) if long_active else 0.0
+    return self._brake_hold > 0
 
   @staticmethod
   def _get_planned_stop(model) -> float | None:
@@ -211,8 +228,12 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     planning_stop = self._stop_point.update(sm['modelV2'], sm.updated['modelV2'], cs.vEgo, lead_distances)
     d_stop = self._stop_point.d + RADAR_TO_CAMERA
     visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0
-    # brighter than a lead bar to tell them apart
-    self._stop_point.fade_filter.update(opacity + 0.2 if visible else 0.0)
+    # FORK(HUD): brighter than a lead bar while openpilot brakes for it, fainter while it doesn't. Upstream's is always the
+    # brighter one, but for 0.6 while disengaged. A missing or stale message counts as not braking
+    cc_ok, plan_ok = (ui_state.received_since_started(s) and sm.alive[s] for s in ('carControl', 'longitudinalPlan'))
+    braking = self._stop_point.update_braking(cc_ok and sm['carControl'].longActive, plan.aTarget if plan_ok else None,
+                                              sm['modelV2'].action.desiredAcceleration)
+    self._stop_point.fade_filter.update((1.0 if braking else STOP_FAINT) if visible else 0.0)
     if visible:
       # a planned stop spans the lane instead of a car
       path_y = np.interp(d_stop, lane[:, 0], lane[:, 1])

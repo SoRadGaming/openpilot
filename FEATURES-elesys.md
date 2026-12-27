@@ -485,10 +485,10 @@ What the comma 4 shows on the road since openpilot 1.0, and what is ours:
 - **The black panel on the left** has the driver's face at the top and the steering wheel at the bottom, as in stock openpilot.
   The car and the distance bars that openpilot draws between them are **hidden**, because your dash shows the same thing more
   clearly. **Settings → driving → car and distance bars** brings them back, also while driving.
-- **A white bar across your lane is where the driving model would stop.** That is openpilot's own drawing. **It does not mean
-  openpilot is braking for it.** It looks the same in chill mode, with only lane centering on, or while you press the gas -
-  then openpilot will not stop there by itself. Disengaged it is only dimmer. It first appears when the stop is 8 to 50 m
-  ahead, and not when a car ahead is what you are stopping for. There is no distance number and no stopwatch any more.
+- **A white bar across your lane is where the driving model would stop.** That is openpilot's own drawing. **It is bright only
+  while openpilot is braking for that stop.** A faint bar means that openpilot is not: only lane centering is on, you press the
+  gas, openpilot is off, or something else decides your speed. Then the stop is yours. It first appears when the stop is 8 to
+  50 m ahead, and not when a car ahead is what you are stopping for. There is no distance number and no stopwatch any more.
 - **Top right is the confidence ball**, and above it an arrow with a speed when the car slows down for a curve.
 - **An orange steering wheel means take control.** At a standstill it is the only thing you see, so the road stays clear. If
   the turn is too tight for the steering, a small orange banner says so as well.

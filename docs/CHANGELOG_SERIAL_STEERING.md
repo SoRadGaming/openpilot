@@ -25,11 +25,12 @@ board change.
 * **The stopwatch is gone.** Nothing is drawn top right but the curve and the confidence ball.
 * **Where the driving model would stop is a white bar across your lane**, on the road itself. That is openpilot 1.0's own
   drawing; the sync had hidden it on this car because our distance figure showed the same place. The figure is gone.
-* **The white bar does not mean openpilot is braking for it.** The old figure told you: white while openpilot was braking for
-  that stop, grey and dashed when it was only the model's plan. The bar looks the same when openpilot is not braking for it:
-  in chill mode, with only lane centering on, or while you press the gas. So it can lie across the road at a red light
-  that openpilot will not stop for. Disengaged it is only dimmer. It first appears when the stop is 8 to 50 m ahead, and not
-  when a car ahead is what you are stopping for.
+* **The white bar is bright only while openpilot is braking for that stop.** When it is not, the bar is less than half as
+  strong: with only lane centering on, while you press the gas, disengaged, or when the set speed or a car ahead decides
+  your speed and the model hardly brakes. **A faint bar at a red light means openpilot is not stopping for it: that stop is
+  yours.** Bright means that it is braking for it now, not that it will manage the whole stop. When you take the pedals the
+  bar fades within 0.3 s. Openpilot's own bar looks the same whether it brakes or not. It first appears when the
+  stop is 8 to 50 m ahead, and not when a car ahead is what you are stopping for.
 * **Two faults of openpilot's own bar are put right.** On a bend it lay straight ahead of the car, beside the path, partly over
   the next lane; now it runs from one of your lane's lines to the other. And it could blink, or vanish for good in the last
   8 m, while the model could not quite decide on the way to a red light; now, once it is there, it stays in its place
@@ -49,11 +50,17 @@ board change.
   The new setting leaves it alone. During navigation the same column lies over the left edge of the camera picture,
   and the bars are hidden there too.
 * Stock openpilot's screen is now: every HUD setting off, and Car and Distance Bars on. Then it is the same pixel for pixel, with
-  one exception: the two corrections to the white bar, which no setting turns off.
+  one exception: the white bar, which has the two corrections and is faint while openpilot is not braking for it. No setting
+  turns those off.
 * On 198 minutes of full recordings from older drives (and older driving models) openpilot's own rule showed the bar 29 times,
   7 of them for less than a second and 2 of them back within two seconds. Once it went out at 23 km/h and stayed out, 10 m
   before the place where the car then stood for 20 s. With the correction: 27 times, 2 and none, and it goes out about as soon as
   before when the light turns green. If the model gives up a stop it had planned, the bar can stay up to about 2 s longer.
+* Openpilot 1.0 has no chill mode any more: with cruise on, it brakes for the model's stops by itself. In recordings of 121
+  older drives, and with openpilot 1.0's own planner on 29 pieces of recordings, the bar's strength never flickered: it changed
+  59 times on the screen, each time because the pedals changed hands. It was never faint while the car braked for the stop.
+  The rule of the old figure was, for 1.6 s in all, most of it because a car well past the light asked for a little more
+  braking than the model.
 * Your last drive has only the small recording, so how the bar behaves with the driving model you have now is not proven. One
   full recording of a red light with nothing ahead will show it.
 * When the model's own path jumps, as it sometimes does at a turn, the bar jumps with it.
@@ -68,7 +75,8 @@ board change.
 The black panel's empty middle is `hud_panel.py` (`free_area()`); the file list is in `fork/README.md` (area HUD).
 `test_hud_road.py` (new) draws the HUD with a road under it - the path, both bars and the radar dots - and checks that they
 do not run into each other. The two corrections to the white bar are in `selfdrive/ui/mici/onroad/model_renderer.py`
-(`STOP_HOLD_SPEED`, and the path's place in `_update_lead_bars`), with their tests in the same file.
+(`STOP_HOLD_SPEED`, and the path's place in `_update_lead_bars`), and so is its strength (`StopPoint.update_braking()`,
+`STOP_FAINT`), with their tests in the same file.
 
 ## 2026-12-26 — the comma 4 screen after the first openpilot 1.0 drives (branch `hud-1226`, not pushed, not driven; boards unchanged)
 
