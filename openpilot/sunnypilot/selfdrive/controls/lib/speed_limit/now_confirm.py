@@ -122,19 +122,28 @@ def cruise_min_kph(is_metric: bool, pcm_cruise_speed: bool) -> float:
   return CRUISE_MIN_KPH if pcm_cruise_speed else (30 if is_metric else 20)
 
 
+def set_speed_shown(final_ms: float, *, is_metric: bool, pcm_cruise_speed: bool = True) -> int:
+  """The set speed a confirm of the final limit `final_ms` (m/s, any offset already in it) gives, in display units:
+  clamped and rounded as the confirm stores it (cruise_ext: clip(round(kph, 1), v_cruise_min, V_CRUISE_MAX)) and
+  converted as the MAX number shows it. 0: none."""
+  if final_ms <= 0:
+    return 0
+  kph = min(max(round(final_ms * CV.MS_TO_KPH, 1), cruise_min_kph(is_metric, pcm_cruise_speed)), CRUISE_MAX_KPH)
+  return max(0, int(round(kph * (1.0 if is_metric else KM_TO_MILE))))
+
+
 def confirm_target(limit: int, *, is_metric: bool, offset_type: int = 0, offset_value: float = 0.0,
                    pcm_cruise_speed: bool = True) -> int:
   """The set speed a confirm of `limit` (display units) gives, in display units: the limit with the user's offset as
-  the resolver adds it (speed_limit_resolver._get_speed_limit_offset), clamped and rounded as the confirm stores it
-  (cruise_ext: clip(round(kph, 1), v_cruise_min, V_CRUISE_MAX)) and converted as the MAX number shows it. 0: none."""
+  the resolver adds it (speed_limit_resolver._get_speed_limit_offset), as set_speed_shown() stores and shows it.
+  0: none."""
   if limit <= 0:
     return 0
   unit = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
   lim_ms = limit * unit
   off_ms = offset_value * unit if offset_type == OFFSET_FIXED else \
     offset_value * 0.01 * lim_ms if offset_type == OFFSET_PERCENT else 0.0
-  kph = min(max(round((lim_ms + off_ms) * CV.MS_TO_KPH, 1), cruise_min_kph(is_metric, pcm_cruise_speed)), CRUISE_MAX_KPH)
-  return max(0, int(round(kph * (1.0 if is_metric else KM_TO_MILE))))
+  return set_speed_shown(lim_ms + off_ms, is_metric=is_metric, pcm_cruise_speed=pcm_cruise_speed)
 
 
 @dataclass(frozen=True)

@@ -211,6 +211,7 @@ class LongitudinalPlannerSP:
     assist.armedLimit, assist.armedTarget = nc.armed, nc.armed_target
     assist.armedSpeed = float(nc.armed_target * unit) if nc.armed else 0.
     assist.armSeq, assist.armEnd = nc.arm_seq & 0xFFFF, nc.last_end
+    assist.askKey, assist.askTarget = self.sla.ask  # FORK(SPEED-LIMIT): limit-1227 - what is being asked, for the screen
 
     # E2E Alerts
     e2eAlerts = longitudinalPlanSP.e2eAlerts

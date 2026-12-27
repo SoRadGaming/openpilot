@@ -81,6 +81,7 @@ class Rig:
     a.armedLimit, a.armedTarget = nc.armed, nc.armed_target
     a.armedSpeed = float(nc.armed_target * CV.KPH_TO_MS) if nc.armed else 0.
     a.armSeq, a.armEnd = nc.arm_seq & 0xFFFF, nc.last_end
+    a.askKey, a.askTarget = self.sla.ask  # FORK(SPEED-LIMIT): limit-1227
     return msg
 
   def step(self, events=()):

@@ -19,7 +19,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQ
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target, set_speed_limit_assist_availability
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import NowConfirm, END_OFF, \
-  END_SELF_RAISED  # FORK(SPEED-LIMIT): push9, sla-flash
+  END_SELF_RAISED, set_speed_shown  # FORK(SPEED-LIMIT): push9, sla-flash
 
 ButtonType = car.CarState.ButtonEvent.Type
 EventNameSP = custom.OnroadEventSP.EventName
@@ -131,6 +131,9 @@ class SpeedLimitAssist:
     self._now_arm: tuple[int, bool] | None = None   # card's latest consumed press since the last update(): (limit, plus)
     self.now_offer = (0, 0, 0)                      # (key, limit, target): published as assist nowKey/nowLimit/nowTarget
     self._now_offer_arm: int | None = None          # ... the arm (arm_seq) it was the key of; None: the window's own
+    # FORK(SPEED-LIMIT): limit-1227 - what is being asked: (key +1/-1, the set speed it gives, display units), (0, 0)
+    # nothing. Published as assist askKey/askTarget, for the screen's box
+    self.ask = (0, 0)
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -452,6 +455,29 @@ class SpeedLimitAssist:
     self.now_confirmed = self.now_confirm.take(round(self._speed_limit * speed_conv))
     return self.now_confirmed
 
+  @property
+  def question_target(self) -> int:
+    """FORK(SPEED-LIMIT): limit-1227. The set speed (display units) a confirm of the limit in force gives, as card
+    stores it. 0: no limit."""
+    if not self._has_speed_limit:
+      return 0
+    return set_speed_shown(self._speed_limit_final_last, is_metric=self.is_metric,
+                           pcm_cruise_speed=bool(getattr(self.CP_SP, 'pcmCruiseSpeed', True)))
+
+  def _asked(self) -> tuple[int, int]:
+    """FORK(SPEED-LIMIT): limit-1227. (key, set speed) being asked for this frame: the prompt's own while it is open, else
+    the 'now' offer while no press is held. (0, 0): nothing is asked. A PCM car's prompt asks for a set speed, not a
+    key."""
+    if self.pcm_op_long:
+      return 0, 0
+    if self.state == SpeedLimitAssistState.preActive:
+      target = self.question_target
+      if target <= 0 or target == self.v_cruise_cluster_conv:
+        return 0, 0
+      return (1 if target > self.v_cruise_cluster_conv else -1), target
+    key, _, target = self.now_offer
+    return (key, target) if key != 0 and not self.now_confirm.armed else (0, 0)
+
   def update_state_machine_non_pcm_long(self):
     self.long_engaged_timer = max(0, self.long_engaged_timer - 1)
     self.pre_active_timer = max(0, self.pre_active_timer - 1)
@@ -592,6 +618,7 @@ class SpeedLimitAssist:
       self.state in (SpeedLimitAssistState.active, SpeedLimitAssistState.inactive)
     self.now_offer = self.now_confirm.offer(self.v_cruise_cluster_conv) if offer_ok else (0, 0, 0)
     self._now_offer_arm = self.now_confirm.arm_seq if self.now_offer[0] and self.now_confirm.armed else None
+    self.ask = self._asked()  # FORK(SPEED-LIMIT): limit-1227
 
     # Update change tracking variables
     # FORK(SPEED-LIMIT): after the state machine and events, so a change is visible for exactly one frame.

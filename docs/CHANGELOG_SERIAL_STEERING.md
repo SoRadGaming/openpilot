@@ -15,6 +15,21 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-27 — the speed-limit question (branch `limit-1227`: not pushed, not driven; opendbc, panda and the boards unchanged)
+
+One rule for the dash number: **a steady number is the speed you are set to. A flashing number is not set yet, and one
+press takes it.** This is the part behind the screen: the messages, the buttons, the map and the dash. The comma's own
+drawing is a separate piece of work. Three commits, in this order; you can stop after any of them.
+
+### 1. The plan says which key and which number are being asked
+
+* `longitudinalPlanSP.speedLimit.assist` has two new fields at the end: `askKey` (+1 for +, -1 for -, 0 nothing) and
+  `askTarget` (the set speed that key gives, your offset included). They are the same before the sign ('now') and after
+  it (the prompt), so the screen can show one box for both and never has to work out the number itself.
+* Nothing you notice changes. Old logs and the present screen read the messages as before.
+* The new tests drive past speed signs through the real code of card, selfdrived, controlsd, the car controller and
+  plannerd together, down to the byte that is the number on the dash (`speed_limit_chain.py`).
+
 ## 2026-12-23 — openpilot 1.0 (pushed, not driven; boards unchanged)
 
 The fork is on upstream sunnypilot `3f96baee4`, which is openpilot 1.0, with opendbc `4cae2ae0`. What you will notice, what

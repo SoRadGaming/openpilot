@@ -300,6 +300,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       armSeq @11 :UInt16;      # arms so far this drive (wraps): counts an arm shorter than a qlog sample
       armEnd @12 :UInt8;       # how the last arm ended (now_confirm.END_*): 0 none, 1 taken, 2 lapsed, 3 otherKey,
                                # 4 walkedPast, 5 off, 6 cardOff, 7 otherLimit, 8 selfRaised, 9 capped. Persists.
+
+      # FORK(SPEED-LIMIT): limit-1227 - what is being asked right now, before the sign ('now') and after it (the prompt)
+      # alike: one press of askKey takes askTarget. The number is the one that press really sets, offset included.
+      askKey @13 :Int8;        # the key asked for: +1 '+', -1 '-', 0 nothing is asked (also while a press is held)
+      askTarget @14 :UInt16;   # the set speed that key gives (display units), 0 none
     }
 
     enum Source {
