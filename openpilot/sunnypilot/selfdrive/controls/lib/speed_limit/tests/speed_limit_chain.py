@@ -339,11 +339,12 @@ class Chain:
 class Signs(Chain):
   """A straight road at a constant speed. `limits`: (t, km/h), each counting from exactly that whole second on. `ahead`:
   (from, to, km/h): the map announces that limit in every message of [from, to), 40 m off - the card's 'now'. `keys`:
-  (down, up, '+' or '-'). `engage_at`: cruise is switched on there (at the speed driven)."""
-  def __init__(self, mocker, set_kph: float, limits, ahead=(), keys=(), v_kph: float | None = None, engage_at: float = 0., **kw):
+  (down, up, '+' or '-'). `engage_at`: cruise is switched on there (at the speed driven). `v_kph`: the speed driven, the
+  set speed if not given, or ((t, km/h), ...)."""
+  def __init__(self, mocker, set_kph: float, limits, ahead=(), keys=(), v_kph=None, engage_at: float = 0., **kw):
     super().__init__(mocker, set_kph, **kw)
     self.limits, self.ahead, self.keys = limits, ahead, keys
-    self._v = (v_kph or set_kph) * CV.KPH_TO_MS
+    self._speeds = v_kph if isinstance(v_kph, tuple) else ((0., v_kph or set_kph),)
     self.engage_at = engage_at
     self._events = {}
     for down, up, k in keys:
@@ -354,7 +355,7 @@ class Signs(Chain):
     return t >= self.engage_at
 
   def v_ego(self, t: float) -> float:
-    return self._v
+    return next(kph for at, kph in reversed(self._speeds) if at <= t) * CV.KPH_TO_MS
 
   def events(self, t: float):
     return self._events.get(round(t / DT_CTRL), [])

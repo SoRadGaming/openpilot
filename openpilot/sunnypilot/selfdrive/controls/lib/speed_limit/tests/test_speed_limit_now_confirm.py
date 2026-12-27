@@ -347,14 +347,15 @@ class TestNowConfirm(NowConfirmBase):
     assert rig.sla.state == AssistState.preActive, "the ordinary prompt, as before"
 
   def test_a_press_the_other_way_disarms(self, mocker):
-    """The way out: the other key is its ordinary step, disarms (armEnd otherKey), and the change is the prompt."""
+    """The way out: the other key disarms (armEnd otherKey) and does nothing else (limit-1227; it used to be its
+    ordinary step too, 61 for a man who only wanted to cancel), and the change is the prompt."""
     rig = self.rig(mocker)
     rig.tap(MINUS, rig.sign_t - 45. / V)
     assert rig.armed == 50 and rig.set_speeds[-1] == 60.
     rig.tap(PLUS, rig.sign_t - 20. / V)
-    assert rig.armed == 0 and rig.set_speeds[-1] == 61. and rig.sla.now_confirm.last_end == END_OTHER_KEY
+    assert rig.armed == 0 and rig.sla.now_confirm.last_end == END_OTHER_KEY
     rig.at(rig.t_force + 0.3)
-    assert rig.sla.state == AssistState.preActive and rig.set_speeds[-1] == 61.
+    assert rig.sla.state == AssistState.preActive and set(rig.set_speeds) == {60.}
 
   def test_further_out_than_now_is_an_ordinary_step(self, mocker):
     rig = self.rig(mocker)
@@ -363,11 +364,11 @@ class TestNowConfirm(NowConfirmBase):
     rig.at(rig.t_force + 0.3)
     assert rig.sla.state == AssistState.preActive and rig.set_speeds[-1] == 59.
 
-  @parameterized.expand([(-1.6, END_LAPSED), (0.2, END_OTHER_LIMIT)], names=["changed_at", "end"])
-  def test_only_that_exact_limit(self, mocker, changed_at, end):
+  @parameterized.expand([(-1.6,), (0.2,)], names=["changed_at"])
+  def test_only_that_exact_limit(self, mocker, changed_at):
     """What actually comes into force is 40: the ordinary prompt, nothing moved. mapd changing its mind before the sign
-    closes the 50's 'now' and the arm lapses before the change; after it (the look-ahead gone, 'now' held), the 40
-    coming into force ends the arm."""
+    ends the arm with the 40's second message (limit-1227; it used to lapse ARM_KEEP_S later); after it (the look-ahead
+    gone, 'now' held), the 40 coming into force does."""
     rig = self.rig(mocker, ahead_kph=50.)
     rig.tap(MINUS, rig.sign_t - 30. / V)
     assert rig.armed == 50 and rig.set_speeds[-1] == 60.
@@ -376,7 +377,7 @@ class TestNowConfirm(NowConfirmBase):
     rig.at(rig.t_force + 0.3)
     assert rig.limit_kph == 40.
     assert rig.sla.state == AssistState.preActive, "a different limit is the ordinary prompt"
-    assert set(rig.set_speeds) == {60.} and rig.sla.now_confirm.last_end == end
+    assert set(rig.set_speeds) == {60.} and rig.sla.now_confirm.last_end == END_OTHER_LIMIT
 
   def test_a_phantom_sets_nothing(self, mocker):
     """Route 134 at 304.52 and 674.56: a limit announced that never came into force. The arm lapses ARM_KEEP_S after

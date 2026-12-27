@@ -35,6 +35,7 @@ class SpeedLimitChangeHold:
     self.speed_limit_final_last = 0.
     self.speed_limit_offset = 0.
     self._pending_final_last = 0.  # the different limit being held back (0: none)
+    self.pending_last = 0.         # ... without the offset (limit-1227: now_confirm.py drops what it contradicts)
     self._pending_frames = 0
 
   @property
@@ -59,6 +60,7 @@ class SpeedLimitChangeHold:
     if not self._same(new, self._pending_final_last):
       self._pending_final_last = new
       self._pending_frames = 0
+    self.pending_last = raw['speed_limit_last']
     self._pending_frames += 1
     if self._pending_frames >= self.HOLD_FRAMES:
       self._take(raw)
@@ -71,4 +73,5 @@ class SpeedLimitChangeHold:
     for f, v in raw.items():
       setattr(self, f, v)
     self._pending_final_last = 0.
+    self.pending_last = 0.
     self._pending_frames = 0

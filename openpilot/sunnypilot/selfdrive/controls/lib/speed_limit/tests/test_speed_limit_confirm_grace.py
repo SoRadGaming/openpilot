@@ -202,6 +202,11 @@ class TestConfirmGrace(GraceTestBase):
     rig = self.rig(mocker, 80., 60.)        # asked '-'
     rig.press(PLUS, at)
     assert rig.sla.state == AssistState.inactive
+    assert rig.set_speeds[-1] == 80., "limit-1227: '-' is still asked for in this second, so '+' does nothing, as in the 5 s"
+
+  def test_plus_after_the_grace_is_a_step_up_again(self, mocker):
+    rig = self.rig(mocker, 80., 60.)
+    rig.press(PLUS, 1.1)
     assert rig.set_speeds[-1] == 81.
 
   def test_the_other_button_held_never_confirms(self, mocker):

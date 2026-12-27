@@ -4,6 +4,8 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+from dataclasses import dataclass
+
 import numpy as np
 
 from openpilot.cereal import custom
@@ -11,10 +13,9 @@ from opendbc.car.structs import car
 from opendbc.car import structs
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
-from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import ACTIVE_STATES as SLA_ACTIVE_STATES, \
-  PRE_ACTIVE_CONFIRM_GRACE
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import set_speed_shown  # FORK(SPEED-LIMIT)
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import ACTIVE_STATES as SLA_ACTIVE_STATES
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target
 
 ButtonType = car.CarState.ButtonEvent.Type
@@ -31,6 +32,21 @@ V_CRUISE_UNSET = 255
 # press's first long-press step (== this). cruise.CRUISE_LONG_PRESS, which cruise.py cannot be imported for here (it
 # imports this module); test_speed_limit_now_confirm asserts the two are equal.
 NOW_FIRST_ACTION_FRAMES = 50
+# FORK(SPEED-LIMIT): limit-1227
+KEY_OF_BUTTON = {ButtonType.accelCruise: 1, ButtonType.decelCruise: -1}
+SAME_KEY_QUIET_FRAMES = 100   # card frames: for 1 s after a press has set a limit, the same key does nothing
+REPORT_FRAMES = 20            # ... : a press card has just taken at 'now' is on a plan again within this (0.05-0.1 s)
+
+
+@dataclass
+class KeyPress:
+  """FORK(SPEED-LIMIT): limit-1227. One press of '+' or '-', and what it is for. That is settled when the key goes down
+  (VCruiseHelperSP.speed_limit_key_down): a press takes the number the driver saw then, or nothing."""
+  frame: int              # the card frame the key went down on
+  saw: int = 0            # the set speed this key would have given (display units); 0: an ordinary press
+  question: bool = False  # ... for a limit already in force (the prompt and the second after it), not a coming one
+  wrong: bool = False     # the other key of such a question: it may lower the set speed, never raise it
+  spent: bool = False     # the rest of this press does nothing
 
 
 def write_speed_limit_now(CS_SP, vch: 'VCruiseHelperSP') -> None:
@@ -79,18 +95,28 @@ class VCruiseHelperSP:
     self.prev_speed_limit_final_last_kph = 0.
     self.req_plus = False
     self.req_minus = False
-    # FORK(SPEED-LIMIT): the confirm prompt's grace (speed_limit_assist.PRE_ACTIVE_CONFIRM_GRACE). Card frames since the
+    # FORK(SPEED-LIMIT): the second after the confirm prompt's 5 s, in which its key still counts. Card frames since the
     # planner's prompt timed out (-1: none to speak of), and the limit that prompt asked about.
     self._sla_state_seen = SpeedLimitAssistState.disabled
     self._sla_grace_frames = -1
     self._sla_grace_limit_kph = 0.
     self._sla_frame = 0                           # card frames, to tell one press from the next
-    self._sla_grace_press: tuple | None = None    # (button, frame it went down) of the press that confirmed in the grace
     # FORK(SPEED-LIMIT): sla-flash - a '+'/'-' press while the card says 'now' arms the coming limit and moves nothing
     # (speed_limit/now_confirm.py). The plan's offer, and what card took, reported to the planner on carStateSP.
     self._now_key = 0                             # the plan's nowKey: +1 '+', -1 '-', 0 none
     self._now_limit = 0                           # ... the limit that press arms (display units)
-    self._sla_now_press: tuple | None = None      # (button, frame it went down) of the press taken as a 'now' arm
+    # FORK(SPEED-LIMIT): limit-1227 - the rest of what the plan says, and the presses
+    self._sla_metric = True
+    self._now_target = 0                          # the set speed nowLimit gives
+    self._ask_key = 0                             # the key in the box, before and after the sign ...
+    self._ask_target = 0                          # ... and its number
+    self._armed = 0                               # the limit the planner holds a press for ...
+    self._armed_before = 0                        # ... on the card frame before
+    self._presses: dict = {}                      # the last KeyPress of each button
+    self._report_frame = -1000                    # when card last took a press at 'now' and no plan has shown it yet
+    self._took_frame = -1000                      # when card last left a press to the planner, there or in the prompt
+    self._set_key, self._set_frame = 0, -1000     # the last limit a press has set: the key's way, and when
+    self._wrote_frame = -1000                     # when a limit last became the set speed, by a press or by itself
     self.now_consumed_seq = 0                     # card -> planner (CarStateSP.speedLimitNow): presses taken so far ...
     self.now_consumed_limit = 0                   # ... the latest one's limit (display units) ...
     self.now_consumed_plus = False                # ... and its key
@@ -159,75 +185,156 @@ class VCruiseHelperSP:
       self._sla_grace_frames = self._sla_grace_frames + 1 if same else -1
     self._sla_state_seen = self.sla_state
     self._sla_frame += 1
-    # FORK(SPEED-LIMIT): sla-flash - the key the planner offers as a 'now' arm, with every SLA guard applied
-    # (a plan without the fields - a test's stand-in - offers none)
+    # FORK(SPEED-LIMIT): sla-flash - the key the planner offers as a 'now' arm, with every SLA guard applied; limit-1227 -
+    # what it asks for and what it holds (a plan without the fields - a test's stand-in - has none of it)
     assist = LP_SP.speedLimit.assist
-    self._now_key = int(getattr(assist, 'nowKey', 0) or 0) if plan_alive else 0
-    self._now_limit = int(getattr(assist, 'nowLimit', 0) or 0) if plan_alive else 0
+    now_key, now_limit, now_target, ask_key, ask_target, armed = \
+      (int(getattr(assist, f, 0) or 0) if plan_alive else 0 for f in
+       ('nowKey', 'nowLimit', 'nowTarget', 'askKey', 'askTarget', 'armedLimit'))
+    self._now_key, self._now_limit, self._now_target = now_key, now_limit, now_target
+    self._ask_key, self._ask_target = ask_key, ask_target
+    self._armed_before, self._armed = self._armed, armed
+    if armed:
+      self._report_frame = -1000
+    self._sla_metric = bool(is_metric)
 
   @property
   def update_speed_limit_final_last_changed(self) -> bool:
     return self.has_speed_limit and bool(self.speed_limit_final_last_kph != self.prev_speed_limit_final_last_kph)
 
+  # ---- FORK(SPEED-LIMIT): limit-1227 - what a press is for, settled as its key goes down
+  @property
+  def _question_open(self) -> bool:
+    """The box asks for the limit in force (all 6 s of it), not for a coming one: the planner offers no nowKey then."""
+    return self._ask_key != 0 and self._now_key == 0
+
+  def _held_key(self) -> int:
+    """The key of the press the planner holds for the coming limit (+1, -1), 0: none. Card's own report counts until a
+    plan can have shown it."""
+    if self._armed > 0 and self._now_key != 0:
+      return self._now_key
+    if self._armed > 0 or self._sla_frame - self._report_frame <= REPORT_FRAMES:
+      return 1 if self.now_consumed_plus else -1
+    return 0
+
+  def speed_limit_key_down(self, button_type: car.CarState.ButtonEvent.Type) -> None:
+    """cruise.py calls this on the frame '+' or '-' goes down. Non-PCM cruise only, as everything below."""
+    key = KEY_OF_BUTTON.get(button_type, 0)
+    if self.CP.pcmCruise or key == 0:
+      return
+    p = self._presses[button_type] = KeyPress(self._sla_frame)
+    held = self._held_key()
+    if held:
+      if key == held:
+        p.saw = self._now_target          # his own key again: nothing moves until the sign
+      else:
+        p.spent = True                    # the other key cancels (the planner sees it go down): that is all it does
+        self._report_frame = -1000
+    elif key == self._set_key and self._sla_frame - self._set_frame <= SAME_KEY_QUIET_FRAMES and key != self._ask_key:
+      p.spent = True                      # a double press: the first one has just set the limit
+    elif self._ask_key != 0:
+      p.question = self._question_open
+      if key == self._ask_key:
+        p.saw = self._ask_target
+      else:
+        p.wrong = p.question              # before the sign the other key is an ordinary one
+    elif key == self._now_key:
+      p.saw = self._now_target            # the set speed goes up by itself at the sign; an early '+' is held all the same
+
+  def _press(self, button_type: car.CarState.ButtonEvent.Type, held_frames: int) -> KeyPress:
+    """The press that went down `held_frames` ago."""
+    frame = self._sla_frame - max(held_frames, 0)
+    p = self._presses.get(button_type)
+    if p is None or p.frame != frame:     # it went down before anything here was listening: an ordinary press
+      p = self._presses[button_type] = KeyPress(frame)
+    return p
+
+  def _limit_set(self, v_cruise_kph_prev: float) -> None:
+    """A press has just set a limit, `v_cruise_kph_prev` the set speed before: its key does nothing more for 1 s, and a
+    press of it that is still down is over."""
+    if self.v_cruise_kph == v_cruise_kph_prev:
+      return
+    self._set_key, self._set_frame = 1 if self.v_cruise_kph > v_cruise_kph_prev else -1, self._sla_frame
+    for button_type, key in KEY_OF_BUTTON.items():
+      if key == self._set_key and button_type in self._presses:
+        self._presses[button_type].spent = True
+
   def update_speed_limit_assist_pre_active_confirmed(self, button_type: car.CarState.ButtonEvent.Type,
                                                      held_frames: int = 0) -> bool:
-    """FORK(SPEED-LIMIT): `held_frames` is how many frames ago the button went down (cruise.py's button timer), for the
-    confirm grace below. cruise.py calls this on a short press's release and on each long-press step."""
-    press = (button_type, self._sla_frame - max(held_frames, 0))
-    if press in (self._sla_grace_press, self._sla_now_press):
-      # FORK(SPEED-LIMIT): the rest of a press already taken - confirmed in the grace, or (sla-flash) a 'now' arm
+    """True: the press moves no set speed of its own. cruise.py calls this on a short press's release and on each
+    long-press step. FORK(SPEED-LIMIT): `held_frames` is how many frames ago the button went down (cruise.py's button
+    timer). limit-1227: in this order -
+      - a press that is spent (KeyPress): nothing;
+      - inside the prompt, the asked-for key: the planner sets the limit on its release, if it went down on that number;
+      - in the second after it: card sets the limit itself, by the same rule (_sla_grace_confirm);
+      - at 'now': the press is taken and reported (_sla_now_consume);
+      - the number it went down on is gone meanwhile: nothing."""
+    asked = (button_type == ButtonType.decelCruise and self.req_minus) or (button_type == ButtonType.accelCruise and self.req_plus)
+    in_prompt = self.sla_state == SpeedLimitAssistState.preActive or self.prev_sla_state == SpeedLimitAssistState.preActive
+    if self.CP.pcmCruise:
+      return bool(in_prompt and asked)
+
+    p = self._press(button_type, held_frames)
+    if p.spent:
       return True
 
-    in_prompt = self.sla_state == SpeedLimitAssistState.preActive or self.prev_sla_state == SpeedLimitAssistState.preActive
-    in_grace = not in_prompt and self._sla_confirm_grace(held_frames)
-    if in_prompt or in_grace:
-      if (button_type == ButtonType.decelCruise and self.req_minus) or (button_type == ButtonType.accelCruise and self.req_plus):
-        if in_grace:
-          self._sla_grace_confirm(press)
+    if in_prompt and asked:
+      p.spent = p.saw != self._ask_target
+      if not p.spent:
+        self._took_frame = self._sla_frame
+      return True
+
+    if self._sla_grace_frames >= 0 and asked:
+      if p.saw != 0 and p.saw == set_speed_shown(self.speed_limit_final_last, is_metric=self._sla_metric,
+                                                 pcm_cruise_speed=self.CP_SP.pcmCruiseSpeed):
+        self._sla_grace_confirm(p)
+        return True
+      if p.question or self._question_open:
+        p.spent = True
         return True
 
     # FORK(SPEED-LIMIT): sla-flash - never inside the prompt: a press there is the prompt's own, either way
-    if not in_prompt and self._sla_now_consume(button_type, held_frames, press):
+    if not in_prompt and self._sla_now_consume(button_type, held_frames, p):
       return True
 
-    return False
+    p.spent = p.saw != 0
+    return p.spent
 
-  def _sla_now_consume(self, button_type: car.CarState.ButtonEvent.Type, held_frames: int, press: tuple) -> bool:
+  def _sla_now_consume(self, button_type: car.CarState.ButtonEvent.Type, held_frames: int, p: KeyPress) -> bool:
     """FORK(SPEED-LIMIT): sla-flash. The press 'now' takes: its first action (a short press's release, a long press's
     first long-press step) on the key the plan offers (nowKey) while the plan is still arriving. It is swallowed - the
     set speed does not move - and reported to the planner (now_consumed_*), which arms the coming limit; the limit is
-    then set once, when it comes into force. The rest of the press is swallowed with it (the first check above). A walk
-    whose first step came before 'now', a press the other way, and every press with nowKey 0 are ordinary. Non-PCM
-    cruise only (the planner never offers a key on a PCM car either)."""
-    if self.CP.pcmCruise or held_frames > NOW_FIRST_ACTION_FRAMES or self._now_limit <= 0:
+    then set once, when it comes into force. The rest of the press is swallowed with it. A walk whose first step came
+    before 'now', a press the other way, and every press with nowKey 0 are ordinary. Non-PCM cruise only (the planner
+    never offers a key on a PCM car either). limit-1227: a press that went down on another number, or before there was
+    one, is swallowed and books nothing."""
+    if held_frames > NOW_FIRST_ACTION_FRAMES or self._now_limit <= 0:
       return False
-    key = 1 if button_type == ButtonType.accelCruise else -1 if button_type == ButtonType.decelCruise else 0
+    key = KEY_OF_BUTTON.get(button_type, 0)
     if key == 0 or key != self._now_key:
       return False
-    self._sla_now_press = press
-    self.now_consumed_seq = (self.now_consumed_seq + 1) & 0xFFFFFFFF
-    self.now_consumed_limit, self.now_consumed_plus = self._now_limit, key > 0
+    p.spent = True
+    if p.saw == self._now_target:
+      self.now_consumed_seq = (self.now_consumed_seq + 1) & 0xFFFFFFFF
+      self.now_consumed_limit, self.now_consumed_plus = self._now_limit, key > 0
+      self._took_frame = self._sla_frame
+      if not self._armed:
+        self._report_frame = self._sla_frame
     return True
 
-  def _sla_confirm_grace(self, held_frames: int) -> bool:
-    """FORK(SPEED-LIMIT): the prompt timed out, but this press went down no more than PRE_ACTIVE_CONFIRM_GRACE after
-    card saw that, on the same limit. It is the confirm, and it is swallowed as a set-speed step as a press inside the
-    prompt is. The asked-for direction is the caller's test, as inside the prompt. Non-PCM cruise only: a PCM car's
-    planner prompt asks for a set speed, not a button, and has no grace."""
-    if self.CP.pcmCruise or self._sla_grace_frames < 0:
-      return False
-    return self._sla_grace_frames - max(held_frames, 0) <= round(PRE_ACTIVE_CONFIRM_GRACE / DT_CTRL)
-
-  def _sla_grace_confirm(self, press: tuple) -> None:
-    """FORK(SPEED-LIMIT): a press confirmed in the grace - on its release, or on its first long-press step if held.
-    Set the limit here, as update_speed_limit_assist_v_cruise_non_pcm() does once the planner goes active: inside the
-    prompt the planner confirms first, but after the timeout it confirms on this, the set speed now matching the limit
-    (speed_limit_assist.py), so card does not depend on the planner's 20 Hz view of the button agreeing to the frame.
-    The grace is spent; the rest of this press (later long-press steps) stays swallowed, so a held button cannot walk
-    the set speed on past the limit it has just confirmed."""
+  def _sla_grace_confirm(self, p: KeyPress) -> None:
+    """FORK(SPEED-LIMIT): a press confirmed in the second after the prompt - on its release, or on its first long-press
+    step if held. Set the limit here, as update_speed_limit_assist_v_cruise_non_pcm() does once the planner goes active:
+    inside the prompt the planner confirms first, but after the timeout it confirms on this, the set speed now matching
+    the limit (speed_limit_assist.py), so card does not depend on the planner's 20 Hz view of the button agreeing to the
+    frame. The rest of this press stays swallowed, so a held button cannot walk the set speed on past the limit it has
+    just confirmed."""
+    before = self.v_cruise_kph
     self.v_cruise_kph = np.clip(round(self.speed_limit_final_last_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
     self._sla_grace_frames = -1
-    self._sla_grace_press = press
+    self._wrote_frame = self._sla_frame
+    p.spent = True
+    self._limit_set(before)
 
   def update_speed_limit_assist_pre_active_raise_blocked(self, button_type: car.CarState.ButtonEvent.Type,
                                                          v_cruise_kph_prev: float) -> bool:
@@ -237,19 +344,35 @@ class VCruiseHelperSP:
     lowers the set speed (115: '-', 60 -> 59), or leaves it, works as always, so the driver can always slow down. Neither
     confirms (the planner takes only the asked-for button), so the prompt stays until the right press or its timeout.
     The asked-for press is update_speed_limit_assist_pre_active_confirmed()'s, as upstream. Non-PCM cruise only: that
-    prompt's flow (PCM long asks for a set speed instead)."""
-    if self.CP.pcmCruise:
+    prompt's flow (PCM long asks for a set speed instead). limit-1227: for all 6 s the box is up, and for the whole of a
+    press that began (or ran) inside them, however long it is held."""
+    if self.CP.pcmCruise or self.v_cruise_kph <= v_cruise_kph_prev:
       return False
-    if self.sla_state != SpeedLimitAssistState.preActive and self.prev_sla_state != SpeedLimitAssistState.preActive:
+    p = self._presses.get(button_type)
+    if p is not None and p.wrong:
+      return True
+    if SpeedLimitAssistState.preActive not in (self.sla_state, self.prev_sla_state) and not self._question_open:
       return False
     wrong_way = (button_type == ButtonType.decelCruise and self.req_plus) or \
                 (button_type == ButtonType.accelCruise and self.req_minus)
-    return bool(wrong_way and self.v_cruise_kph > v_cruise_kph_prev)
+    if wrong_way and p is not None:
+      p.wrong = True
+    return bool(wrong_way)
 
   def update_speed_limit_assist_v_cruise_non_pcm(self) -> None:
-    if self.sla_state in SLA_ACTIVE_STATES and (self.prev_sla_state not in SLA_ACTIVE_STATES or
-                                                self.update_speed_limit_final_last_changed):
+    changed = self.update_speed_limit_final_last_changed
+    # FORK(SPEED-LIMIT): limit-1227 - for a frame or two after a limit became the set speed the planner still has the old
+    # one: active, inactive, active. That sets nothing again - a step made in between went back up after a '-'
+    echo = self.prev_sla_state == SpeedLimitAssistState.inactive and not changed and \
+      self._sla_frame - self._wrote_frame <= REPORT_FRAMES
+    if self.sla_state in SLA_ACTIVE_STATES and (self.prev_sla_state not in SLA_ACTIVE_STATES or changed) and not echo:
+      before = self.v_cruise_kph
       self.v_cruise_kph = np.clip(round(self.speed_limit_final_last_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
+      # FORK(SPEED-LIMIT): limit-1227 - a press asked for this one: in the prompt, or held since 'now'
+      self._wrote_frame = self._sla_frame
+      if self.prev_sla_state == SpeedLimitAssistState.preActive or self._armed_before or \
+         self._sla_frame - self._took_frame <= REPORT_FRAMES:
+        self._limit_set(before)
 
     self.prev_sla_state = self.sla_state
     self.prev_speed_limit_final_last_kph = self.speed_limit_final_last_kph

@@ -132,13 +132,17 @@ class LongitudinalPlannerSP:
     conv = CV.MS_TO_KPH if self.sla.is_metric else CV.MS_TO_MPH
     in_force = int(round(limit.speed_limit_last * conv)) \
       if (limit.speed_limit_valid or limit.speed_limit_last_valid) and self.resolver.source == SpeedLimitSource.map else 0
+    # limit-1227: the limit the change hold is holding back, unless only the offset under it changed
+    pending = int(round(limit.pending_last * conv))
+    if pending == int(round(limit.speed_limit_last * conv)):
+      pending = 0
     self.sla.now_confirm.update(
       time.monotonic(), map_ok=bool(sm.seen['liveMapDataSP'] and sm.alive['liveMapDataSP']),
       map_frame=sm.recv_frame['liveMapDataSP'], ahead_valid=bool(lmd.speedLimitAheadValid),
       ahead_ms=float(lmd.speedLimitAhead), ahead_dist=float(lmd.speedLimitAheadDistance),
       nsw_state=int(lmd.nswZone.state), car_ok=bool(sm.seen['carState'] and sm.alive['carState']),
       v_ego=float(cs.vEgo), standstill=bool(cs.standstill), limit=max(0, in_force), is_metric=self.sla.is_metric,
-      holding=limit.holding, enabled=self.sla.now_card, offset_type=int(self.resolver.offset_type or 0),
+      holding=limit.holding, pending=max(0, pending), enabled=self.sla.now_card, offset_type=int(self.resolver.offset_type or 0),
       offset_value=float(self.resolver.offset_value or 0.0), pcm_cruise_speed=bool(getattr(self.sla.CP_SP, 'pcmCruiseSpeed', True)))
 
   def _update_curve_speed(self) -> None:

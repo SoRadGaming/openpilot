@@ -32,8 +32,9 @@ THE GUARDS. Only a press:
   - while long control is engaged, non-PCM cruise (the prompt's own flow), in SLA active or inactive - never a press
     the prompt itself is taking (preActive).
   - with the card switched on (HudApproachingLimit): with it off nothing says 'now', so nothing arms.
-A press the other way disarms, and so do presses that take the set speed past the armed target (NowConfirm.track: armed
-100, '-' to 101 and again to 99 - the 100 must not raise it back). The arm lapses ARM_KEEP_S after the 'now' window closes (kept while change_hold is still
+The other key disarms as it goes DOWN and moves nothing (limit-1227), and presses that take the set speed past the armed
+target disarm too (NowConfirm.track: armed 100, '-' to 101 and again to 99 - the 100 must not raise it back). The map
+settling on another limit drops the arm at once (limit-1227). Otherwise the arm lapses ARM_KEEP_S after the 'now' window closes (kept while change_hold is still
 holding a new limit back): a phantom 'now' (a limit mapd announced that never came - route 134 at 304.52 and 674.56)
 sets nothing.
 
@@ -45,8 +46,8 @@ swallows the press - its first action (a short press's release, a long press's f
 offers (nowKey: NowConfirm.offer under SLA's guards) - and reports it (carStateSP.speedLimitNow); the planner arms what
 card reports (arm()), never on its own view of the releases (press() only disarms), so no press is swallowed and not
 armed, nor armed and also stepped. The rest of that press, and the same key again while armed, are swallowed too:
-nothing moves until the limit is in force, and then the set speed changes once. A press the other way is still its
-ordinary step, and disarms. A limit already in force is never armed (5.3 of the design: the hand-over beat the report
+nothing moves until the limit is in force, and then the set speed changes once. A press the other way only cancels
+(limit-1227; it used to step the set speed as well). A limit already in force is never armed (5.3 of the design: the hand-over beat the report
 by a frame - the prompt then takes the press's release, still one change).
 
 The report reaches the planner a frame or two after card took the press, so the planner arms it only on the offer it
@@ -90,7 +91,7 @@ END_OTHER_KEY = 3     # a press the other way
 END_WALKED_PAST = 4   # the set speed went past the armed target
 END_OFF = 5           # disengaged, Speed Limit Assist off, PCM
 END_CARD_OFF = 6      # HudApproachingLimit off
-END_OTHER_LIMIT = 7   # a different limit came into force (the prompt)
+END_OTHER_LIMIT = 7   # a different limit came into force (the prompt), or the map has settled on one (limit-1227)
 END_SELF_RAISED = 8   # SLA ACTIVE raised the set speed by itself (a higher limit >= 80 with the set speed >= 80)
 END_CAPPED = 9        # held ARM_MAX_S without the limit coming into force
 
@@ -189,7 +190,11 @@ class ComingLimit:
     - the look-ahead lost: the last distance runs down by vEgo. REACHED (within APPROACH_NEAR_S of travel, or 'Near'):
       HELD, 'now', for at most APPROACH_HOLD_S. Further out: a distance, for at most APPROACH_GAP_S; held if it
       reaches the change in that time, gone if not;
-    - the limit in force changing (the hand-over), a standstill or a tunnel ends it."""
+    - the limit in force changing (the hand-over), a standstill or a tunnel ends it;
+    - limit-1227: a DIFFERENT number takes the shown one's place only from its second map message in a row on. mapd has
+      said 60, one second of 50, and 60 again: until the second message the old number stays, its distance running down;
+    - limit-1227: `pending`, the limit change_hold.py is holding back: the map already has it, so any other announced
+      number is not the next one. It goes, and nothing is announced until the pending one is in force."""
   def __init__(self):
     self.reset()
 
@@ -203,6 +208,7 @@ class ComingLimit:
     self._held = False                    # ... and the change was reached: drawn 'now'
     self._map_frame = -1
     self._map_t = 0.0
+    self._other = (0, -1)                 # a different number said once so far, and the map message that said it
 
   def _drop(self) -> None:
     self.frame = self._shown = self._lost_t = None
@@ -210,7 +216,7 @@ class ComingLimit:
 
   def update(self, now: float, *, map_frame: int, limit: int, map_ok: bool, car_ok: bool, standstill: bool,
              v_ego: float, ahead_valid: bool, ahead_ms: float, ahead_dist: float, nsw_state: int,
-             is_metric: bool) -> Approach | None:
+             is_metric: bool, pending: int = 0) -> Approach | None:
     if self._t == now:
       return self.frame
     dt = 0.0 if self._t is None else max(0.0, now - self._t)
@@ -222,6 +228,12 @@ class ComingLimit:
     raw = look_ahead(limit=limit, map_ok=map_ok, car_ok=car_ok, standstill=standstill, ahead_valid=ahead_valid,
                      ahead_ms=ahead_ms, ahead_dist=ahead_dist, nsw_state=nsw_state, v_ego=v_ego,
                      map_age_s=now - self._map_t, is_metric=is_metric)
+    if pending > 0:
+      if raw is not None and raw.limit != pending:
+        raw = None
+      if self._shown is not None and self._shown.limit != pending:
+        self._drop()
+    raw = self._said_twice(raw, limit, map_frame)
     if raw is not None:
       prev = self._shown
       if prev is not None and prev.limit == raw.limit and self._from == limit and \
@@ -259,6 +271,16 @@ class ComingLimit:
                             frac=min(1.0, self._dist / next_window_m(v)))
     return self.frame
 
+  def _said_twice(self, raw: Approach | None, limit: int, map_frame: int) -> Approach | None:
+    """limit-1227: `raw`, or None (the look-ahead lost, for now) while it is a different number than the one shown and
+    only one map message has said so."""
+    if raw is None or self._shown is None or raw.limit == self._shown.limit or limit != self._from:
+      self._other = (0, -1)
+      return raw
+    if raw.limit != self._other[0]:
+      self._other = (raw.limit, map_frame)
+    return raw if map_frame != self._other[1] else None
+
 
 class NowConfirm:
   """The 'now' window and the press armed in it. update() once a plannerd frame, before Speed Limit Assist; arm() for a
@@ -284,10 +306,11 @@ class NowConfirm:
   def update(self, now: float, *, map_ok: bool, map_frame: int, ahead_valid: bool, ahead_ms: float, ahead_dist: float,
              nsw_state: int, car_ok: bool, v_ego: float, standstill: bool, limit: int, is_metric: bool,
              holding: bool = False, enabled: bool = True, offset_type: int = 0, offset_value: float = 0.0,
-             pcm_cruise_speed: bool = True) -> int:
+             pcm_cruise_speed: bool = True, pending: int = 0) -> int:
     """The coming limit while the card would say 'now' (display units), else 0. `limit`: the limit in force as the
     resolver has it, when it is a map limit (display units, 0 otherwise) - the HUD's resolver_map_limit. `holding`:
-    change_hold.py is holding a new limit back, which keeps an armed press alive. `enabled`: the card is switched on
+    change_hold.py is holding a new limit back, which keeps an armed press alive. `pending`: that limit, when it is
+    another number than the one in force (display units, 0 otherwise). `enabled`: the card is switched on
     (HudApproachingLimit) - off, there is no 'now' and nothing stays armed. The offset and pcmCruiseSpeed are the
     resolver's and the car's, for the set speed a press gives (confirm_target)."""
     self._is_metric = is_metric
@@ -299,9 +322,17 @@ class NowConfirm:
       return 0
     a = self.coming.update(now, map_frame=map_frame, limit=limit, map_ok=map_ok, car_ok=car_ok, standstill=standstill,
                            v_ego=v_ego, ahead_valid=ahead_valid, ahead_ms=ahead_ms, ahead_dist=ahead_dist,
-                           nsw_state=nsw_state, is_metric=is_metric)
+                           nsw_state=nsw_state, is_metric=is_metric, pending=pending)
     now_limit = a.limit if a is not None and is_now(a, is_metric) else 0
     self.now_limit = now_limit
+
+    # limit-1227: the map has settled on another limit than the held one - the one about to come into force, or the one
+    # now announced (said twice). Dropped at once, so nothing looks booked any more when the new one is asked for. Never
+    # on the frame the held limit itself comes into force: by then the map may well announce the one after it.
+    if self.armed and limit != self.armed:
+      settled = pending or (a.limit if a is not None else 0)
+      if settled and settled != self.armed:
+        self.disarm(END_OTHER_LIMIT)
 
     if self.armed:
       if now - self.armed_at > ARM_MAX_S:
@@ -321,8 +352,8 @@ class NowConfirm:
                           pcm_cruise_speed=pcm_cruise_speed)
 
   def press(self, now: float, plus: bool, set_speed: int) -> None:
-    """A '+' (plus) or '-' release, with the set speed it was pressed at (display units). sla-flash: it only DISARMS -
-    a press the other way than the arm's key (card let it through as an ordinary step). Arming is arm()'s, on card's
+    """A '+' (plus) or '-' press, with the set speed it was pressed at (display units): each release, and since limit-1227
+    each key that is down. sla-flash: it only DISARMS - a press the other way than the arm's key. Arming is arm()'s, on card's
     report: push9 armed here, on the planner's own view of the release, after card had already stepped the set speed.
     The key is the arm's (_armed_plus), the one card swallows (offer()), not the side of the target the set speed is on:
     on the target exactly, the arm's key is still swallowed by card, so it must not disarm here either."""

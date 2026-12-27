@@ -2184,7 +2184,7 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   (25 %) 0.2 s, the Elesys radar's own rhythm - with 'sets 100 at sign' and no key, everything else solid, drawn from
   the planner's arm (`assist.armedLimit`) even once the look-ahead's hold has ended; the cluster flashes too (next
   bullet). At the sign: one change, straight to the limit, and the card cross-fades into the stock MAX number. The
-  other key is still its ordinary step and disarms (`assist.armEnd` otherKey); a walk begun before 'now' (its first
+  other key disarms (`assist.armEnd` otherKey; until limit-1227 it was its ordinary step as well); a walk begun before 'now' (its first
   step came first) is never frozen nor armed, and if it runs past the armed target it disarms (push9 re-review: armed
   100, on to 99 - the 100 must not raise it back); any other limit is the prompt as before; the arm lapses 2.5 s after
   'now' closes (kept while the change hold holds), so a phantom 'now' (134 304.52, 674.56) moves nothing at all, and
@@ -2201,6 +2201,27 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   the number the card shows; with `HudApproachingLimit` off nothing arms; a press while the card is hidden by an
   alert or the lane-block tile still counts (the cluster flash is the feedback then). Replays:
   `CHANGELOG_SERIAL_STEERING.md`, push9 and sla-flash.
+- **One press, one number (limit-1227, 2026-12-27, not car-gated: non-PCM cruise, area SL; branch, not driven).** The
+  owner's rule: a press takes the number that was showing when the key went down, or nothing.
+  - *What is asked* is on the plan: `assist.askKey` and `askTarget`, the same before the sign ('now') and after it. After
+    the sign the question is one box of 6 s - the 5 s prompt and the 1 s grace - and a new limit inside it starts its own.
+  - *What a press is for* is settled in card on the frame its key goes down (`cruise_ext.speed_limit_key_down`, `KeyPress`).
+    Asked for on that key: it takes that number, on its release or its first 0.5 s step, as before; if the number has
+    changed or gone by then, it does nothing. The planner, which sees keys up to 50 ms late, takes a press only for the
+    number that was on its last two plans when the key went down, so the two never disagree.
+  - *While a press is held for the sign*: the same key does nothing; the other one cancels as it goes down, and the whole
+    of that press moves nothing, however long and even if the limit begins under it.
+  - *In a 'press -' question* + does nothing for all 6 s, and a + begun in them never raises the set speed later. - in a
+    'press +' question is 1 km/h off, as before. Before the sign, in the 'now' box, the other key is an ordinary step.
+  - *After a press has set a limit* the same key does nothing for 1 s, unless a new question asks for it. No 'now' offer
+    for the next limit in that second either.
+  - *The coming limit* (`now_confirm.ComingLimit`): a different number counts from its second map message in a row. While
+    the change hold holds a new limit back (its 1 s), nothing else is announced, and a press held for another number is
+    dropped (`armEnd` otherLimit). The screen runs the same class but does not pass the held-back limit yet: in that one
+    second it can still show the old number, without a key.
+  - *Where the set speed goes up by itself* (SLA active, both 80 or more) nothing is asked. `nowKey` stays on the plan, so
+    an early + is held for the limit, not a step to 81. The present screen draws its words from `nowKey` and still says
+    'press +' there.
 - **The cluster flashes the armed set speed (sla-flash, 2026-10-19, HONDA_ELESYS only, openpilot longitudinal only).**
   While a press made at 'now' is held, openpilot's own ACC_HUD (`0x30C`, bus 0) shows the set speed it will become as
   the Elesys radar shows a speed it is building up to: `CRUISE_SPEED` = N for 4 frames, 255 (blank, `ACC_ON` still 1)
