@@ -19,7 +19,8 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 One rule for the dash number: **a steady number is the speed you are set to. A flashing number is not set yet, and one
 press takes it.** This is the part behind the screen: the messages, the buttons, the map and the dash. The comma's own
-drawing is a separate piece of work. Three commits, in this order; you can stop after any of them.
+drawing is a separate piece of work. Three commits, in this order, and a fourth with fixes from the review (end of
+parts 2 and 3).
 
 ### 1. The plan says which key and which number are being asked
 
@@ -37,15 +38,19 @@ speed changes at most once for a press, and never without one where it needs one
 
 * **The other key only cancels.** Pressed - for the coming 60 and changed your mind: + cancels the moment it goes down
   and moves nothing. It used to add 1 km/h as well.
-* **The same key again does nothing for 1 s** after a limit was set, so a double press no longer ends at 59. The other
-  key works at once.
+* **The same key again does nothing for 1 s** after a limit was set, so a double press no longer ends at 59 - also when
+  the first press is right at the sign, or a long one let go in the sixth second. The other key works at once.
 * **The number changed under your finger:** the press does nothing. The box shows the new number; one more press takes it.
 * **All 6 s are the same.** The box asked for 5 s, and for one second more a press still counted but + could already
   raise the set speed. Now the question stays for the 6 s, and + does nothing in a 'press -' question for all of them,
   short or long. - in a 'press +' question still takes 1 km/h off, as today.
 * **Each limit gets its own 6 s.** A second limit inside the first one's time used to get only what was left.
 * **No 'press +' where the car goes up by itself** (set speed and new limit both 80 or more, and you have not touched the
-  set speed since it last matched the limit). An early + there is still held rather than counted as +1.
+  set speed since it last matched the limit). An early + there is still held rather than counted as +1. See the next one.
+* **After a - nothing goes up without a press.** Pressed + for the coming 100 and stopped it with -: the 100 came anyway,
+  because the - now only cancels and so no longer counted as touching the set speed. The same with a - that did nothing
+  because a limit had just been set, and with a - still held down. Now the 100 is asked for: 'press +'. A + that did
+  nothing is asked for too. The car goes up by itself again once you have taken a limit or stepped onto it.
 * **The map has to say a different coming number twice.** One second of 50 between two 60s no longer changes the box.
   Until the second message the first number stays, its distance running down.
 * **A held press is dropped as soon as the map settles on another limit**, not 2.5 s later: nothing looks booked any
@@ -68,7 +73,7 @@ The dash stays on your real set speed, while the comma asks as usual, when:
 
 * it is the first limit after you switched cruise on - the dash must show the 105 the car is really set to;
 * you are more than 25 km/h above the new limit as it begins;
-* you cancelled this same limit in the last 15 s;
+* you cancelled this same limit in the last 15 s, also when another limit was asked for in between;
 * you switched it off: **Flash the Dash for a New Limit** (sunnylink, speed limit settings; default on). An early press
   still flashes, as it does today.
 
@@ -93,6 +98,11 @@ The set speed differs from the old code's in 12 of the 44 drives, each time beca
   sign. The - that was pressed anyway, 1.3 s later, makes 59: the quiet second had just passed.
 * 1 drive: + went down 0.06 s before the 80 was asked for. Before, that set 80; now it does nothing, and the box waits for
   another press. This is the price of the rule.
+
+The fixes from the review change nothing in these 44 drives: nobody pressed that way in them. They are proven by drives made
+up at random, 27 hours of them with far more key presses than a real one: the set speed went up by itself after a - 43 times
+before the fixes, and a double press took 1 more 8 times. After them neither happened. A - pressed as the limit begins, not
+before it, is still too late to stop it.
 
 The replay cannot show what a driver would press who sees the new dash.
 

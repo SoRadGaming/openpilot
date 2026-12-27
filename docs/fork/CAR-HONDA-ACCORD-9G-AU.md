@@ -2214,7 +2214,11 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   - *In a 'press -' question* + does nothing for all 6 s, and a + begun in them never raises the set speed later. - in a
     'press +' question is 1 km/h off, as before. Before the sign, in the 'now' box, the other key is an ordinary step.
   - *After a press has set a limit* the same key does nothing for 1 s, unless a new question asks for it. No 'now' offer
-    for the next limit in that second either.
+    for the next limit in that second either. Card starts the second when it writes the limit (`cruise_ext._limit_set`): for a
+    press held since 'now', or one let go for the question within the last 0.2 s (`speed_limit_key_up`: a long press ends up
+    to 0.5 s after its last step in card). Its own note of a press at 'now' (`_report_frame`) ends when the plan shows the
+    press or drops the key; left alone, it took the second press of a double press at the sign for a held one, and that
+    press then stepped.
   - *The coming limit* (`now_confirm.ComingLimit`): a different number counts from its second map message in a row. While
     the change hold holds a new limit back (its 1 s), nothing else is announced, and a press held for another number is
     dropped (`armEnd` otherLimit). The screen runs the same class but does not pass the held-back limit yet: in that one
@@ -2222,6 +2226,11 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   - *Where the set speed goes up by itself* (SLA active, both 80 or more) nothing is asked. `nowKey` stays on the plan, so
     an early + is held for the limit, not a step to 81. The present screen draws its words from `nowKey` and still says
     'press +' there.
+  - *But not after a key that moved nothing* (`SpeedLimitAssist._touched`, `_no_raise`). Going up by itself rests on the
+    driver not having touched the set speed since it last matched the limit, and that used to show by itself: every key
+    moved it, which makes SLA inactive. A key that only cancels, or is swallowed in the quiet second, does not. So any '-'
+    pressed since then, a '-' still down, a '+' in the quiet second and every cancelled press make a higher limit a
+    question. It ends when a press takes a limit, when the set speed is stepped onto the limit, and when cruise goes off.
 - **The cluster asks as well (limit-1227, 2026-12-27; the flash itself HONDA_ELESYS only, as below).** One rule: a steady
   dash number is the set speed; a flashing one is not set yet, and one press takes it. While the question for the limit in
   force is open (6 s at most, each limit its own) the cluster flashes the number it asks for, by the same path and rhythm as
@@ -2232,7 +2241,7 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   |---|---|
   | 1 | the first limit since cruise came on: it would hide what cruise came on at (105) |
   | 2 | more than 25 km/h above the new limit as it begins |
-  | 3 | a press held for this same limit was cancelled in the last 15 s |
+  | 3 | a press held for this same limit was cancelled in the last 15 s (kept for each limit, whatever is asked in between) |
   | 4 | `SpeedLimitDashFlash` is off (sunnylink, "Flash the Dash for a New Limit"; default on) |
 
   The box is asked all the same (`askKey`), and a held press flashes whatever the setting. The offer before the sign does

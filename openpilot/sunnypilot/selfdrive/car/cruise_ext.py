@@ -47,6 +47,7 @@ class KeyPress:
   question: bool = False  # ... for a limit already in force (the prompt and the second after it), not a coming one
   wrong: bool = False     # the other key of such a question: it may lower the set speed, never raise it
   spent: bool = False     # the rest of this press does nothing
+  asked: bool = False     # the planner takes this one, for the limit in force, as it is let go
 
 
 def write_speed_limit_now(CS_SP, vch: 'VCruiseHelperSP') -> None:
@@ -114,7 +115,8 @@ class VCruiseHelperSP:
     self._armed_before = 0                        # ... on the card frame before
     self._presses: dict = {}                      # the last KeyPress of each button
     self._report_frame = -1000                    # when card last took a press at 'now' and no plan has shown it yet
-    self._took_frame = -1000                      # when card last left a press to the planner, there or in the prompt
+    self._took_frame = -1000                      # when card last left a press to the planner, there or in the prompt;
+    #                                               for one held in the prompt, when it was let go
     self._set_key, self._set_frame = 0, -1000     # the last limit a press has set: the key's way, and when
     self._wrote_frame = -1000                     # when a limit last became the set speed, by a press or by itself
     self.now_consumed_seq = 0                     # card -> planner (CarStateSP.speedLimitNow): presses taken so far ...
@@ -194,7 +196,7 @@ class VCruiseHelperSP:
     self._now_key, self._now_limit, self._now_target = now_key, now_limit, now_target
     self._ask_key, self._ask_target = ask_key, ask_target
     self._armed_before, self._armed = self._armed, armed
-    if armed:
+    if armed or now_key == 0:               # the plan holds the press, or no longer offers its key: then it never will
       self._report_frame = -1000
     self._sla_metric = bool(is_metric)
 
@@ -210,7 +212,7 @@ class VCruiseHelperSP:
 
   def _held_key(self) -> int:
     """The key of the press the planner holds for the coming limit (+1, -1), 0: none. Card's own report counts until a
-    plan can have shown it."""
+    plan can have shown it, or no longer offers that key (the limit has begun, or 'now' is over)."""
     if self._armed > 0 and self._now_key != 0:
       return self._now_key
     if self._armed > 0 or self._sla_frame - self._report_frame <= REPORT_FRAMES:
@@ -240,6 +242,12 @@ class VCruiseHelperSP:
         p.wrong = p.question              # before the sign the other key is an ordinary one
     elif key == self._now_key:
       p.saw = self._now_target            # the set speed goes up by itself at the sign; an early '+' is held all the same
+
+  def speed_limit_key_up(self, button_type: car.CarState.ButtonEvent.Type) -> None:
+    """... and on the frame it is let go. The planner takes a long press then too, up to 0.5 s after its last step here."""
+    p = self._presses.get(button_type)
+    if p is not None and p.asked:
+      self._took_frame = self._sla_frame
 
   def _press(self, button_type: car.CarState.ButtonEvent.Type, held_frames: int) -> KeyPress:
     """The press that went down `held_frames` ago."""
@@ -280,7 +288,8 @@ class VCruiseHelperSP:
 
     if in_prompt and asked:
       p.spent = p.saw != self._ask_target
-      if not p.spent:
+      p.asked = not p.spent
+      if p.asked:
         self._took_frame = self._sla_frame
       return True
 
@@ -368,10 +377,13 @@ class VCruiseHelperSP:
     if self.sla_state in SLA_ACTIVE_STATES and (self.prev_sla_state not in SLA_ACTIVE_STATES or changed) and not echo:
       before = self.v_cruise_kph
       self.v_cruise_kph = np.clip(round(self.speed_limit_final_last_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
-      # FORK(SPEED-LIMIT): limit-1227 - a press asked for this one: in the prompt, or held since 'now'
+      # FORK(SPEED-LIMIT): limit-1227 - a press took this one: held since 'now', or let go a moment ago (in the prompt also
+      # longer ago, when the plan is late). Not a set speed that was this limit already and is only written exactly now
+      # (72.8 to 72.4 km/h, both 45 mph): the limit went back to it, or it was stepped there by hand
       self._wrote_frame = self._sla_frame
-      if self.prev_sla_state == SpeedLimitAssistState.preActive or self._armed_before or \
-         self._sla_frame - self._took_frame <= REPORT_FRAMES:
+      moved = round(abs(self.v_cruise_kph - before) * (1. if self._sla_metric else CV.KPH_TO_MPH), 1)
+      if self._armed_before or self._sla_frame - self._took_frame <= REPORT_FRAMES or \
+         (self.prev_sla_state == SpeedLimitAssistState.preActive and moved >= 1.):
         self._limit_set(before)
 
     self.prev_sla_state = self.sla_state
