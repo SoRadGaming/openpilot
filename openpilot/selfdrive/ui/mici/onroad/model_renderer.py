@@ -23,6 +23,7 @@ LANE_LINE_PROB = 0.5
 STOP_SPEED = 1.0  # m/s, planned speed that counts as stopping
 STOP_APPEAR_DISTANCE = (8.0, 50.0)  # m
 STOP_LEAD_MARGIN = 15.0  # m, a lead this close past the stop is what it's stopping for
+STOP_HOLD_SPEED = 2.0  # m/s, FORK(HUD): the stop bar stays up while the plan slows below this, see StopPoint.update
 
 LANE_LINE_COLORS = {
   UIStatus.DISENGAGED: rl.Color(200, 200, 200, 255),
@@ -52,6 +53,7 @@ class StopPoint:
     self.bar = np.empty((0, 2), dtype=np.float32)
     self.d = 0.0
     self.planned_d: float | None = None
+    self._slowing = False  # FORK(HUD): the plan slows below STOP_HOLD_SPEED
     self.visible = False
     # the planned stop comes and goes frame to frame, so it needs to persist before showing and before hiding
     self._planning, self._planning_filter = False, FirstOrderFilter(0.0, 0.3, 1 / gui_app.target_fps)
@@ -67,8 +69,13 @@ class StopPoint:
       self.planned_d = self._get_planned_stop(model)
       if self.planned_d is not None:
         self.d = self.d + 0.3 * (self.planned_d - self.d) if self.visible else self.planned_d
+      self._slowing = min(model.velocity.x, default=STOP_HOLD_SPEED) < STOP_HOLD_SPEED  # FORK(HUD)
 
-    self._planning = hysteresis(self._planning_filter.update(self.planned_d is not None), self._planning, 0.6, 0.2)
+    # FORK(HUD): on the way to a red light a plan can hover around STOP_SPEED for seconds: upstream's bar blinks then, and
+    # closer than STOP_APPEAR_DISTANCE it does not come back. It comes up by upstream's rule; once up it stays, where it is on
+    # the road, while it is still ahead and the plan slows below STOP_HOLD_SPEED
+    planned = self.planned_d is not None or (self.visible and self.d > 0 and self._slowing)
+    self._planning = hysteresis(self._planning_filter.update(planned), self._planning, 0.6, 0.2)
     # the lead bar already shows stopping behind a lead
     behind_lead = any(d < self.d + RADAR_TO_CAMERA + STOP_LEAD_MARGIN for d in lead_distances)
     self._behind_lead = hysteresis(self._behind_lead_filter.update(behind_lead), self._behind_lead, 0.6, 0.1)
@@ -214,7 +221,9 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
         line = ll.raw_points
         y = np.interp(d_stop, line[:, 0], line[:, 1]) - path_y if prob > LANE_LINE_PROB and len(line) else default
         edges.append(f.update(y))
-      self._stop_point.bar = self._get_lead_bar(lane, d_stop, 0.0, edges)
+      # FORK(HUD): at the path, which its edges are measured from; upstream passes 0.0, straight ahead of the car, beside the
+      # path on a bend. _get_lead_bar adds the camera offset, which path_y has already
+      self._stop_point.bar = self._get_lead_bar(lane, d_stop, self._camera_offset - path_y, edges)
 
   def _get_lead_bar(self, lane, d_rel, y_rel, edges=(-LEAD_BAR_WIDTH / 2, LEAD_BAR_WIDTH / 2)):
     # bar on the road behind the lead, following the lane

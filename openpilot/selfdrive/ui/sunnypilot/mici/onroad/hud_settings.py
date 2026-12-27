@@ -28,8 +28,11 @@ Two toggles default OFF, and so are not in FIELDS:
 Round 5 (2026-10-09, the owner's option A) took the live speed, the speed-limit sign and its zone styling, and the next
 lower limit off the screen, with their settings. The coming limit is announced in the stock MAX number's place instead
 (HudApproachingLimit, hud_model.ApproachState). 2026-12-27: the stop timer and the planned stop's distance went the same
-way: openpilot 1.0 draws where it plans to stop as a white bar on the road. A value the device still has for a removed
-key is read by nothing, and the manager deletes it at its next start (Params::clearAll drops what is not in params_keys.h).
+way: openpilot 1.0 draws where the driving model would stop as a white bar on the road. (The figure also said whether
+openpilot was braking for it, white, or not, grey; the bar does not.) No setting is about that bar, nor about our two
+corrections to it (mici model_renderer.py): they stay with every setting here off. A value the device still has for a
+removed key is read by nothing, and the manager deletes it at its next start (Params::clearAll drops what is not in
+params_keys.h).
 
 FORK(NSW-CAMERAS) push13: HudCameraAlerts - 'camera (map)' right of that place, before a fixed speed, red-light or
 school-zone camera on the road ahead (hud_model.CameraState). Display only; no chime (a chime needs a selfdrived event,

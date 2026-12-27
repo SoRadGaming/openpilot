@@ -739,14 +739,16 @@ class TestRailRules(OpenpilotTestCase):
 
   def test_the_planned_stop_is_the_road_views(self):
     # 2026-12-27: the distance top right is gone, and nothing of the plan's stop is read here; openpilot 1.0's own white
-    # bar on the road shows it, on this car as on any other (sync1207's D9 had hidden it here)
+    # bar on the road shows it, on this car as on any other (sync1207's D9 had hidden it here), with two corrections:
+    # across the path on a bend, and no blinking while the plan hovers (test_hud_road.py)
     for gone in ("plan_stop_m", "stop_figure", "fmt_stop_dist", "RAIL_STOP", "HudFrame", "build_frame", "TIMER_DELAY_S"):
       assert not hasattr(HM, gone), gone
     assert "stop_m" not in {f.name for f in dataclasses.fields(HM.RailFrame)}
     src = MODEL_VIEW.read_text(encoding="utf-8")
     assert "_stop_bar_hidden" not in src and "HONDA_ELESYS" not in src
-    forks = [line for line in src.splitlines() if "FORK(HUD)" in line]
-    assert forks and all("radar" in line.lower() for line in forks), f"the radar dots are all of the HUD there: {forks}"
+    forks = [line for line in src.splitlines() if "FORK(HUD)" in line and "radar" not in line.lower()]
+    assert len(forks) == 5 and all("STOP_HOLD_SPEED" in f or "red light" in f or "at the path" in f or "bar stays up" in f for f in forks), \
+      f"the radar dots and the stop bar's two corrections are all of the HUD there: {forks}"
     assert "visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0\n    # brighter" in src
 
 

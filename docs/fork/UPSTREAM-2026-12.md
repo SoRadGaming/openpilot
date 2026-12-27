@@ -20,8 +20,8 @@ owner's own three lines got upstream's new name ([The owner's port](#the-owners-
 * The screen after the update looks different in places: upstream draws it another way, moved the driver face, the wheel and
   the indicator into a left column, and shows a popup when the distance button changes the personality. The first build
   kept that column on the right on your car; since 2026-12-26 it is on the left, and the curve and the confidence ball are top
-  right over the camera picture. Since 2026-12-27 a white bar across your lane shows where openpilot plans to stop, as
-  upstream draws it, and the indicator in the black column (the car ahead and the distance bars) is hidden unless you turn
+  right over the camera picture. Since 2026-12-27 a white bar across your lane shows where the driving model would stop, as
+  upstream draws it but for two corrections (D9 below); it does not say whether openpilot brakes for it. The indicator in the black column (the car ahead and the distance bars) is hidden unless you turn
   Car and Distance Bars on.
 * New alert sounds. A driver alert and a system alert no longer sound the same, and the critical ones are louder.
 * Driver monitoring looks for sleep all the time. Expect more alerts at night or with sunglasses, and too many of them end
@@ -142,7 +142,7 @@ of them. The radar-only lead is the owner's own choice (2026-12-23).
 | D6 | `startupCruiseCanceled` | silent in stock ACC mode and while a diagnostic tool or the bus-off fallback keeps the car stock | upstream |
 | D7 | A push overrides the road edge | the fork's hard block stays | upstream |
 | D8 | Side panel on the left (comma 4) | upstream since 2026-12-26 (the first build had it on the right, with the rail; the owner asked for it back) | upstream |
-| D9 | Stop bar across the lane | upstream since 2026-12-27 (hidden before: the HUD had its own planned-stop figure, now removed) | upstream |
+| D9 | Stop bar across the lane | upstream's since 2026-12-27 (hidden before: the HUD had its own planned-stop figure, now removed), with two corrections: across the path on a bend, and no blinking while the plan hovers around a stop | the same as this car |
 | D10 | Personality popup | shown; it reads "close follow" in the 1-bar mode | upstream |
 | D11 | `HondaFlags` value 1024 is upstream's `HAS_BSM` now | `ELESYS` is 8192. **Older routes carry 1024.** | - |
 | D12 | `customReserved10` is upstream's `gpsLocationSP` now | close follow logs to `customReserved15`. **Older routes have it in 10.** | - |

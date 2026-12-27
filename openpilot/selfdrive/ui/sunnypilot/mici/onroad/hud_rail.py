@@ -11,7 +11,7 @@ One item:
                    control is slowing for a curve or about to.
 
 The rules are hud_model.RailState; this file draws. (Until 2026-12-27 the planned stop's distance was the other item:
-upstream's own white bar on the road, mici model_renderer.py, shows where openpilot plans to stop.)
+upstream's own white bar on the road, mici model_renderer.py, shows where the driving model would stop.)
 
 FORK(CLOSE-FOLLOW) release13: the strip's FOOT has close follow's mark - two cars, one close behind the other - while close
 follow is live and raising the plan (hud_model.CloseFollowCue, HudCloseFollow); it starts fading out on the frame close
