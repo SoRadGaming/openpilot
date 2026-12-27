@@ -15,6 +15,21 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-27 — the comma 4 screen: the black panel and the stop bar in one branch (`next-1227`: `bar-1227` and `stopbar-1227`; not pushed, not driven; boards unchanged)
+
+The two entries below, together on one screen, and five small corrections from their last look-over. Drawing and texts only.
+
+* **Never 'still 60' above a boxed 60.** The box, or the tick, goes on the very frame your set speed is the number asked for.
+  Before, it could stay a picture or two longer, if the new set speed reached the screen before the planner's next message.
+* **'now' has no empty grey line under it any more.** The line goes with the last meters.
+* **The distance to a new limit goes down in steps of 50 m** from 500 m to 200 m, not of 100 m. Nearer it is in steps of 10 m,
+  as before. The distance beside `camera (map)` is as it was: steps of 100 m above 200 m.
+* **'45 km/h' under the curve arrow has a small gap** between number and unit. With three digits there is no room for one.
+* **The text of Approaching Limit in sunnylink was not quite right.** With it off, the box at the sign needs Compact Speed
+  Limit Prompts to be on. It says so now. With both off, the usual message over the road asks.
+
+`test_hud_bar.py` has a test for each of the first four, `test_hud_cluster.py` for the text.
+
 ## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first part of `limit-1227`; not pushed, not driven; boards unchanged)
 
 The drawing part of the speed-limit question below, as in the picture you were shown. Drawing only: no sound, alert, button,

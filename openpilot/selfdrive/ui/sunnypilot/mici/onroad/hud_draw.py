@@ -327,7 +327,7 @@ def _rr(x: float, y: float, w: float, h: float, r: float, col: rl.Color):
 # ------------------------------------------------------------------------------------------- strokes, the curve
 # Round-capped strokes are a line plus a disc at each end and joint, so they are drawn opaque: a glyph fades by its color
 # (on black), or as a stamp() (on the camera picture).
-UNIT_GAP = 1.5          # the figures to their unit
+UNIT_GAP, UNIT_GAP_MIN = 4.0, 1.5   # the figures to their unit: a small gap, less where the width given has no room for it
 
 
 def _tri(p0: rl.Vector2, p1: rl.Vector2, p2: rl.Vector2, col: rl.Color):
@@ -362,25 +362,26 @@ def curve_glyph(cx: float, top: float, size: float, left: bool, col: rl.Color = 
   _stroke(head + [head[0]], 7 * k, col)
 
 
-def speed_figure_size(num: str, unit: str, cap: float, max_w: float) -> tuple[float, float, float, float, float, float]:
-  """(the figures' size and squeeze, the unit's size and squeeze, the figures' width, the total width) of speed_figure."""
+def speed_figure_size(num: str, unit: str, cap: float, max_w: float) -> tuple[float, float, float, float, float, float, float]:
+  """(the figures' size and squeeze, the unit's size and squeeze, the figures' width, the gap, the total width) of speed_figure."""
   size, sx = fit_digits(num, round(cap, 2), round(max_w, 2), sx=0.9, min_sx=0.72)
   nw = ink(num, size, sx)[0]
   usize, usx = size * 0.66, 0.95
   uw = ink(unit, usize, usx, FontWeight.SEMI_BOLD)[0]
   unit_baseline(usize, FontWeight.SEMI_BOLD)   # (so every glyph speed_figure needs has been measured)
-  total = nw + UNIT_GAP + uw
+  gap = min(UNIT_GAP, max(UNIT_GAP_MIN, max_w - nw - uw))
+  total = nw + gap + uw
   if total > max_w:
     f = max_w / total
     sx, usx, nw, total = sx * f, usx * f, nw * f, max_w
-  return size, sx, usize, usx, nw, total
+  return size, sx, usize, usx, nw, gap, total
 
 
 def speed_figure(num: str, unit: str, cx: float, cy: float, cap: float, max_w: float, col: rl.Color) -> float:
-  """Condensed bold figures (cap px tall in ink) centered on cx, and their unit ('km/h', 'mph') smaller after them on the
-  same baseline; both squeezed together if they would be wider than max_w - the figures never lose height for their
-  unit. Returns the total width."""
-  size, sx, usize, usx, nw, total = speed_figure_size(num, unit, cap, max_w)
+  """Condensed bold figures (cap px tall in ink) centered on cx, and their unit ('km/h', 'mph') smaller after them, a
+  small gap between ('45 km/h'), on the same baseline. No wider than max_w: the gap goes first, then both are squeezed
+  together - the figures never lose height for their unit. Returns the total width."""
+  size, sx, usize, usx, nw, gap, total = speed_figure_size(num, unit, cap, max_w)
   nh = ink(num, size, sx)[1]
   _, uh, _, uy0 = ink(unit, usize, usx, FontWeight.SEMI_BOLD)
   x0 = cx - total / 2
@@ -389,7 +390,7 @@ def speed_figure(num: str, unit: str, cx: float, cy: float, cap: float, max_w: f
   # 'mph' is the p's descender and lifted the whole unit above the digits
   base = cy + nh / 2
   ucy = base - unit_baseline(usize, FontWeight.SEMI_BOLD) + uy0 + uh / 2
-  text_ink(unit, usize, x0 + nw + UNIT_GAP, ucy, col, sx=usx, w=FontWeight.SEMI_BOLD, anchor="left")
+  text_ink(unit, usize, x0 + nw + gap, ucy, col, sx=usx, w=FontWeight.SEMI_BOLD, anchor="left")
   return total
 
 

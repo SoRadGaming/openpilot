@@ -14,7 +14,8 @@ real AugmentedRoadView in a headless raylib window (the harness of test_hud_rend
   * the question's box and key, the tick, the line that runs out, the arrow that turns;
   * the number flashes on exactly the frames the planner's flashSpeed is not 0 - 0.4 s lit, 0.2 s a quarter as bright, lit
     first - and nothing else of it does;
-  * it is gone on the frame it is over: taken, not taken, the other key, cruise off, the driver taking the speed over;
+  * it is gone on the frame it is over: taken - the frame the set speed is the number asked for, before the planner's next
+    message says so - not taken, the other key, cruise off, the driver taking the speed over;
   * with upstream's distance bars, its speed dial or navigation in the place: the same drawing on a black patch, what was
     under it back once it is over; under navigation the question comes before the MAX number, anything else after it, and
     the map stays up with the alert of a question, of a changed set speed and of a stop, which draw nothing;
@@ -23,6 +24,7 @@ real AugmentedRoadView in a headless raylib window (the harness of test_hud_rend
 
 Set HUD_RENDER_OUT=<dir> to keep the PNGs.
 """
+from itertools import pairwise
 from types import SimpleNamespace
 
 from openpilot.common.parameterized import parameterized
@@ -84,6 +86,30 @@ class TestBarItem(OpenpilotTestCase):
     assert item(plan(), approach=higher) == hud_bar.BarItem(AHEAD, "110", up=True, text="now"), "the last 50 m, nothing asked: no line left"
     held = HM.Approach(limit=60, lower=True, dist=0.0, frac=0.0, held=True)
     assert item(plan(), approach=held).text == "now"
+
+  def test_far_out_the_distance_goes_in_steps_of_50_m(self):
+    self.addCleanup(setattr, ui_state, "is_metric", ui_state.is_metric)
+    ui_state.is_metric = True
+
+    def said(dist):
+      return item(plan(), approach=HM.Approach(limit=60, lower=True, dist=dist, frac=0.5, held=False)).text
+    assert [said(d) for d in (500, 476, 474, 340, 260, 226, 224, 200)] == ["500 m", "500 m", "450 m", "350 m", "250 m", "250 m", "200 m", "200 m"]
+    assert [said(d) for d in (199, 194, 80, 51, 49)] == ["200 m", "190 m", "80 m", "50 m", "now"], "nearer, as before"
+    run_down = [said(d / 10) for d in range(5000, 499, -1)]
+    assert len(set(run_down)) == 7 + 15 == 1 + sum(a != b for a, b in pairwise(run_down)), "each once, and never one back"
+    ui_state.is_metric = False
+    assert item(plan(), approach=HM.Approach(limit=45, lower=True, dist=240.0, frac=0.5, held=False), is_metric=False).text == "800 ft"
+
+  def test_gone_on_the_frame_the_set_speed_is_there(self):
+    # card has set 60, the plan that arrived last still asks for it, or still holds the press: never 'still 60' above a 60
+    for q in ({"ask": (-1, 60)}, {"held": (60, 60)}, {"ask": (-1, 60), "held": (60, 60)}):
+      assert item(plan(**q, set_kph=60)) is None, q
+      assert item(plan(**q, set_kph=60), approach=FAR, curve=BEND).kind == CURVE and item(plan(**q, set_kph=60), approach=FAR).kind == AHEAD
+      assert item(plan(**q, set_kph=61)).still == "61", "one off is not there yet"
+    assert item(plan(ask=(-1, 65), set_kph=65)) is None and item(plan(ask=(-1, 65), set_kph=60)).still == "60", "the number asked for, not the limit"
+    for mph, want in ((45, None), (46, "46")):
+      it = item(plan(ask=(-1, 45), set_kph=mph / HM.KM_TO_MILE), is_metric=False)
+      assert (it.still if it else None) == want, "in the units it is shown in"
 
   def test_a_question_needs_openpilot_holding_a_speed(self):
     # cruise off, or the brake: the question and an early press are gone on the frame, the plain number may stay
@@ -173,12 +199,15 @@ class TestNowDelay(OpenpilotTestCase):
 
 class Screen(Signs):
   """speed_limit_chain's drive, plannerd's own loop, with the screen's coming limit on it: the plan it sent last, the same
-  map message and carState. told: (t, the screen's 'now' limit, the planner's)."""
+  map message and carState. told: (t, the screen's 'now' limit, the planner's). shown: (t, the set speed, the number asked
+  for or a press is held for by the plan the screen has, the side panel): that plan reaches the screen SCREEN_LATE ticks
+  later than card, which has set the speed by it already."""
   CAR_CONTROLLER = False
+  SCREEN_LATE = 3
 
   def __init__(self, *a, **kw):
     super().__init__(*a, **kw)
-    self.approach, self.told = HM.ApproachState(), []
+    self.approach, self.told, self.shown = HM.ApproachState(), [], []
 
   def _one(self):
     super()._one()
@@ -190,6 +219,10 @@ class Screen(Signs):
     a = self.approach.update(sm, HS.ALL_ON, started_frame=STARTED, now=self.t, is_metric=True, speed_limit_mode_on=True)
     assert self.planner is not None
     self.told.append((self.t, a.limit if a is not None and HM.is_now(a, True) else 0, self.planner.sla.now_confirm.now_limit))
+    sm.put('selfdriveState').enabled = True
+    sm.data['longitudinalPlanSP'] = next(p for f, _, p in reversed(self._plans) if f + self.plan_lag + self.SCREEN_LATE < self.tick)
+    assist = sm['longitudinalPlanSP'].speedLimit.assist
+    self.shown.append((self.t, round(self.cs.vCruiseCluster), int(assist.askTarget if assist.askKey else assist.armedTarget), item(sm, approach=a)))
 
 
 class TestWithThePlanner(GraceTestBase):
@@ -223,6 +256,17 @@ class TestWithThePlanner(GraceTestBase):
     d = self.drive(mocker, ((0, 80), (10, 60)), ((5, 9, 50),), keys=[(7, 7.1, '-')])
     assert d.at(8.5).armed == 50 and d.at(9.3).armed == 0, "dropped with it"
     assert {s for t, s, _ in d.told if 9.1 < t < 14.} == {0}
+
+  @parameterized.expand([(11.0, ASK), (7.0, HELD)], names=["pressed", "kind"])
+  def test_it_goes_on_the_frame_the_speed_is_set(self, mocker, pressed, kind):
+    # pressed after the sign, and early. The screen has carState's new set speed before the plan that stops asking
+    d = self.drive(mocker, ((0, 80), (10, 60)), ((5, 9, 60),), keys=[(pressed, pressed + 0.1, '-')])
+    i = next(i for i, (_, kph, _, _) in enumerate(d.shown) if kph == 60)
+    before, after = d.shown[i - 1], d.shown[i:]
+    assert before[3].kind == kind and (before[3].num, before[3].still) == ("60", "80"), before
+    assert [n for _, _, n, _ in after[:4]] == [60, 60, 60, 0], f"its plan still has it on those frames: {after[:4]}"
+    assert all(it is None for _, _, _, it in after), "an empty panel from that frame on"
+    assert all(it is None or it.num != it.still for _, _, _, it in d.shown)
 
   def test_what_the_map_has_here(self):
     def waiting(here, limit=80, valid=True, conv=KPH):
@@ -261,6 +305,7 @@ METRIC = {   # as many as the design has, each in km/h
   "cruise_just_on": dict(v=100 / KPH, limit=60, set_kph=105, ask=(-1, 60)),
   "curve_left": LEFT,
   "curve_right": dict(LEFT, curve=dict(CURVE, right=True)),
+  "curve_45": dict(LEFT, v=60 / KPH, curve=dict(CURVE, kph=45)),        # the widest of two digits
   "curve_3": dict(V110, curve=dict(CURVE, kph=101)),
   "curve_and_ahead": dict(LEFT, ahead=50, ahead_dist=150.0),
   "curve_and_asked": dict(LEFT, limit=50, set_kph=60, ask=(-1, 50), flash=50),
@@ -281,6 +326,15 @@ IMPERIAL = {
   "mph_asked": dict(v=30 * MPH / KPH, limit=45 * MPH, set_kph=30 * MPH, ask=(1, 45), flash=45 * MPH),
   "mph_curve": dict(LEFT, limit=40 * MPH),
 }
+UNDER = (0, 158, X0, 170)   # where the line that runs out is, and nothing else of a coming limit
+
+
+def gaps(on):
+  """The dark columns between the glyphs of the curve's figure, px, from the left."""
+  xs = np.nonzero((box(on, 0, 139, X0, 170).max(axis=2) > 60).any(axis=0))[0]
+  return [int(b - a - 1) for a, b in zip(xs[:-1], xs[1:], strict=True) if b - a > 1]
+
+
 for names, metric in ((METRIC, True), (IMPERIAL, False)):
   ui_state.is_metric = metric
   for name, kw in names.items():
@@ -289,7 +343,7 @@ for names, metric in ((METRIC, True), (IMPERIAL, False)):
     r.update({kind: count(on, GAP, kind) for kind in ("red", "white", "green", "grey")})
     r["number"] = lit_box(on, (8, 97, 64, 131), 150)   # inside the question's box: the number alone
     r["above"], r["below"] = lit_box(on, (0, 66, X0, 90)), lit_box(on, (0, 139, X0, 174))
-    r["line_red"] = count(on, (10, 161, 62, 165), "red")
+    r["line_red"], r["line_lit"], r["gaps"] = count(on, (10, 161, 62, 165), "red"), lit_px(on, UNDER, 0), gaps(on)
     states[name] = r
 ui_state.is_metric = True
 out["states"] = states
@@ -358,14 +412,15 @@ approach_steps = [(dict(V80, map_frame=4), 100, "cruise"), (dict(V80, ahead=60, 
                   (dict(V80, ahead=60, ahead_dist=60.0, map_frame=7, ask=(-1, 60)), 5, "early")]
 question = dict(SIGN, ask=(-1, 60), flash=60, alert=CONFIRM)
 drives["asked_then_taken"] = drive("taken", approach_steps + [
-  (question, 1, "sign"), (question, 40, "asked"), (dict(SET60, alert=CHANGED), 1, "pressed"), (dict(SET60, alert=CHANGED), 20, "max"),
-  (SET60, 60, "after")])
+  (question, 1, "sign"), (question, 40, "asked"), (dict(question, set_kph=60), 1, "plan_late"),
+  (dict(SET60, alert=CHANGED), 1, "pressed"), (dict(SET60, alert=CHANGED), 20, "max"), (SET60, 60, "after")])
 drives["asked_then_ignored"] = drive("ignored", approach_steps + [
   (question, 40, "asked"), (dict(SIGN, map_frame=9), 1, "over"), (dict(SIGN, map_frame=9), 60, "after")])
 held = dict(V80, ahead=60, ahead_dist=60.0, map_frame=7, held=(60, 60), flash=60)
 gone_ahead = dict(V80, map_frame=8, held=(60, 60), flash=60)   # the look-ahead over, the limit not yet in force
 drives["early_then_taken"] = drive("early", approach_steps + [
-  (held, 1, "press"), (held, 10, "held"), (gone_ahead, 40, "still_held"), (dict(SET60, alert=CHANGED), 1, "at_sign"), (SET60, 80, "after")])
+  (held, 1, "press"), (held, 10, "held"), (gone_ahead, 40, "still_held"), (dict(gone_ahead, limit=60, set_kph=60), 1, "plan_late"),
+  (dict(SET60, alert=CHANGED), 1, "at_sign"), (SET60, 80, "after")])
 drives["early_then_cancelled"] = drive("cancel", approach_steps + [
   (held, 20, "held"), (dict(V80, ahead=60, ahead_dist=60.0, map_frame=7), 1, "other_key"), (dict(V80, map_frame=9), 80, "after")])
 drives["cruise_off"] = drive("off", approach_steps + [
@@ -400,7 +455,7 @@ for tag, before, kw, boxed in (("box", dict(V80, ahead=60, ahead_dist=100.0), CL
   g = run(ON, [(before, 100, f"close_{tag}_before")] +
           [(dict(kw, ask=(-1, 60)) if i >= boxed else kw, 1, f"close_{tag}_{i:02d}") for i in range(18)])
   close[tag] = {"said": [c["text"] if c["kind"] == "ahead" else c["kind"] for c in phase_calls[1:]],
-                "line": [count(x, (10, 161, 62, 165), "red") for x in g[1:]]}
+                "line": [count(x, (10, 161, 62, 165), "red") for x in g[1:]], "under": [lit_px(x, UNDER, 0) for x in g[1:]]}
 out["close"] = close
 
 # ------------------------------------------------------------------------------------------------ something in its place
@@ -468,13 +523,14 @@ print("RESULT " + json.dumps(out), flush=True)
 # name: (kind, number, up, still, text)
 WANT = {
   "ahead": (AHEAD, "60", False, "", "180 m"), "ahead_3": (AHEAD, "100", False, "", "300 m"),
-  "ahead_higher": (AHEAD, "80", True, "", "80 m"), "ahead_higher_3": (AHEAD, "100", True, "", "200 m"),
+  "ahead_higher": (AHEAD, "80", True, "", "80 m"), "ahead_higher_3": (AHEAD, "100", True, "", "250 m"),
   "ahead_now": (AHEAD, "60", False, "", "now"), "cruise_off_ahead": (AHEAD, "60", False, "", "180 m"),
   "early": (ASK, "60", False, "80", ""), "early_plus": (ASK, "80", True, "60", ""), "early_3": (ASK, "100", False, "110", ""),
   "held": (HELD, "60", False, "80", ""), "held_3": (HELD, "100", False, "110", ""),
   "asked": (ASK, "60", False, "80", ""), "asked_plus": (ASK, "80", True, "60", ""), "asked_3": (ASK, "110", False, "130", ""),
   "asked_steady": (ASK, "60", False, "80", ""), "cruise_just_on": (ASK, "60", False, "105", ""),
-  "curve_left": (CURVE, "35", False, "", ""), "curve_right": (CURVE, "35", False, "", ""), "curve_3": (CURVE, "100", False, "", ""),
+  "curve_left": (CURVE, "35", False, "", ""), "curve_right": (CURVE, "35", False, "", ""),
+  "curve_45": (CURVE, "45", False, "", ""), "curve_3": (CURVE, "100", False, "", ""),
   "curve_and_ahead": (CURVE, "35", False, "", ""), "curve_and_asked": (ASK, "50", False, "60", ""),
   "mph_ahead": (AHEAD, "45", False, "", "700 ft"), "mph_early": (ASK, "45", False, "55", ""), "mph_held": (HELD, "45", False, "55", ""),
   "mph_asked": (ASK, "45", True, "30", ""), "mph_curve": (CURVE, "25", False, "", ""),
@@ -558,7 +614,10 @@ class TestBarDrawn(OpenpilotTestCase):
       assert s["green"] == 0 and s["above"] is None, f"{name}: no key, and nothing above it {s}"
       lower = not s["seen"]["up"]
       assert (s["line_red"] > 0) == (lower and s["seen"]["text"] != "now"), f"{name}: red for a lower limit {s}"
-      assert s["below"][1] < 150 and s["below"][3] in (165, 166), f"{name}: the distance and the line {s}"
+      if s["seen"]["text"] == "now":
+        assert s["below"][1] < 150 and s["below"][3] < 156 and s["line_lit"] == 0, f"{name}: 'now' and no empty line under it {s}"
+      else:
+        assert s["below"][1] < 150 and s["below"][3] in (165, 166) and s["line_lit"] > 150, f"{name}: the distance and the line {s}"
     far, near = self.states["ahead_3"], self.states["ahead"]
     assert far["line_red"] > near["line_red"] > 40, f"{far['seen']} {near['seen']}"
 
@@ -569,6 +628,15 @@ class TestBarDrawn(OpenpilotTestCase):
     assert self.r["curve_mirrored"] > 300
     for s in self.by_kind(CURVE).values():
       assert s["white"] > 400 and s["green"] == s["red"] == 0, s
+
+  def test_a_small_gap_between_the_curves_speed_and_its_unit(self):
+    for name, s in self.by_kind(CURVE).items():
+      digits = len(s["seen"]["num"])
+      gap, rest = s["gaps"][digits - 1] if len(s["gaps"]) >= digits else 0, max(s["gaps"][digits:])
+      if digits == 2:   # '45 km/h', not '45km/h'
+        assert gap >= 3 and gap > rest, f"{name}: {s['gaps']}"
+      x0, _, x1, _ = s["below"]
+      assert 4 <= x0 and x1 <= 68, f"{name}: no wider than the box, three digits as well {s['below']}"
 
   def test_the_settings(self):
     off = self.r["off"]
@@ -608,7 +676,8 @@ class TestBarDrawn(OpenpilotTestCase):
     d = self.r["drives"]["asked_then_taken"]
     assert d["sign"]["kind"] == d["asked"]["kind"] == ASK and d["sign"]["digits"] == 1.0
     assert not d["asked"]["max"] and not d["asked"]["top_icons"], "nothing over the road while it asks"
-    assert d["pressed"]["kind"] is None and d["pressed"]["gap_lit"] == 0, f"on the frame the speed is set: {d['pressed']}"
+    for n in ("plan_late", "pressed"):
+      assert d[n]["kind"] is None and d[n]["gap_lit"] == 0, f"on the frame the speed is set, the planner's message or not: {d[n]}"
     assert d["max"]["max_white"] > 2000 and d["after"]["max_white"] == 0 and d["after"]["gap_lit"] == 0, d
 
   def test_not_taken_it_empties_at_once_and_nothing_else_comes(self):
@@ -621,7 +690,9 @@ class TestBarDrawn(OpenpilotTestCase):
     d = self.r["drives"]["early_then_taken"]
     for n in ("press", "held", "still_held"):   # also once mapd's look-ahead has ended
       assert d[n]["kind"] == HELD and d[n]["num"] == "60" and d[n]["still"] == "80", f"{n}: {d[n]}"
-    assert d["press"]["digits"] == 1.0 and d["at_sign"]["kind"] is None and d["at_sign"]["gap_lit"] == 0, d
+    assert d["press"]["digits"] == 1.0, d
+    for n in ("plan_late", "at_sign"):
+      assert d[n]["kind"] is None and d[n]["gap_lit"] == 0, f"{n}: {d[n]}"
     c = self.r["drives"]["early_then_cancelled"]
     assert c["held"]["kind"] == HELD and c["other_key"]["kind"] == AHEAD and c["other_key"]["text"] == "now", c
     assert c["after"]["kind"] is None and not c["after"]["max"], c
@@ -640,8 +711,9 @@ class TestBarDrawn(OpenpilotTestCase):
     assert c["box"]["said"][:12] == ["60 m"] * 5 + ["50 m"] * 7, f"'50 m' until the box is there {c['box']}"
     assert set(c["box"]["said"][12:]) == {ASK}, c["box"]
     assert min(c["box"]["line"][:12]) > 0, "nor an empty line"
-    # nothing asked: 'now', 0.2 s later, and its line empty
-    assert c["no_box"]["said"] == ["60 m"] * 5 + ["50 m"] * 9 + ["now"] * 4 and c["no_box"]["line"][-1] == 0, c["no_box"]
+    # nothing asked: 'now', 0.2 s later, and the line gone with the last meters, not left there empty
+    assert c["no_box"]["said"] == ["60 m"] * 5 + ["50 m"] * 9 + ["now"] * 4, c["no_box"]
+    assert min(c["no_box"]["under"][:14]) > 150 and c["no_box"]["under"][14:] == [0] * 4, c["no_box"]
     # a limit first seen inside the last 50 m starts at the box
     assert c["box_first_seen"]["said"] == [None] * 2 + [ASK] * 16, c["box_first_seen"]
     assert c["no_box_first_seen"]["said"] == [None] * 4 + ["now"] * 14, c["no_box_first_seen"]
@@ -650,8 +722,8 @@ class TestBarDrawn(OpenpilotTestCase):
     d = self.r["drives"]["never_comes"]
     assert d["held"]["text"] == "now" and d["gone"]["kind"] is None and d["gone"]["gap_lit"] == 0, "held as 'now', 3 s at most"
     d = self.r["drives"]["message_missed"]
-    assert d["far"]["text"] == "400 m" and d["gap"]["text"][0].isdigit() and d["gap"]["frac"] < d["far"]["frac"], "it runs on, never 'now'"
-    assert d["back"]["text"] == "300 m" and d["gone"]["kind"] is None, d
+    assert d["far"]["text"] == "350 m" and d["gap"]["text"][0].isdigit() and d["gap"]["frac"] < d["far"]["frac"], "it runs on, never 'now'"
+    assert d["back"]["text"] == "350 m" and d["gone"]["kind"] is None, d
 
   def test_the_curve_through_a_drive(self):
     d = self.r["drives"]["curve"]

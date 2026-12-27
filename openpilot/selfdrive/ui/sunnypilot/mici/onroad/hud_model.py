@@ -172,8 +172,8 @@ def fresh(sm, service: str, started_frame: int) -> bool:
 # ------------------------------------------------------------------------------------------- the coming limit
 # Approach (limit, lower, dist, frac, held) and ComingLimit, the state machine, are now_confirm.py's (imported above).
 def approach_text(dist_text: str, held: bool) -> str:
-  """How far it is: sunnypilot's own rounding (SpeedLimitRenderer._format_dist, '180 m'), which says 'Near' close in -
-  that, and a held limit, is 'now'."""
+  """How far it is (hud_bar.coming_distance, '180 m'): sunnypilot's own rounding says 'Near' close in - that, and a held
+  limit, is 'now'."""
   return "now" if held or not dist_text[:1].isdigit() else dist_text
 
 

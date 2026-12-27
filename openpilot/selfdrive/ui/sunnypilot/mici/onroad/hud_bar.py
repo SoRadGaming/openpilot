@@ -13,13 +13,14 @@ over the road and a curve above the confidence ball). One thing at a time, the f
            has begun and has not been taken the number flashes, with the dash.
     HELD   the key was pressed before the sign: the number flashing, 'still 80' above it, a green tick and 'at sign' under it.
     CURVE  a curve arrow, left or right, and openpilot's speed for it.
-    AHEAD  a limit further on: the plain number, a small arrow (lower or higher) with the distance, or 'now' for the last
-           50 m where no key is asked for, and a line that runs out: red for a lower limit, white for a higher one.
+    AHEAD  a limit further on: the plain number, a small arrow (lower or higher) with the distance and a line that runs
+           out: red for a lower limit, white for a higher one. For the last 50 m, where no key is asked for, 'now', no line.
 
 No state of its own: ASK and HELD are what the planner says (longitudinalPlanSP.speedLimit.assist), the number flashes while
 its flashSpeed is not 0, CURVE and AHEAD are hud_model's CurveState and ApproachState (with NowDelay: '50 m' stays until the
-box is there, never a blink of 'now' in between). A thing goes on the frame it is over:
-an empty panel after a question is the answer, and the stock MAX number shows a speed that has changed.
+box is there, never a blink of 'now' in between). A thing goes on the frame it is over - ASK and HELD on the frame the set
+speed is the number asked for, whatever the planner's last message still says: an empty panel after a question is the
+answer, and the stock MAX number shows a speed that has changed.
 
 HudApproachingLimit shows AHEAD, HudCurve CURVE; ASK and HELD show with HudApproachingLimit or HudCompactLimitPrompts, whose
 OFF is the stock screen. A full-screen alert covers the road, not this panel. With upstream's distance bars or speed dial in
@@ -64,6 +65,7 @@ LINE = (10, 161, 52, 4)                 # what is left of the way
 CURVE_SIZE, CURVE_Y = 50, 80
 CURVE_FIG_Y, CURVE_FIG_CAP, CURVE_FIG_W = 149, 17, 62
 PATCH_R = 10
+FAR_FROM, FAR_STEP = 200, 50             # m: a coming limit's distance goes in these steps from here up
 
 WHITE = (255, 255, 255)
 STILL = (178, 178, 178)
@@ -91,22 +93,32 @@ def set_speed_text(sm, started: int, is_metric: bool) -> str:
   return str(round(kph if is_metric else kph * KM_TO_MILE)) if 0 < kph < SET_SPEED_NA else ""
 
 
+def coming_distance(dist: float, is_metric: bool) -> str:
+  """'180 m': sunnypilot's own rounding (SpeedLimitRenderer._format_dist), but from 200 m up in steps of 50 m: that one goes
+  in steps of 100 there, and says '300 m' at 251 as at 349."""
+  from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
+  if is_metric and FAR_FROM <= dist < 1000:
+    return f"{FAR_STEP * int(dist / FAR_STEP + 0.5)} m"
+  return SpeedLimitRenderer._format_dist(dist)
+
+
 def bar_item(sm, s: HudSettings, approach: Approach | None, curve: CurveFrame | None, *, started: int,
              is_metric: bool) -> BarItem | None:
   """The one thing shown this frame (above), or None. Pure."""
   assist = plan_assist(sm, started) if s.approaching_limit or s.compact_limit else None
   still = set_speed_text(sm, started, is_metric)
   if assist is not None and still:
-    if assist.askKey != 0 and assist.askTarget > 0:
+    # (the set speed is carState's, the question the planner's message, and the screen can have the one before the other: once
+    # the speed is set there is nothing left to ask or to wait for. Never 'still 60' above a boxed 60)
+    if assist.askKey != 0 and assist.askTarget > 0 and str(assist.askTarget) != still:
       return BarItem(ASK, str(assist.askTarget), up=assist.askKey > 0, still=still)
-    if assist.armedLimit > 0:
+    if assist.armedLimit > 0 and str(assist.armedTarget) != still:
       return BarItem(HELD, str(assist.armedTarget), still=still)
   if curve is not None:
     return BarItem(CURVE, curve.num, curve=curve)
   if approach is None:
     return None
-  from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
-  text = approach_text(SpeedLimitRenderer._format_dist(approach.dist), approach.held)
+  text = approach_text(coming_distance(approach.dist, is_metric), approach.held)
   return BarItem(AHEAD, str(approach.limit), up=not approach.lower, text=text, frac=0.0 if text == "now" else approach.frac)
 
 
@@ -184,6 +196,8 @@ def draw_item(it: BarItem, x: float, y: float, k: float = 1.0, digits: float = 1
     hd._tri(rl.Vector2(ax - ARROW, ay - m * ARROW * .6), rl.Vector2(ax + ARROW, ay - m * ARROW * .6),
             rl.Vector2(ax, ay + m * ARROW * .7), col(WHITE))
     words(it.text, left + 2 * ARROW + ARROW_GAP + w / 2, DIST_Y, DIST_SIZE)
+    if it.text == "now":
+      return   # nothing is left of the way: no empty line under it
     lx, ly, lw, lh = LINE
     hd._rr(x + lx, y + ly, lw, lh, lh / 2, col(TRACK))
     hd._rr(x + lx, y + ly, lw * min(1.0, it.frac), lh, lh / 2, col(WHITE if it.up else RED))

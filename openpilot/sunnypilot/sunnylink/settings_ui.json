@@ -1663,7 +1663,7 @@
               "key": "HudApproachingLimit",
               "widget": "toggle",
               "title": "Approaching Limit",
-              "description": "The next speed limit, lower or higher, in the black panel left of the road, from 15 seconds or 500 m before it. The number, how far away it is and a line that runs out, red for a lower limit and white for a higher one. In the last 50 m it gets a white box if a press would take it early - 'press' and the green key, and above it 'still 80', the speed you are really set to. After an early press the number flashes until the sign, with a green tick and 'at sign'. Off - no number before the sign and no early press; at the sign the box still asks. Never while stopped, and never in a tunnel, where the map only guesses the position. Needs Speed Limit not Off."
+              "description": "The next speed limit, lower or higher, in the black panel left of the road, from 15 seconds or 500 m before it. The number, how far away it is and a line that runs out, red for a lower limit and white for a higher one. In the last 50 m it gets a white box if a press would take it early - 'press' and the green key, and above it 'still 80', the speed you are really set to. After an early press the number flashes until the sign, with a green tick and 'at sign'. Off - no number before the sign and no early press; at the sign the box still asks while Compact Speed Limit Prompts is on, and with that off as well the usual message over the road asks. Never while stopped, and never in a tunnel, where the map only guesses the position. Needs Speed Limit not Off."
             },
             {
               "key": "HudCameraAlerts",

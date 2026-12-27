@@ -1163,9 +1163,11 @@ class TestSunnylink(OpenpilotTestCase):
     by_key = {it["key"]: it for it in sec["items"]}
     a = by_key[HS.PARAM_APPROACHING_LIMIT]
     assert a["title"] == "Approaching Limit"
-    for words in ("lower or higher", "black panel", "15 seconds or 500 m", "last 50 m", "still 80", "at sign", "at the sign the box still asks", "tunnel"):
+    for words in ("lower or higher", "black panel", "15 seconds or 500 m", "last 50 m", "still 80", "at sign", "tunnel"):
       assert words in a["description"], words
     c = by_key[HS.PARAM_COMPACT_LIMIT]
+    # with both off no box asks (test_hud_bar.py, test_the_settings), and the text does not say that one does
+    assert f"at the sign the box still asks while {c['title']} is on, and with that off" in a["description"], a["description"]
     for words in ("black panel", "still 80", "flashes it is not set yet", "MAX shows the new set speed"):
       assert words in c["description"], words
     for it in sec["items"]:   # what the cards over the road were called, and where the curve was
