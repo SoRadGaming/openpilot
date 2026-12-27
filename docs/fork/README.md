@@ -1399,9 +1399,10 @@ MPC); in opendbc `test_elesys_stop.py` 35. Its review: `test_e2e_stop.py` 13, `t
 `test_hud_camera.py` 11, `test_hud_lane_block.py` 24, `test_radar_dots.py` 35. 2026-12-27: `test_hud_cluster.py` 96,
 `test_hud_render.py` 61, `test_hud_road.py` 15 (new: the model's path, the bars and the dots under the HUD),
 `test_driving_settings.py` 11.
-`bar-1227` (2026-12-27, HUD): `test_hud_bar.py` 43 (new: the side panel's middle; about five minutes), `test_hud_cluster.py` 89,
-`test_hud_render.py` 22 (the cards' and the rail's tests went with them), `test_hud_road.py` 15, `test_hud_camera.py` 12,
-`test_hud_lane_block.py` 25, `test_hud_bend.py` 6. `next-1227` (the two joined): `test_hud_bar.py` 48.
+`bar-1227` (2026-12-27, HUD): `test_hud_bar.py` 43 (new: the side panel's middle; about five minutes), `test_hud_cluster.py` 88,
+`test_hud_render.py` 22 (the cards' and the rail's tests went with them), `test_hud_road.py` 10, `test_hud_camera.py` 12,
+`test_hud_lane_block.py` 25, `test_hud_bend.py` 6. `next-1227` (the two joined): `test_hud_bar.py` 48,
+`test_hud_cluster.py` 90, `test_hud_road.py` 15, the others as in `bar-1227`.
 
 **opendbc.** `test_elesys.py` and the safety tests are ordinary unittest modules. The two tuner scripts are not:
 

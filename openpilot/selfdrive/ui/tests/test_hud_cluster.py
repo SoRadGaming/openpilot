@@ -701,6 +701,14 @@ class TestCurveRules(OpenpilotTestCase):
     bar = next(" ".join(p.split()) for p in features.split("\n- ") if p.startswith("**A white bar across your lane"))
     assert "Bright means that it is braking for it now, not that it will manage the whole stop" in bar, bar
 
+  def test_the_owners_text_explains_every_word_on_the_panel(self):
+    # 'now' stands there where no key is asked for: the owner's text says that there is nothing to press then
+    features = " ".join((REPO / "FEATURES-elesys.md").read_text(encoding="utf-8").split())
+    limits = features[features.index("A new speed limit, in the order you see it"):features.index("Nothing of this covers the road")]
+    for word in ("'still 80'", "'press'", "'at sign'", "'now'"):
+      assert word in limits, word
+    assert "say 'now' and there is no box, there is nothing to press" in limits, limits
+
 
 # ------------------------------------------------------------------------------------------- FORK(CLOSE-FOLLOW): the mark
 def cf_sm(live=True, tightening=True, active=True, requested=True, enabled=True, standstill=None):

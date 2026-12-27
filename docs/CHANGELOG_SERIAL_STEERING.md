@@ -17,11 +17,15 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ## 2026-12-27 — the comma 4 screen: the black panel and the stop bar in one branch (`next-1227`: `bar-1227` and `stopbar-1227`; not pushed, not driven; boards unchanged)
 
-The two entries below, together on one screen, and five small corrections from their last look-over. Drawing and texts only.
+Two pieces of work on one screen: the black panel (`bar-1227`, the next entry) and the white stop bar that is bright only while
+openpilot brakes for it (`stopbar-1227`, in the entry 'no stopwatch, openpilot's own stop bar', two further down). And five
+small corrections from their last look-over. Drawing and texts only.
 
 * **Never 'still 60' above a boxed 60.** The box, or the tick, goes on the very frame your set speed is the number asked for.
   Before, it could stay a picture or two longer, if the new set speed reached the screen before the planner's next message.
-* **'now' has no empty grey line under it any more.** The line goes with the last meters.
+* **'now' has no empty grey line under it any more.** The line goes with the last meters. ('now' instead of a box in the last
+  50 m means that there is nothing to press: you are set to that limit already, the car goes up to it by itself, or cruise is
+  off.)
 * **The distance to a new limit goes down in steps of 50 m** from 500 m to 200 m, not of 100 m. Nearer it is in steps of 10 m,
   as before. The distance beside `camera (map)` is as it was: steps of 100 m above 200 m.
 * **'45 km/h' under the curve arrow has a small gap** between number and unit. With three digits there is no room for one.

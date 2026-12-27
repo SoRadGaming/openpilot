@@ -505,6 +505,9 @@ A new speed limit, in the order you see it. Example: you are set to 80 and a 60 
 4. **You did not press, and the 60 zone has begun:** the box is there and the number flashes. One press of - takes it.
 5. **The panel is empty again.** If you pressed, MAX shows 60 for a moment. If you did not, nothing was changed.
 
+If the last 50 m say 'now' and there is no box, there is nothing to press: you are set to that limit already, the car goes up
+to it by itself, or cruise is off.
+
 A flashing number is never the speed you are set to. **A curve** is an arrow left or right with the speed openpilot is slowing
 to. A question about a limit comes before a curve; a limit still on its way waits for it. Nothing of this covers the road.
 
