@@ -428,6 +428,8 @@ class TestApproachRules(OpenpilotTestCase):
     a = s.step(drive(ahead_dist=250.0))
     assert a.limit == 100 and not a.held and a.dist == 250.0
     a = s.step(drive(ahead=90, ahead_dist=240.0))
+    assert a.limit == 100 and a.dist < 250.0, "FORK(SPEED-LIMIT): another number counts once the map has said it twice"
+    a = s.step(drive(ahead=90, ahead_dist=235.0))
     assert a.limit == 90 and a.lower
     # lost for longer than APPROACH_GAP_S, still far out: it goes (and the tunnel, the stop and the hand-over end it too)
     s = ApproachSim()
@@ -481,6 +483,7 @@ class TestApproachRules(OpenpilotTestCase):
     a = s.step(drive(ahead_dist=50.8, **kw))
     assert a.dist == 49.0 and abs(a.frac - 49.0 / next_window_m(50 / KPH)) < 1e-6
     assert s.step(drive(ahead_dist=40.0, **kw)).dist == 40.0
+    s.step(drive(v=50 / KPH, limit=50, ahead=60, ahead_dist=81.0))  # FORK(SPEED-LIMIT): said once, not yet
     assert s.step(drive(v=50 / KPH, limit=50, ahead=60, ahead_dist=80.0)).dist == 80.0, "another change: its own distance"
     # ... but only by what a period's run-down could explain, + APPROACH_JUMP_M: more is news (route 10f t 199.7)
     s = ApproachSim()

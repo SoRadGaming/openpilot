@@ -127,11 +127,15 @@ CASES = (
   Case('... and one more press takes it', 80, ((0, 80), (10, 70), (14, 60)), [80, 60],
        ((13.95, 14.05, '-'), (15, 15.1, '-')), seconds=18.),
   Case('the key went down before there was a number', 80, TO_60, [80], ((9.95, 10.05, '-'),)),
+  Case('... and stayed down past the 6 s', 80, TO_60, [80], ((9.8, 17.4, '-'),)),
+  Case('... and stayed down as the limit went back', 80, ((0, 80), (10, 60), (12, 80)), [80], ((9.8, 14., '-'),), seconds=16.),
   # the other key of a question
   Case('a higher limit asked for, - takes 1 off', 60, ((0, 60), (10, 80)), [60, 59, 80], ((11, 11.1, '-'), (12, 12.1, '+')), seconds=15.),
   Case('+ in a press - question, short', 80, TO_60, [80], ((11, 11.1, '+'),)),
   Case('+ in the sixth second, short', 80, TO_60, [80], ((15.5, 15.6, '+'),)),
   Case('+ in the sixth second, long', 80, TO_60, [80], ((15.2, 16.8, '+'),)),
+  Case('+ down in the sixth second, up after it', 80, TO_60, [80], ((15.8, 16.3, '+'),)),
+  Case('+ down in the sixth second, held on after it', 80, TO_60, [80], ((15.8, 17.4, '+'),)),
   Case('+ works again after the 6 s', 80, TO_60, [80, 81], ((16.5, 16.6, '+'),)),
   # cruise switched on
   Case('cruise on at 105 in a 60', 105, ((0, 60),), [None, 105], seconds=14., kw={'engage_at': 5.}),
@@ -228,6 +232,22 @@ class TestEveryCase(ChainBase):
       assert d.set_speeds() == c.want, c.name
       check_the_set_speed(d)
 
+
+  @parameterized.expand([(1,), (4,)], names=["plan_lag"])
+  def test_a_key_that_goes_down_as_the_box_changes(self, mocker, plan_lag):
+    """The planner knows the new number first, the box shows it 10 to 60 ms later, and the planner sees a key up to 50 ms
+    late: a press takes the number only if it was on the plan the others had when the key went down."""
+    class NoCar(Signs):
+      CAR_CONTROLLER = False
+    taken = []
+    for i in range(16):
+      down = 9.96 + 0.01 * i
+      d = NoCar(mocker, 80, TO_60, keys=[(down, down + 0.1, '-')], plan_lag=plan_lag).run(11.)
+      shown = d.at(down).ask == (-1, 60)
+      assert d.set_speeds() == [80, 60] or d.set_speeds() == [80], f"down at {down:.2f}"
+      assert shown or d.set_speeds() == [80], f"down at {down:.2f}, before the 60 was asked for"
+      taken.append(d.set_speeds() == [80, 60])
+    assert taken == sorted(taken) and taken[-1], "and from a tenth of a second after it appears, always"
 
   def test_a_step_straight_after_a_limit_was_set_stays(self, mocker):
     """The planner sees the new set speed a frame or two late: active, inactive, active. A '-' in between used to go
