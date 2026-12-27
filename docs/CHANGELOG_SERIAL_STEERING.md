@@ -38,6 +38,8 @@ steering, braking, panda or board change.
 * **The confidence ball is exactly openpilot's own again.** Nothing pushes it down any more.
 * **`camera (map)` always has the same place**, right of where MAX shows. It used to move under a wide card, or wait.
 * 'Take control, turn exceeds limit' is still the small orange banner, and the wheel is still orange with it.
+* **The number, 'still 80' and the distance are about a sixth larger than in the picture you were shown**, in the same places
+  and the same box. In the picture's sizes 100 and 'still 80' were too small for a quick look. Please judge it on the real screen.
 
 ### Settings
 
@@ -49,6 +51,9 @@ steering, braking, panda or board change.
 * With **Car and Distance Bars** on, a new limit or a curve covers the bars while it lasts, and they are back when it goes.
   During navigation, where the panel lies over the picture, it is drawn on a small black patch. There a question takes the
   place of MAX, and anything else waits until MAX has gone.
+* **The map stays up** while a limit is asked about, when the set speed has changed, and at a stop. Before, stock openpilot
+  switched to the full road view for those too, about 6 s for every question. A message that is really drawn over the road
+  still takes the map away while it lasts.
 
 ### Fixed on the way
 
@@ -60,8 +65,10 @@ steering, braking, panda or board change.
 
 * A lane-block tile now stays up while the panel asks about a limit. The old card used to push it away. If you nudge the wheel
   again in that time the tile flashes, but there is no chime, because the question is the alert that is up.
-* You pressed early for 50 and then the map settles on 60: your press is dropped at once, and 60 is asked about a second
-  later. In that second the plain '50 now' can still be there. It is rare (2 of 44 drives) and it flashes nothing.
+* You pressed early for 50 and then the map settles on 60: your press is dropped at once, the panel is empty for about a
+  second, and then 60 is asked about. It is the same without a press.
+* The flash after the sign, here and on the dash, comes with the last part of `limit-1227` ('The dash asks too'). A build
+  without that part asks with a steady number.
 * A car whose own cruise control keeps the set speed is asked for a speed, not for a key. That stays a banner. Not your car.
 * All of this was checked on computer pictures, also over pictures from your last drive. Nobody has seen it in the car yet.
 

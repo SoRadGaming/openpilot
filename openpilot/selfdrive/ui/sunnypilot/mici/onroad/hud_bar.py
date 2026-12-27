@@ -17,7 +17,8 @@ over the road and a curve above the confidence ball). One thing at a time, the f
            50 m where no key is asked for, and a line that runs out: red for a lower limit, white for a higher one.
 
 No state of its own: ASK and HELD are what the planner says (longitudinalPlanSP.speedLimit.assist), the number flashes while
-its flashSpeed is not 0, CURVE and AHEAD are hud_model's CurveState and ApproachState. A thing goes on the frame it is over:
+its flashSpeed is not 0, CURVE and AHEAD are hud_model's CurveState and ApproachState (with NowDelay: '50 m' stays until the
+box is there, never a blink of 'now' in between). A thing goes on the frame it is over:
 an empty panel after a question is the answer, and the stock MAX number shows a speed that has changed.
 
 HudApproachingLimit shows AHEAD, HudCurve CURVE; ASK and HELD show with HudApproachingLimit or HudCompactLimitPrompts, whose
@@ -34,18 +35,23 @@ from openpilot.selfdrive.ui.mici.onroad.hud_renderer import SET_SPEED_NA
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd, hud_panel
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import started_frame
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (Approach, ApproachState, CurveFrame, CurveState, KM_TO_MILE,
-                                                                     approach_text, arm_flash, flash_speed, fresh, plan_assist)
+                                                                     NowDelay, approach_text, arm_flash, flash_speed, fresh,
+                                                                     plan_assist)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings, hud_settings
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 
 ASK, HELD, CURVE, AHEAD = "ask", "held", "curve", "ahead"
 
-# px, x from the panel's left edge, y from its top; text sizes are nominal, words sit on one line by their capitals
+# px, x from the panel's left edge, y from its top; text sizes are nominal, words sit on one line by their capitals.
+# As large as the panel and the box take: two digits are 32 px high, 2.6 mm on the comma 4's screen (some 13 minutes of arc
+# at an arm's length, three digits 9), and keep 2.5 px clear of the box's line. (The picture the owner was shown had 38, 28,
+# 15 and 15 here: under the 12 minutes a glance wants.)
 CX = 36
 STILL_Y, NUM_Y = 79, 114
-NUM_SIZE, NUM_SIZE_3 = 38, 28           # the number: two digits, three
-WORD_SIZE, SIGN_SIZE = 15, 14           # the words; 'at sign'
+NUM_SIZE, NUM_SIZE_3 = 44, 32           # the number: two digits, three
+STILL_SIZE, DIST_SIZE = 18, 17          # 'still 80'; '180 m', 'now'
+WORD_SIZE, SIGN_SIZE = 15, 14           # 'press'; 'at sign'
 BOX = (4, 91, 64, 46)                   # x, y, w, h
 BOX_R, BOX_LINE = 8, 2.5
 KEY = (46, 144, 21, 20)
@@ -108,6 +114,7 @@ class HudBar:
   """One per HUD renderer. The road view calls update() before it draws the HUD, render() after the side panel."""
   def __init__(self):
     self._approach = ApproachState()
+    self._now_delay = NowDelay()
     self._curve = CurveState()
     self._alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)   # into an empty panel, as the MAX number
     self._navigation = False
@@ -121,6 +128,7 @@ class HudBar:
     self._navigation = navigation
     approach = self._approach.update(sm, s, started_frame=started, now=now, is_metric=metric,
                                      speed_limit_mode_on=ui_state.speed_limit_mode != 0)
+    approach = self._now_delay.update(approach, now, metric)
     curve = self._curve.update(sm, s, started_frame=started, now=now, is_metric=metric)
     self.item = bar_item(sm, s, approach, curve, started=started, is_metric=metric)
     speed = flash_speed(plan_assist(sm, started))
@@ -159,7 +167,7 @@ def draw_item(it: BarItem, x: float, y: float, k: float = 1.0, digits: float = 1
     size, sx = hd._fit(it.num, NUM_SIZE if len(it.num) < 3 else NUM_SIZE_3, BOX[2] - 8)
     hd.text_ink(it.num, size, x + CX, y + NUM_Y, col(WHITE, k * digits), sx=sx)
 
-  def words(txt: str, cx: float, cy: float, size: float = WORD_SIZE, c: tuple = WHITE) -> None:
+  def words(txt: str, cx: float, cy: float, size: float, c: tuple = WHITE) -> None:
     hd.text_line(txt, size, x + cx, y + cy, col(c))
 
   if it.kind == CURVE and it.curve is not None:
@@ -170,23 +178,23 @@ def draw_item(it: BarItem, x: float, y: float, k: float = 1.0, digits: float = 1
 
   number()
   if it.kind == AHEAD:
-    w = hd.ink(it.text, WORD_SIZE, w=FontWeight.SEMI_BOLD)[0]
+    w = hd.ink(it.text, DIST_SIZE, w=FontWeight.SEMI_BOLD)[0]
     left = CX - (2 * ARROW + ARROW_GAP + w) / 2
     ax, ay, m = x + left + ARROW, y + DIST_Y, -1 if it.up else 1
     hd._tri(rl.Vector2(ax - ARROW, ay - m * ARROW * .6), rl.Vector2(ax + ARROW, ay - m * ARROW * .6),
             rl.Vector2(ax, ay + m * ARROW * .7), col(WHITE))
-    words(it.text, left + 2 * ARROW + ARROW_GAP + w / 2, DIST_Y)
+    words(it.text, left + 2 * ARROW + ARROW_GAP + w / 2, DIST_Y, DIST_SIZE)
     lx, ly, lw, lh = LINE
     hd._rr(x + lx, y + ly, lw, lh, lh / 2, col(TRACK))
     hd._rr(x + lx, y + ly, lw * min(1.0, it.frac), lh, lh / 2, col(WHITE if it.up else RED))
     return
 
-  words(f"still {it.still}", CX, STILL_Y, c=STILL)
+  words(f"still {it.still}", CX, STILL_Y, STILL_SIZE, STILL)
   if it.kind == ASK:
     bx, by, bw, bh = BOX
     # (raylib draws the line outside the rectangle it is given)
     hd._solid_rrect(x + bx + BOX_LINE / 2, y + by + BOX_LINE / 2, bw - BOX_LINE, bh - BOX_LINE, BOX_R, BOX_LINE, col(WHITE))
-    words("press", PRESS_X, PRESS_Y)
+    words("press", PRESS_X, PRESS_Y, WORD_SIZE)
     draw_key(x + KEY[0], y + KEY[1], it.up, col(GREEN))
   else:
     hd._stroke([rl.Vector2(x + tx, y + ty) for tx, ty in TICK], TICK_LINE, col(GREEN))

@@ -1187,7 +1187,8 @@ def marked(path: Path, needles, window=3, marker="FORK(HUD)"):
 
 class TestUpstreamHunks(OpenpilotTestCase):
   def test_every_hook_in_an_upstream_file_is_marked(self):
-    marked(ROAD_VIEW, ("import hud_alerts", "hud_alerts.frees_top_icons(", "radar_dots.draw(hud_draw.occupied.turn())",
+    marked(ROAD_VIEW, ("import hud_alerts", "(alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))",
+"set_can_draw_top_icons(", "set_show_under_alerts(","radar_dots.draw(hud_draw.occupied.turn())",
                        "self._hud_renderer.alert_renderer = self._alert_renderer", "hud_alerts.before_alerts(",
                        "hud_alerts.covers_road(", "self._hud_renderer.lane_block_right()",
                        "self._hud_renderer.bar.update(show_navigation)", "column = rl.Rectangle(", "self._hud_renderer.bar.render(column",
@@ -1226,6 +1227,8 @@ class TestUpstreamHunks(OpenpilotTestCase):
     road = ROAD_VIEW.read_text(encoding="utf-8")
     assert "set_can_draw_top_icons(alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))" in road, \
       "no alert: the stock answer, untouched"
+    assert "show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and \\\n" + " " * 22 + \
+      "(alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))" in road, "the map: upstream's rule, the same way"
     assert road.index("set_wheel_critical_icon(warning") < road.index("hud_alerts.before_alerts(") < \
       road.index("self._alert_renderer.render(self._content_rect)"), "the frame's alert, before the alert renderer ends it"
     mark, ball = road.index("self._close_follow_mark.render(self._content_rect)"), \
@@ -1242,7 +1245,8 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert "side_panel = 0 if show_navigation else SIDE_PANEL_WIDTH" in road
     assert "def _render_left_panel(self, show_navigation: bool):" in road and "self._render_left_panel(show_navigation)" in road
     panel = road[road.index("  def _render_left_panel("):road.index("  def close(self")]
-    assert "FORK" not in panel, "upstream's own"
+    assert panel.count("FORK") == 1 and "\n    self._driver_state_renderer.set_show_under_alerts(True)\n" in panel, \
+      "upstream's own but for the driver's face, which stays beside the map as well"
     # 2026-12-27: the bars' toggle asks one thing more of upstream's own fade, and the speed dial's half is untouched
     long_src = LONG_INDICATOR.read_text(encoding="utf-8")
     assert "np.array([not long, bars_shown()]) * self._should_draw" in long_src and long_src.count("FORK") == 2

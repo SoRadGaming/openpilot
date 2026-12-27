@@ -16,7 +16,10 @@ real AugmentedRoadView in a headless raylib window (the harness of test_hud_rend
     first - and nothing else of it does;
   * it is gone on the frame it is over: taken, not taken, the other key, cruise off, the driver taking the speed over;
   * with upstream's distance bars, its speed dial or navigation in the place: the same drawing on a black patch, what was
-    under it back once it is over; under navigation the question comes before the MAX number, anything else after it.
+    under it back once it is over; under navigation the question comes before the MAX number, anything else after it, and
+    the map stays up with the alert of a question, of a changed set speed and of a stop, which draw nothing;
+  * 'now' never blinks up between '50 m' and the box, which comes a plan later;
+  * no number the planner has dropped: both on the same messages, plannerd's own loop on the other side.
 
 Set HUD_RENDER_OUT=<dir> to keep the PNGs.
 """
@@ -29,6 +32,9 @@ from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_bar import AHEAD, ASK, CU
 from openpilot.selfdrive.ui.tests.test_hud_bend import FakeSM, STARTED
 from openpilot.selfdrive.ui.tests.test_hud_render import CHILD as RENDER_CHILD, run_child
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.tests.speed_limit_chain import Signs
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.tests.test_speed_limit_confirm_grace import GraceTestBase
 
 KPH = 3.6
 FAR = HM.Approach(limit=60, lower=True, dist=180.0, frac=0.5, held=False)
@@ -133,6 +139,103 @@ class TestBarItem(OpenpilotTestCase):
     assert [HM.arm_flash(0.05 * i) for i in range(24)] == ([1.0] * 8 + [0.25] * 4) * 2
 
 
+class TestNowDelay(OpenpilotTestCase):
+  """hud_model.NowDelay on a 60 Hz screen: (seconds, distance in m, None: no limit ahead) in, what is drawn out."""
+  def run_down(self, dists, limit=60, metric=True, dt=1 / 60):
+    d, out = HM.NowDelay(), []
+    for i, m in enumerate(dists):
+      lim, m = m if isinstance(m, tuple) else (limit, m)
+      a = None if m is None else HM.Approach(limit=lim, lower=True, dist=m, frac=0.1, held=m == 0.0)
+      out.append(d.update(a, 100.0 + i * dt, metric))
+    return [None if a is None else (a.limit, a.dist) for a in out]
+
+  def test_the_row_stays_until_now_has_lasted(self):
+    got = self.run_down([51.0, 50.2, 49.9] + [49.0] * 20)
+    assert got[:2] == [(60, 51.0), (60, 50.2)]
+    assert got[2:14] == [(60, 50.2)] * 12, "0.2 s of '50 m': longer than the box can be behind"
+    assert got[14:] == [(60, 49.0)] * 9, "nothing asked: 'now'"
+
+  def test_a_limit_first_seen_that_close_starts_with_nothing(self):
+    assert self.run_down([None] + [40.0] * 13) == [None] * 13 + [(60, 40.0)]
+    # another number in the last 50 m: never the old one's row under it
+    got = self.run_down([51.0] + [49.0] * 13 + [(50, 30.0)] * 13)
+    assert got[13] == (60, 49.0) and got[14:26] == [None] * 12 and got[26] == (50, 30.0)
+
+  def test_a_distance_again_and_gone(self):
+    got = self.run_down([51.0, 49.0, 65.0, 49.0, None, 49.0])
+    assert got == [(60, 51.0), (60, 51.0), (60, 65.0), (60, 65.0), None, None]
+
+  def test_held_and_feet(self):
+    assert self.run_down([51.0] + [0.0] * 13)[-2:] == [(60, 51.0), (60, 0.0)], "the look-ahead over, held: 'now' as well"
+    assert self.run_down([31.0] * 3, metric=False) == [(60, 31.0)] * 3, "102 ft is a distance ..."
+    assert self.run_down([31.0, 30.0], metric=False) == [(60, 31.0)] * 2, "... 98 ft is 'now'"
+
+
+class Screen(Signs):
+  """speed_limit_chain's drive, plannerd's own loop, with the screen's coming limit on it: the plan it sent last, the same
+  map message and carState. told: (t, the screen's 'now' limit, the planner's)."""
+  CAR_CONTROLLER = False
+
+  def __init__(self, *a, **kw):
+    super().__init__(*a, **kw)
+    self.approach, self.told = HM.ApproachState(), []
+
+  def _one(self):
+    super()._one()
+    sm = FakeSM()
+    for svc, m in (('longitudinalPlanSP', self._plans[-1][2]), ('carState', self.cs), ('liveMapDataSP', self.plan_sm['liveMapDataSP'])):
+      sm.put(svc)
+      sm.data[svc] = m
+    sm.recv_frame['liveMapDataSP'] = STARTED + self.plan_sm.recv_frame['liveMapDataSP']
+    a = self.approach.update(sm, HS.ALL_ON, started_frame=STARTED, now=self.t, is_metric=True, speed_limit_mode_on=True)
+    assert self.planner is not None
+    self.told.append((self.t, a.limit if a is not None and HM.is_now(a, True) else 0, self.planner.sla.now_confirm.now_limit))
+
+
+class TestWithThePlanner(GraceTestBase):
+  def setup_method(self):
+    super().openpilot_setup_method()
+    self.params.put("SpeedLimitPolicy", int(Policy.map_data_only), block=True)
+
+  def drive(self, mocker, limits, ahead, **kw):
+    d = Screen(mocker, 80, limits, ahead=ahead, **kw).run(14.)
+    longest = n = 0
+    for _, screen, planner in d.told:
+      n = n + 1 if screen != planner else 0
+      longest = max(longest, n)
+    assert longest <= 2 * 5, f"never apart for more than two plans (10 ms each): {longest}"
+    return d
+
+  def test_a_limit_held_back_drops_another_announced_one(self, mocker):
+    # announced 50 all the way, and then the map has 60 here: plannerd holds it back for a second (from 9 to 10) and has
+    # dropped the 50. The screen used to go on saying '50 now' in that second
+    d = self.drive(mocker, ((0, 80), (10, 60)), ((5, 9, 50),))
+    assert {s for t, s, _ in d.told if 6. < t < 8.9} == {50}
+    assert {s for t, s, _ in d.told if 9.1 < t < 14.} == {0}, "an empty panel until 60 is asked for"
+    assert d.at(10.2).ask == (-1, 60)
+
+  def test_and_with_the_next_one_already_announced(self, mocker):
+    d = self.drive(mocker, ((0, 80), (10, 60)), ((5, 9, 60), (9, 14, 40)))
+    assert {s for t, s, _ in d.told if 6. < t < 9.9} == {60}, "60 stays, held, until it is in force ..."
+    assert {s for t, s, _ in d.told if 10.2 < t < 12.} == {40}, "... and only then is 40 the next"
+
+  def test_a_press_for_the_wrong_number(self, mocker):
+    d = self.drive(mocker, ((0, 80), (10, 60)), ((5, 9, 50),), keys=[(7, 7.1, '-')])
+    assert d.at(8.5).armed == 50 and d.at(9.3).armed == 0, "dropped with it"
+    assert {s for t, s, _ in d.told if 9.1 < t < 14.} == {0}
+
+  def test_what_the_map_has_here(self):
+    def waiting(here, limit=80, valid=True, conv=KPH):
+      sm = FakeSM()
+      m = sm.put('liveMapDataSP')
+      m.speedLimit, m.speedLimitValid = here / conv, valid
+      return HM.waiting_limit(sm, STARTED, conv, limit)
+    assert [waiting(60), waiting(80), waiting(60, valid=False), waiting(0), waiting(60, limit=0)] == [60, 0, 0, 0, 0]
+    assert waiting(45, limit=55, conv=2.23694) == 45
+    sm = FakeSM()
+    assert HM.waiting_limit(sm, STARTED, KPH, 80) == 0, "no map message yet"
+
+
 CHILD = RENDER_CHILD.split("\nout = {}\n")[0] + r'''
 out, states, images = {}, {}, {}
 V80, V60, V110 = dict(v=78 / KPH, limit=80, set_kph=80), dict(v=58 / KPH, limit=60, set_kph=60), dict(v=108 / KPH, limit=110, set_kph=110)
@@ -184,7 +287,7 @@ for names, metric in ((METRIC, True), (IMPERIAL, False)):
     r, on, _ = single(name, kw)
     images[name] = on
     r.update({kind: count(on, GAP, kind) for kind in ("red", "white", "green", "grey")})
-    r["number"] = lit_box(on, (8, 99, 64, 130), 150)   # inside the question's box: the number alone
+    r["number"] = lit_box(on, (8, 97, 64, 131), 150)   # inside the question's box: the number alone
     r["above"], r["below"] = lit_box(on, (0, 66, X0, 90)), lit_box(on, (0, 139, X0, 174))
     r["line_red"] = count(on, (10, 161, 62, 165), "red")
     states[name] = r
@@ -269,7 +372,7 @@ drives["cruise_off"] = drive("off", approach_steps + [
   (question, 20, "asked"), (dict(question, enabled=False, alert=None), 1, "off"), (dict(SIGN, enabled=False, map_frame=9), 40, "after")])
 BR = dict(limit=60, v=60 / KPH, set_kph=60)   # a higher limit the car takes by itself: a plain number, then MAX
 drives["goes_up_by_itself"] = drive("up", [
-  (BR, 100, "cruise"), (dict(BR, ahead=80, ahead_dist=200.0), 20, "far"), (dict(BR, ahead=80, ahead_dist=55.0, map_frame=6), 10, "now"),
+  (BR, 100, "cruise"), (dict(BR, ahead=80, ahead_dist=200.0), 20, "far"), (dict(BR, ahead=80, ahead_dist=55.0, map_frame=6), 15, "now"),
   (dict(BR, limit=80, set_kph=80, alert=ACTIVE, map_frame=7), 1, "sign"), (dict(BR, limit=80, set_kph=80, alert=ACTIVE, map_frame=7), 20, "max")])
 # mapd: the look-ahead gone at the change is held as 'now', 3 s at most; missed far out it runs on, 2 s at most
 M4 = dict(limit=110, v=110 / KPH, set_kph=110)
@@ -287,6 +390,18 @@ drives["curve"] = drive("curve", [
   (LEFT, 1, "back"), (STRAIGHT, 6, "held"), (STRAIGHT, 8, "gone")])
 drives["driver_takes_over"] = drive("takeover", [(LEFT, 40, "curve"), (dict(LEFT, curve=dict(CURVE, over=True)), 1, "over")])
 out["drives"] = drives
+
+# the last 50 m, frame by frame: the screen's run-down is there (frame 10: 49 m) before the planner's box (frame 12)
+CLOSE = dict(V80, ahead=60, ahead_dist=60.0, map_frame=6)
+AT_40 = dict(V80, ahead=60, ahead_dist=40.0, map_frame=6)
+close = {}
+for tag, before, kw, boxed in (("box", dict(V80, ahead=60, ahead_dist=100.0), CLOSE, 12), ("no_box", dict(V80, ahead=60, ahead_dist=100.0), CLOSE, 99),
+                               ("box_first_seen", V80, AT_40, 2), ("no_box_first_seen", V80, AT_40, 99)):
+  g = run(ON, [(before, 100, f"close_{tag}_before")] +
+          [(dict(kw, ask=(-1, 60)) if i >= boxed else kw, 1, f"close_{tag}_{i:02d}") for i in range(18)])
+  close[tag] = {"said": [c["text"] if c["kind"] == "ahead" else c["kind"] for c in phase_calls[1:]],
+                "line": [count(x, (10, 161, 62, 165), "red") for x in g[1:]]}
+out["close"] = close
 
 # ------------------------------------------------------------------------------------------------ something in its place
 place = {}
@@ -321,13 +436,29 @@ for name in ("nothing", "ahead", "early", "held", "asked_3", "curve_left"):
   stock = render(f"nav_{name}_stock", ON, stock=True, frames=125)
   p = np.s_[GAP[1] + 8:GAP[3] - 8, column + 2:column + X0 - 2]
   nav[name] = {"seen": s, "off_vs_stock": same(off_, stock), "stray": stray(on, stock, [*s["places"], [column, GAP[1], column + X0 - 1, GAP[3] - 1]], 0, 0),
-               "vs_free": int((np.abs(on[p] - images[name][GAP[1] + 8:GAP[3] - 8, 2:X0 - 2]).max(axis=2) > 0).sum())}
+               # (over 1: ten pixels to the right the edge of a glyph can round one level apart)
+               "vs_free": int((np.abs(on[p] - images[name][GAP[1] + 8:GAP[3] - 8, 2:X0 - 2]).max(axis=2) > 1).sum())}
 nav_drive = drive("nav_drive", [
   (V80, 10, "engaged"), (dict(V80, ahead=60, ahead_dist=200.0), 10, "ahead_waits"), (dict(V80, ahead=60, ahead_dist=200.0), 80, "ahead"),
   (dict(EARLY, map_frame=6), 1, "early"), (dict(V80, limit=60, set_kph=60, map_frame=7), 10, "max_60"),
   (dict(ASKED, limit=50, set_kph=60, ask=(-1, 50), flash=50, map_frame=8), 1, "asked_over_max"),
   (dict(V80, limit=50, set_kph=50, map_frame=9), 10, "max_50"), (dict(V80, limit=50, set_kph=50, map_frame=9), 80, "after")])
-out["nav"] = {"column": column, "states": nav, "drive": nav_drive}
+# the alerts that come with it all: those that draw nothing leave the map up, any other is upstream's, over the whole width
+from openpilot.selfdrive.ui.mici.onroad.navigation import PANEL_WIDTH
+STOP = dict(V80, v=0.0, standstill=True)
+alerts = {}
+for tag, kw, prm in (("question", dict(ASKED, alert=CONFIRM), ON), ("question_up", dict(METRIC["asked_plus"], alert=CONFIRM_PLUS), ON),
+                     ("changed", dict(V80, limit=60, set_kph=60, alert=CHANGED), ON), ("by_itself", dict(V80, limit=100, set_kph=100, alert=ACTIVE), ON),
+                     ("stopped", dict(STOP, alert=STOPPED), ON),
+                     ("banner", dict(V80, alert=SATURATED), ON), ("critical", dict(V80, alert=CRITICAL), ON),
+                     ("question_full", dict(ASKED, alert=CONFIRM), FULL_LIMIT), ("stopped_full", dict(STOP, alert=STOPPED), OFF)):
+  kw, free, after = dict(kw, face=True), dict(V80, face=True), dict(V80, face=True, map_frame=7)
+  g = run(prm, [(free, 100, f"nav_{tag}_before"), (kw, 3, f"nav_{tag}_first"), (kw, 30, f"nav_{tag}"), (after, 3, f"nav_{tag}_ending"),
+                (after, 60, f"nav_{tag}_after")])
+  alerts[tag] = {"map_moved": [same(x[:, W - PANEL_WIDTH:], g[0][:, W - PANEL_WIDTH:]) for x in g[1:]], "map_lit": lit_px(g[0], (W - PANEL_WIDTH, 0, W, H)),
+                 "kind": [c["kind"] for c in phase_calls], "bar": phase_calls[2]["bar"], "max": phase_calls[2]["max"],
+                 "wheel_orange": count(g[2], (10, GAP[3], 82, H), "orange"), "face": [lit_px(x, (20, 34, 72, 62)) for x in g]}
+out["nav"] = {"column": column, "states": nav, "drive": nav_drive, "alerts": alerts}
 ui_state.navigation_enabled = ui_state.nav_destination_set = False
 
 out["overlaps"], out["frames"] = overlaps, frames_drawn[0]
@@ -405,7 +536,9 @@ class TestBarDrawn(OpenpilotTestCase):
       x0, y0, x1, y1 = s["number"]
       digits = len(s["seen"]["num"])
       assert abs((y0 + y1) / 2 - 114) <= 1.5 and abs((x0 + x1) / 2 - 36) <= 2.5, f"{name}: in the middle of its box {s['number']}"
-      assert (y1 - y0 >= 26) if digits == 2 else (19 <= y1 - y0 < 26), f"{name}: large, three digits a little smaller {s['number']}"
+      assert (30 <= y1 - y0 <= 33) if digits == 2 else (22 <= y1 - y0 <= 25), \
+        f"{name}: as large as the box takes, three digits a little smaller {s['number']}"
+      assert x0 > 8 and x1 < 64 and y0 > 97 and y1 < 131, f"{name}: clear of the box's line {s['number']}"
 
   def test_the_question_has_a_box_and_a_green_key(self):
     for s in self.by_kind(ASK).values():
@@ -502,6 +635,17 @@ class TestBarDrawn(OpenpilotTestCase):
     assert (d["far"]["kind"], d["far"]["up"], d["now"]["text"]) == (AHEAD, True, "now"), d
     assert d["sign"]["kind"] is None and d["sign"]["gap_lit"] == 0 and d["max"]["max_white"] > 2000, d
 
+  def test_no_blink_of_now_before_the_box(self):
+    c = self.r["close"]
+    assert c["box"]["said"][:12] == ["60 m"] * 5 + ["50 m"] * 7, f"'50 m' until the box is there {c['box']}"
+    assert set(c["box"]["said"][12:]) == {ASK}, c["box"]
+    assert min(c["box"]["line"][:12]) > 0, "nor an empty line"
+    # nothing asked: 'now', 0.2 s later, and its line empty
+    assert c["no_box"]["said"] == ["60 m"] * 5 + ["50 m"] * 9 + ["now"] * 4 and c["no_box"]["line"][-1] == 0, c["no_box"]
+    # a limit first seen inside the last 50 m starts at the box
+    assert c["box_first_seen"]["said"] == [None] * 2 + [ASK] * 16, c["box_first_seen"]
+    assert c["no_box_first_seen"]["said"] == [None] * 4 + ["now"] * 14, c["no_box_first_seen"]
+
   def test_a_look_ahead_that_ends(self):
     d = self.r["drives"]["never_comes"]
     assert d["held"]["text"] == "now" and d["gone"]["kind"] is None and d["gone"]["gap_lit"] == 0, "held as 'now', 3 s at most"
@@ -548,3 +692,18 @@ class TestBarDrawn(OpenpilotTestCase):
     assert d["max_60"]["max"] and d["max_60"]["kind"] is None, "taken: MAX"
     assert d["asked_over_max"]["kind"] == ASK and not d["asked_over_max"]["max"], f"a question at once after it: MAX goes on the frame {d}"
     assert d["max_50"]["max"] and d["max_50"]["kind"] is None and d["after"]["kind"] is None and not d["after"]["max"], d
+
+  def test_the_map_stays_while_an_alert_draws_nothing(self):
+    a, x = self.r["nav"]["alerts"], self.r["nav"]["column"]
+    for tag in ("question", "question_up", "changed", "by_itself", "stopped"):
+      assert a[tag]["map_lit"] > 500 and a[tag]["map_moved"] == [0, 0, 0, 0], f"{tag}: from its first frame to after its last {a[tag]}"
+    for tag in ("question", "question_up"):
+      assert a[tag]["kind"] == [None, ASK, ASK, None, None] and a[tag]["bar"] == [x, 66, x + 72, 174], f"{tag}: the box beside it {a[tag]}"
+      assert not a[tag]["max"], a[tag]
+    assert a["changed"]["max"] and a["by_itself"]["max"], "MAX has the new speed"
+    for tag in ("question", "question_up", "stopped"):
+      assert min(a[tag]["face"][:4]) > 500, f"{tag}: the driver's face stays as well {a[tag]}"
+    assert a["stopped"]["wheel_orange"] > 200 and a["question"]["wheel_orange"] == 0, f"the stop's orange wheel, map or not {a['stopped']}"
+    for tag in ("banner", "critical", "question_full", "stopped_full"):   # drawn over the road: as upstream has it
+      moved = a[tag]["map_moved"]
+      assert min(moved[:2]) > 500 and moved[-1] == 0, f"{tag}: the road view over the whole width, the map back after it {a[tag]}"

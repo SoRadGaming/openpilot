@@ -31,6 +31,9 @@ vEgo since):
             resolver's limit becomes it (the question at the sign takes over in the same place), for at most
             APPROACH_HOLD_S after the look-ahead ended: mapd stops giving a limit up to a second before it is in force,
             and the panel would be empty for that second.
+  WAITING - the map already has another limit here and plannerd holds the change back for a second (change_hold.py): a
+            limit announced beyond it is not the next one, so the panel is empty until the new one is in force or asked
+            for (waiting_limit, now_confirm's `pending`: the planner drops the same one on the same message).
   further out - a 1 Hz message missed, the window shrinking as the car slows: the distance keeps running down, drawn as
             a distance, for at most APPROACH_GAP_S; it becomes held if it reaches the change in that time, and goes if
             not. Never a jump to 'now' (route 10f t 196.7-202.2, braking for a red light with the 70 still 40-65 m off:
@@ -86,7 +89,7 @@ from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettin
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import (  # noqa: F401 - re-exported
   APPROACH_GAP_S, APPROACH_HOLD_S, APPROACH_JUMP_M, APPROACH_NEAR_S, CRUISE_MAX_KPH, CRUISE_MIN_KPH, KM_TO_MILE,
   MAP_EXTRAPOLATE_MAX_S, NEAR_FT, NEAR_M, NEXT_MAX_M, NEXT_MAX_S, NSW_NO_LOOKAHEAD, OFFSET_FIXED, OFFSET_PERCENT,
-  Approach, ComingLimit, confirm_target, cruise_min_kph, look_ahead, next_window_m, reached)
+  Approach, ComingLimit, confirm_target, cruise_min_kph, is_now, look_ahead, next_window_m, reached)
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 PlanSourceSP = custom.LongitudinalPlanSP.LongitudinalPlanSource
@@ -184,6 +187,19 @@ def resolver_map_limit(sm, started_frame: int, conv: float) -> int:
   return max(0, int(round(res.speedLimitLast * conv)))
 
 
+def waiting_limit(sm, started_frame: int, conv: float, limit: int) -> int:
+  """The limit the map already has here while plannerd still holds the change from `limit` (resolver_map_limit) back
+  (change_hold.py, 1 s), display units; 0 none. No field of the plan says it, and none has to: with source map the resolver
+  takes liveMapDataSP.speedLimit as it is, and what the plan has is the held one."""
+  if limit <= 0 or not fresh(sm, 'liveMapDataSP', started_frame):
+    return 0
+  lmd = sm['liveMapDataSP']
+  if not getattr(lmd, 'speedLimitValid', False):   # (the planner's tests feed a look-ahead alone, with no such field)
+    return 0
+  here = max(0, int(round(lmd.speedLimit * conv)))
+  return here if here != limit else 0
+
+
 def approach_now(sm, *, started_frame: int, is_metric: bool, limit: int, map_age_s: float) -> Approach | None:
   """What mapd's look-ahead says this frame, before any hold: a limit other than `limit` (the resolver's map limit, display
   units) within the window, or None (now_confirm.look_ahead, on this SubMaster). Pure."""
@@ -257,12 +273,36 @@ class ApproachState:
       return None
     conv = CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH
     cs, lmd = sm['carState'], sm['liveMapDataSP']
-    return self.core.update(now, map_frame=sm.recv_frame['liveMapDataSP'], limit=resolver_map_limit(sm, started_frame, conv),
+    limit = resolver_map_limit(sm, started_frame, conv)
+    return self.core.update(now, map_frame=sm.recv_frame['liveMapDataSP'], limit=limit,
                             map_ok=fresh(sm, 'liveMapDataSP', started_frame), car_ok=fresh(sm, 'carState', started_frame),
                             standstill=bool(cs.standstill), v_ego=float(cs.vEgo),
                             ahead_valid=bool(lmd.speedLimitAheadValid), ahead_ms=float(lmd.speedLimitAhead),
                             ahead_dist=float(lmd.speedLimitAheadDistance), nsw_state=int(lmd.nswZone.state),
-                            is_metric=is_metric)
+                            is_metric=is_metric, pending=waiting_limit(sm, started_frame, conv, limit))
+
+
+NOW_AFTER_S = 0.2   # longer than the planner's question can be behind the screen: 0.12 s with a plan one message late
+
+
+class NowDelay:
+  """The coming limit as drawn: 'now' only once it has lasted NOW_AFTER_S. The screen's own run-down reaches the last 50 m a
+  few pictures before the planner's question does, and 'now' is for where nothing is asked. Until then the row stays as it
+  was ('50 m'); a limit first seen inside the last 50 m has no row yet, and starts at the box, or as 'now' that much later.
+  One per HUD, updated every frame, also under a question: when that goes, 'now' is old enough and shows at once."""
+  def __init__(self):
+    self._row: Approach | None = None                # the last one that had a distance
+    self._since: tuple[int, float] | None = None     # the limit that is 'now', and since when
+
+  def update(self, a: Approach | None, now: float, is_metric: bool) -> Approach | None:
+    if a is None or not is_now(a, is_metric):
+      self._row, self._since = a, None
+      return a
+    if self._since is None or self._since[0] != a.limit:
+      self._since = (a.limit, now)
+    if now - self._since[1] >= NOW_AFTER_S - 1e-6:   # (a frame clock that sums 0.05 s steps lands a hair under)
+      return a
+    return self._row if self._row is not None and self._row.limit == a.limit else None
 
 
 # FORK(NSW-CAMERAS): the camera ahead, right of the MAX number's place (hud_renderer._draw_camera; HudCameraAlerts)

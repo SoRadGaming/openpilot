@@ -2217,8 +2217,8 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
     for the next limit in that second either.
   - *The coming limit* (`now_confirm.ComingLimit`): a different number counts from its second map message in a row. While
     the change hold holds a new limit back (its 1 s), nothing else is announced, and a press held for another number is
-    dropped (`armEnd` otherLimit). The screen runs the same class but does not pass the held-back limit yet: in that one
-    second it can still show the old number, without a key.
+    dropped (`armEnd` otherLimit). The screen runs the same class and works the held-back limit out from the same messages
+    (`hud_model.waiting_limit()`), so its panel is empty in that second.
   - *Where the set speed goes up by itself* (SLA active, both 80 or more) nothing is asked. `nowKey` stays on the plan, so
     an early + is held for the limit, not a step to 81. The present screen draws its words from `nowKey` and still says
     'press +' there.

@@ -244,7 +244,9 @@ class AugmentedRoadView(CameraView):
     self._update_calibration()
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
-    show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
+    # FORK(HUD): an alert that draws nothing (a new limit's question, the set speed changed, the stop) leaves the map up
+    show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and \
+                      (alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))
 
     # Create inner content area with border padding. Without navigation, the black side panel is on the left
     side_panel = 0 if show_navigation else SIDE_PANEL_WIDTH
@@ -347,7 +349,8 @@ class AugmentedRoadView(CameraView):
     # Grey out DMoji when disengaged unless AlwaysOnDM is enabled. In the side panel nothing overlaps it, otherwise it hides under the set speed
     self._driver_state_renderer.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
     self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
-    self._driver_state_renderer.set_show_under_alerts(not show_navigation)
+    # FORK(HUD): beside the map as well (was: not show_navigation): the only alerts that leave it up draw nothing over the face
+    self._driver_state_renderer.set_show_under_alerts(True)
     # the 52px cone is centered 36px from the top left
     dm_size = self._driver_state_renderer.rect.width
     self._driver_state_renderer.set_position(left_rect.x + (left_rect.width - dm_size) / 2, left_rect.y + 36 - dm_size / 2)
