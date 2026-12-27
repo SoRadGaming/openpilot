@@ -19,7 +19,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import PCM_LONG_REQ
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Mode
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target, set_speed_limit_assist_availability
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import NowConfirm, END_OFF, \
-  END_SELF_RAISED  # FORK(SPEED-LIMIT): push9, sla-flash
+  END_SELF_RAISED, set_speed_shown  # FORK(SPEED-LIMIT): push9, sla-flash
 
 ButtonType = car.CarState.ButtonEvent.Type
 EventNameSP = custom.OnroadEventSP.EventName
@@ -59,6 +59,8 @@ CRUISE_BUTTON_CONFIRM_HOLD = 0.5  # secs.
 # card has, and starts its 1.0 s on the timeout, before card hears of it - so it can only ever accept a subset of what
 # card accepted. No press card let through as a set-speed step is confirmed behind it, and none card swallowed is lost.
 PRE_ACTIVE_CONFIRM_GRACE = 1.0  # secs
+# FORK(SPEED-LIMIT): limit-1227 - after a press has set a limit, this long no new 'press + (or -)' for the next one
+LIMIT_SET_QUIET = 1.0  # secs
 
 
 class SpeedLimitAssist:
@@ -131,6 +133,17 @@ class SpeedLimitAssist:
     self._now_arm: tuple[int, bool] | None = None   # card's latest consumed press since the last update(): (limit, plus)
     self.now_offer = (0, 0, 0)                      # (key, limit, target): published as assist nowKey/nowLimit/nowTarget
     self._now_offer_arm: int | None = None          # ... the arm (arm_seq) it was the key of; None: the window's own
+    # FORK(SPEED-LIMIT): limit-1227 - what is being asked: (key +1/-1, the set speed it gives, display units), (0, 0)
+    # nothing. Published as assist askKey/askTarget, for the screen's box and for card
+    self.ask = (0, 0)
+    self._ask_prev = (0, 0)       # ... the plan's before that one
+    # ... the number each key's press went down on (0: the box did not ask for that key), for the press being held and
+    # for the last one released: a press confirms that number or nothing
+    self._plus_saw = 0
+    self._minus_saw = 0
+    self._plus_release_saw = 0
+    self._minus_release_saw = 0
+    self._quiet_until = 0.        # no new 'now' offer before this (LIMIT_SET_QUIET)
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -144,10 +157,14 @@ class SpeedLimitAssist:
     }
 
   @property
-  def speed_limit_changed(self) -> bool:
+  def _new_limit(self) -> bool:
     # FORK(SPEED-LIMIT): a drop to 0 (untagged road, lost way) is not a new limit, nor is the same one after a junction gap.
-    if self.map_strict:
-      return self._speed_limit > 0. and round(self._speed_limit * CV.MS_TO_KPH) != round(self._last_nonzero_limit * CV.MS_TO_KPH)
+    return self._speed_limit > 0. and round(self._speed_limit * CV.MS_TO_KPH) != round(self._last_nonzero_limit * CV.MS_TO_KPH)
+
+  @property
+  def speed_limit_changed(self) -> bool:
+    if self.map_strict:  # FORK(SPEED-LIMIT)
+      return self._new_limit
     return self._has_speed_limit and bool(self._speed_limit != self.speed_limit_prev)
 
   @property
@@ -206,24 +223,35 @@ class SpeedLimitAssist:
     minus_held = any((pressed >> b) & 1 for b in CRUISE_BUTTONS_MINUS)
     released = self._release_toggle_prev ^ release_toggle
     self._release_toggle_prev = release_toggle
+    # FORK(SPEED-LIMIT): limit-1227 - and by the number that was asked for when it went down
     if any((released >> b) & 1 for b in CRUISE_BUTTONS_PLUS):
       self._plus_hold = max(self._plus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
+      self._plus_release_saw = self._plus_saw if self._plus_down is not None else self._number_asked(1)
       self._plus_release_down = self._plus_down if self._plus_down is not None else now
       self._plus_down = None
       self._now_presses.append(True)   # FORK(SPEED-LIMIT): push9
     if any((released >> b) & 1 for b in CRUISE_BUTTONS_MINUS):
       self._minus_hold = max(self._minus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
+      self._minus_release_saw = self._minus_saw if self._minus_down is not None else self._number_asked(-1)
       self._minus_release_down = self._minus_down if self._minus_down is not None else now
       self._minus_down = None
       self._now_presses.append(False)  # FORK(SPEED-LIMIT): push9
     if plus_held and self._plus_down is None:
       self._plus_down = now
+      self._plus_saw = self._number_asked(1)
     elif not plus_held:
       self._plus_down = None
     if minus_held and self._minus_down is None:
       self._minus_down = now
+      self._minus_saw = self._number_asked(-1)
     elif not minus_held:
       self._minus_down = None
+
+  def _number_asked(self, key: int) -> int:
+    """FORK(SPEED-LIMIT): limit-1227. The number asked for on `key` when a press seen just now went down, 0: none. This
+    process sees a key up to 50 ms late, so the number must have been on the last two plans: then it was on the screen,
+    and in card, whenever in that time the key went down."""
+    return self.ask[1] if self.ask == self._ask_prev and self.ask[0] == key else 0
 
   def update_now_consumed(self, seq: int, limit: int, plus: bool) -> None:
     """FORK(SPEED-LIMIT): sla-flash. card's report (carStateSP.speedLimitNow), every plannerd loop like update_buttons:
@@ -315,6 +343,9 @@ class SpeedLimitAssist:
       return False
 
     req_plus, req_minus = compare_cluster_target(self.v_cruise_cluster, self._speed_limit_final_last, self.is_metric)
+    # FORK(SPEED-LIMIT): limit-1227 - only a press that went down on this very number
+    target = self.question_target
+    req_plus, req_minus = req_plus and self._plus_release_saw == target, req_minus and self._minus_release_saw == target
 
     return self._get_button_release(req_plus, req_minus, self._grace_deadline if in_grace else None)
 
@@ -324,6 +355,17 @@ class SpeedLimitAssist:
     is _get_button_release(down_by=deadline)'s: one that went down by the deadline, confirming on its release as in
     the prompt itself - so a press held past the deadline still counts, and one begun after it never does."""
     return self._grace_deadline > 0. and self.speed_limit_final_last_conv == self._grace_limit_conv
+
+  @property
+  def question_open(self) -> bool:
+    """FORK(SPEED-LIMIT): limit-1227. The limit in force is being asked for: the 5 s prompt and the second after it, in
+    which its key still counts - 6 s in all, one box."""
+    return self.state == SpeedLimitAssistState.preActive or \
+      (self.state == SpeedLimitAssistState.inactive and self._confirm_grace_open and time.monotonic() < self._grace_deadline)
+
+  def _limit_taken(self) -> None:
+    """FORK(SPEED-LIMIT): limit-1227. A limit that was asked for is the set speed now: a moment of quiet."""
+    self._quiet_until = time.monotonic() + LIMIT_SET_QUIET
 
   def _start_confirm_grace(self) -> None:
     """FORK(SPEED-LIMIT): the prompt has just timed out."""
@@ -410,10 +452,11 @@ class SpeedLimitAssist:
   def _now_confirm_presses(self) -> None:
     """FORK(SPEED-LIMIT): push9, sla-flash - first the press card swallowed as a 'now' arm since the last frame
     (update_now_consumed): armed while engaged, non-PCM, Speed Limit Assist on, and only on the offer this planner
-    still stands by (_now_arm_ok). Then the '+'/'-' releases (NowConfirm.press, which only disarms: a press the other
-    way), only while long control was engaged on the frame before, in active or inactive. The set speed is the frame
-    before's. Then the set speed this frame (NowConfirm.track): a walk card let through that took it past the armed
-    target disarms."""
+    still stands by (_now_arm_ok). Then the '+'/'-' releases and, since limit-1227, the keys that are down now
+    (NowConfirm.press, which only disarms: the other key cancels as it goes down), only while long control was engaged
+    on the frame before, in active or inactive. A cancelled press is forgotten whole: its own release, a moment ago,
+    must not answer the prompt either. Then the set speed this frame (NowConfirm.track): a walk card let through that
+    took it past the armed target disarms."""
     arm, self._now_arm = self._now_arm, None
     presses, self._now_presses = self._now_presses, []
     engaged = not self.pcm_op_long and self.long_enabled and self.enabled
@@ -421,8 +464,12 @@ class SpeedLimitAssist:
       self.now_confirm.arm(time.monotonic(), *arm)
     if engaged and self.long_enabled_prev and \
        self.state in (SpeedLimitAssistState.active, SpeedLimitAssistState.inactive):
-      for plus in presses:
+      armed = self.now_confirm.armed
+      held = [plus for plus, down in ((True, self._plus_down), (False, self._minus_down)) if down is not None]
+      for plus in presses + held:
         self.now_confirm.press(time.monotonic(), plus, self.prev_v_cruise_cluster_conv)
+      if armed and not self.now_confirm.armed:
+        self._plus_hold = self._minus_hold = 0.
     self.now_confirm.track(self.v_cruise_cluster_conv)
 
   def _now_arm_ok(self, limit: int, plus: bool) -> bool:
@@ -450,7 +497,35 @@ class SpeedLimitAssist:
     """FORK(SPEED-LIMIT): push9 - a new limit has come into force: confirmed by a 'now' press for exactly it?"""
     speed_conv = CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH
     self.now_confirmed = self.now_confirm.take(round(self._speed_limit * speed_conv))
+    if self.now_confirmed:
+      self._limit_taken()  # limit-1227
     return self.now_confirmed
+
+  @property
+  def question_target(self) -> int:
+    """FORK(SPEED-LIMIT): limit-1227. The set speed (display units) a confirm of the limit in force gives, as card
+    stores it. 0: no limit."""
+    if not self._has_speed_limit:
+      return 0
+    return set_speed_shown(self._speed_limit_final_last, is_metric=self.is_metric,
+                           pcm_cruise_speed=bool(getattr(self.CP_SP, 'pcmCruiseSpeed', True)))
+
+  def _asked(self) -> tuple[int, int]:
+    """FORK(SPEED-LIMIT): limit-1227. (key, set speed) being asked for this frame: the question's own while it is open,
+    else the 'now' offer while no press is held - but not where the set speed goes up to that limit by itself (active,
+    both 80 km/h or more: apply_confirm_speed_threshold): nothing to press there. card still takes a '+' for it (nowKey
+    stays), so it is no step to 81. (0, 0): nothing is asked. A PCM car's prompt asks for a set speed, not a key."""
+    if self.pcm_op_long:
+      return 0, 0
+    if self.question_open:
+      target = self.question_target
+      if target <= 0 or target == self.v_cruise_cluster_conv:
+        return 0, 0
+      return (1 if target > self.v_cruise_cluster_conv else -1), target
+    key, _, target = self.now_offer
+    by_itself = key > 0 and self.state == SpeedLimitAssistState.active and \
+      min(self.v_cruise_cluster_conv, target) >= CONFIRM_SPEED_THRESHOLD[self.is_metric]
+    return (key, target) if key != 0 and not self.now_confirm.armed and not by_itself else (0, 0)
 
   def update_state_machine_non_pcm_long(self):
     self.long_engaged_timer = max(0, self.long_engaged_timer - 1)
@@ -480,12 +555,18 @@ class SpeedLimitAssist:
               self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self.speed_limit_changed:
             # FORK(SPEED-LIMIT): push9 - a higher limit raises the set speed by itself anyway (card writes it)
+            if self.now_confirm.armed:
+              self._limit_taken()  # limit-1227
             self.now_confirm.disarm(END_SELF_RAISED)
 
         # PRE_ACTIVE
         elif self.state == SpeedLimitAssistState.preActive:
           if self._update_non_pcm_long_confirmed_state():
             self.state = SpeedLimitAssistState.active
+            self._limit_taken()  # FORK(SPEED-LIMIT): limit-1227
+          # FORK(SPEED-LIMIT): limit-1227 - another limit begins inside the prompt: it gets its own 5 s
+          elif self._new_limit:
+            self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self.pre_active_timer <= 0:
             # Timeout - session ended
             self.state = SpeedLimitAssistState.inactive
@@ -503,6 +584,8 @@ class SpeedLimitAssist:
               self.state = SpeedLimitAssistState.preActive
               self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
           elif self._update_non_pcm_long_confirmed_state():  # FORK(SPEED-LIMIT): incl. the confirm grace
+            if self._confirm_grace_open:
+              self._limit_taken()  # limit-1227
             self.state = SpeedLimitAssistState.active
 
     # DISABLED
@@ -590,8 +673,13 @@ class SpeedLimitAssist:
     # Speed Limit Assist on, in active or inactive (preActive is the prompt's own). Before the *_prev bookkeeping.
     offer_ok = not self.pcm_op_long and self.long_enabled and self.long_enabled_prev and self.enabled and \
       self.state in (SpeedLimitAssistState.active, SpeedLimitAssistState.inactive)
+    # limit-1227: one thing at a time - no offer for the next limit while this one is still being asked for, nor for a
+    # moment after one was taken
+    if not self.now_confirm.armed and (self.question_open or time.monotonic() < self._quiet_until):
+      offer_ok = False
     self.now_offer = self.now_confirm.offer(self.v_cruise_cluster_conv) if offer_ok else (0, 0, 0)
     self._now_offer_arm = self.now_confirm.arm_seq if self.now_offer[0] and self.now_confirm.armed else None
+    self._ask_prev, self.ask = self.ask, self._asked()  # FORK(SPEED-LIMIT): limit-1227
 
     # Update change tracking variables
     # FORK(SPEED-LIMIT): after the state machine and events, so a change is visible for exactly one frame.

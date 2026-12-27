@@ -15,6 +15,49 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-27 — the speed-limit question (branch `limit-1227`: not pushed, not driven; opendbc, panda and the boards unchanged)
+
+One rule for the dash number: **a steady number is the speed you are set to. A flashing number is not set yet, and one
+press takes it.** This is the part behind the screen: the messages, the buttons, the map and the dash. The comma's own
+drawing is a separate piece of work. Three commits, in this order; you can stop after any of them.
+
+### 1. The plan says which key and which number are being asked
+
+* `longitudinalPlanSP.speedLimit.assist` has two new fields at the end: `askKey` (+1 for +, -1 for -, 0 nothing) and
+  `askTarget` (the set speed that key gives, your offset included). They are the same before the sign ('now') and after
+  it (the prompt), so the screen can show one box for both and never has to work out the number itself.
+* Nothing you notice changes. Old logs and the present screen read the messages as before.
+* The new tests drive past speed signs through the real code of card, selfdrived, controlsd, the car controller and
+  plannerd together, down to the byte that is the number on the dash (`speed_limit_chain.py`).
+
+### 2. The buttons and the map
+
+One press does one thing: **it takes the number that was showing when the key went down, or it does nothing.** The set
+speed changes at most once for a press, and never without one where it needs one today.
+
+* **The other key only cancels.** Pressed - for the coming 60 and changed your mind: + cancels the moment it goes down
+  and moves nothing. It used to add 1 km/h as well.
+* **The same key again does nothing for 1 s** after a limit was set, so a double press no longer ends at 59. The other
+  key works at once.
+* **The number changed under your finger:** the press does nothing. The box shows the new number; one more press takes it.
+* **All 6 s are the same.** The box asked for 5 s, and for one second more a press still counted but + could already
+  raise the set speed. Now the question stays for the 6 s, and + does nothing in a 'press -' question for all of them,
+  short or long. - in a 'press +' question still takes 1 km/h off, as today.
+* **Each limit gets its own 6 s.** A second limit inside the first one's time used to get only what was left.
+* **No 'press +' where the car goes up by itself** (set speed and new limit both 80 or more, and you have not touched the
+  set speed since it last matched the limit). An early + there is still held rather than counted as +1.
+* **The map has to say a different coming number twice.** One second of 50 between two 60s no longer changes the box.
+  Until the second message the first number stays, its distance running down.
+* **A held press is dropped as soon as the map settles on another limit**, not 2.5 s later: nothing looks booked any
+  more when the new limit is asked for. The new one is asked for as usual.
+* **The press that switches cruise on can never answer the first question.** Its release counts for half a second and the
+  question opens half a second after cruise comes on, so by a hair it could.
+* A - pressed in the tenth of a second after a limit was set could be undone (90, 89, 90 again). Found by the new random
+  drives, in the code since the confirm was built; fixed.
+
+Cancel, brake, gas, switching cruise on, the 1 s the map must hold a new limit, and set speeds that go up by themselves are
+as before. So is everything on a car whose own cruise keeps the set speed.
+
 ## 2026-12-27 — the comma 4 screen: no stopwatch, openpilot's own stop bar, an empty black panel (branch `hud-1226`, not pushed, not driven; boards unchanged)
 
 You looked at the drawings of 2026-12-26 and chose. Drawing only: no sound, alert, priority, steering, braking, panda or
