@@ -913,6 +913,12 @@
                   "description": "Prompt only for a new speed limit, not when the limit disappears or the same one returns. On a road the map has no limit for, forget the previous road's map limit after 10 seconds instead of keeping it for the rest of the drive. While GPS is lost (tunnels), keep the limit you entered with instead of the streets overhead, until the map has found the road again, and do not prompt for it when engaging."
                 },
                 {
+                  "key": "SpeedLimitDashFlash",
+                  "widget": "toggle",
+                  "title": "Flash the Dash for a New Limit",
+                  "description": "When a new limit begins, the dash shows it flashing for up to 6 seconds. Press the key shown on the comma to set it. A steady number is always your set speed. Off, only the comma asks. After an early press the dash flashes either way."
+                },
+                {
                   "key": "OsmAutoUpdateWeekly",
                   "widget": "toggle",
                   "title": "Update OSM Maps Weekly",

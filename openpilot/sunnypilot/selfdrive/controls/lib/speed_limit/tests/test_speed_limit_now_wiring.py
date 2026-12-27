@@ -51,7 +51,7 @@ def _plan(now_key: int = 0, now_limit: int = 0, armed_kph: float = 0., now_targe
   a.nowKey, a.nowLimit, a.nowTarget = now_key, now_limit, now_target or now_limit
   if armed_kph:
     a.armedLimit = a.armedTarget = int(armed_kph)
-    a.armedSpeed = armed_kph * CV.KPH_TO_MS
+    a.armedSpeed = a.flashSpeed = armed_kph * CV.KPH_TO_MS
   return lp
 
 
@@ -175,7 +175,8 @@ class TestPlannerdHandsTheReportOn(GraceTestBase):
 
 class TestThePlanCarriesTheArmNotTheOffer(GraceTestBase):
   """LongitudinalPlannerSP.publish_longitudinal_plan_sp: nowKey/nowLimit/nowTarget are the offer; armedLimit/
-  armedTarget/armedSpeed are the ARM only - what controlsd flashes. The offer alone must never reach armedSpeed."""
+  armedTarget/armedSpeed are the ARM only. The offer alone must never reach armedSpeed, nor flashSpeed, which is what
+  controlsd flashes."""
   def _publish(self, planner):
     sent = {}
     sm = SimpleNamespace(all_checks=lambda **_: True)
@@ -209,14 +210,15 @@ class TestThePlanCarriesTheArmNotTheOffer(GraceTestBase):
   def test_imperial(self):
     planner, _ = self._planner(False, 30, 40, 40 * CV.MPH_TO_MS)
     planner.sla.now_offer = planner.sla.now_confirm.offer(40)
-    assert self._publish(planner).armedSpeed == 0.
+    a = self._publish(planner)
+    assert a.armedSpeed == 0. and a.flashSpeed == 0.
     assert planner.sla.now_confirm.arm(0.1, 30, False)
     a = self._publish(planner)
     assert (a.armedLimit, a.armedTarget) == (30, 30) and abs(a.armedSpeed - 30 * CV.MPH_TO_MS) < 1e-4
 
 
 class TestControlsdFlashesTheArmOnly(GraceTestBase):
-  """controlsd_ext: CarControlSP.speedLimitNowFlash is the plan's armedSpeed - never its offer - while the plan is
+  """controlsd_ext: CarControlSP.speedLimitNowFlash is the plan's flashSpeed - never its offer - while the plan is
   still arriving, held NOW_FLASH_HOLD_FRAMES cycles after it drops; it is set by state_control_ext itself."""
   @staticmethod
   def _ext():

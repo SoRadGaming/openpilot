@@ -143,8 +143,11 @@ class VCruiseHelper(VCruiseHelperSP):
         # Start/end timer and store current state on change of button pressed
         self.button_timers[b.type.raw] = 1 if b.pressed else 0
         self.button_change_states[b.type.raw] = {"standstill": CS.cruiseState.standstill, "enabled": enabled}
+        # FORK(SPEED-LIMIT): limit-1227 - what this press is for (cruise_ext.py)
         if b.pressed:
-          self.speed_limit_key_down(b.type.raw)  # FORK(SPEED-LIMIT): limit-1227 - what this press is for (cruise_ext.py)
+          self.speed_limit_key_down(b.type.raw)
+        else:
+          self.speed_limit_key_up(b.type.raw)
 
   def initialize_v_cruise(self, CS, initial_speed: int) -> None:
     # initializing is handled by the PCM

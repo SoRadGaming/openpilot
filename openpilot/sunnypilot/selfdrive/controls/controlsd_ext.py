@@ -143,17 +143,18 @@ class ControlsExt(ModelStateBase):
 
   def now_flash_speed(self, sm) -> float:
     """FORK(SPEED-LIMIT): sla-flash. The set speed the cluster flashes (m/s, 0 = none) while Speed Limit Assist holds a
-    press made at 'now': the plan's armedSpeed while the plan is still arriving, held NOW_FLASH_HOLD_FRAMES cycles
-    after it drops so the take hands over to the new set speed with no frame of the old one (now_confirm.NowFlashHold).
-    Only the honda carcontroller reads it, for openpilot's own ACC_HUD."""
+    press made at 'now' or, since limit-1227, asks for a new limit: the plan's flashSpeed while the plan is still
+    arriving, held NOW_FLASH_HOLD_FRAMES cycles after it drops so the take hands over to the new set speed with no
+    frame of the old one (now_confirm.NowFlashHold). Only the honda carcontroller reads it, for openpilot's own
+    ACC_HUD."""
     hold = getattr(self, 'now_flash', None)
     if hold is None:   # built without __init__ (tests): no flash yet
       hold = self.now_flash = NowFlashHold()
     alive = getattr(sm, 'alive', None)
-    armed = 0.
+    flash = 0.
     if alive is not None and alive.get('longitudinalPlanSP', False):
-      armed = float(sm['longitudinalPlanSP'].speedLimit.assist.armedSpeed)
-    return hold.update(armed)
+      flash = float(sm['longitudinalPlanSP'].speedLimit.assist.flashSpeed)
+    return hold.update(flash)
 
   @staticmethod
   def publish_ext(CC_SP: custom.CarControlSP, sm: messaging.SubMaster, pm: messaging.PubMaster) -> None:

@@ -441,6 +441,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // FORK(SPEED-LIMIT): hardening for untagged OSM roads and tunnels - SLA prompts only for a real new map limit,
     // a carried map limit is dropped after 10 s of 'no limit' with good GPS, the map limit is frozen while GPS is lost.
     {"SpeedLimitMapStrict", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // FORK(SPEED-LIMIT): limit-1227 - the dash flashes a new limit while it is being asked for (speed_limit_assist.py)
+    {"SpeedLimitDashFlash", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"SpeedLimitMode", {PERSISTENT | BACKUP, INT, "1"}},
     // FORK(NSW-ZONES): Transport for NSW speed zones as the map speed limit: 0 off, 1 log only (nswZone filled, the
     // published limit stays OSM), 2 live (the NSW limit is published where it matches, OSM elsewhere).

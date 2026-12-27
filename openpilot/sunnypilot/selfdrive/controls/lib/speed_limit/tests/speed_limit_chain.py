@@ -68,6 +68,7 @@ class Tick:
   state: int
   limit: int                 # the limit in force, km/h
   key: str                   # the key held down, '' none
+  quiet: int                 # the plan's flashQuiet
 
 
 def owners_car():
@@ -263,7 +264,8 @@ class Chain:
     self.log.append(Tick(t=t, set_kph=float(CS.vCruiseCluster) if cc.enabled else None, dash=self.dash,
                          flash=round(flash * CV.MS_TO_KPH), ask=(int(a.askKey), int(a.askTarget)), now_key=int(a.nowKey),
                          armed=int(a.armedLimit), state=a.state.raw,
-                         limit=round(r.speedLimitLast * CV.MS_TO_KPH), key=''.join(k for k, d in self._held.items() if d)))
+                         limit=round(r.speedLimitLast * CV.MS_TO_KPH), key=''.join(k for k, d in self._held.items() if d),
+                         quiet=int(a.flashQuiet)))
 
     # what plannerd reads next
     p = self.plan_sm
