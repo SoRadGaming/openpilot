@@ -181,6 +181,13 @@ sections:
         the map has no limit for, forget the previous road's map limit after 10 seconds instead of keeping it for the
         rest of the drive. While GPS is lost (tunnels), keep the limit you entered with instead of the streets overhead,
         until the map has found the road again, and do not prompt for it when engaging.
+    # FORK(SPEED-LIMIT): limit-1227, default on. Only the cluster's number: the comma asks either way.
+    - key: SpeedLimitDashFlash
+      widget: toggle
+      title: Flash the Dash for a New Limit
+      description: When a new limit begins, the dash shows it flashing for up to 6 seconds. Press the key shown on the
+        comma to set it. A steady number is always your set speed. Off, only the comma asks. After an early press the
+        dash flashes either way.
     # FORK(NSW-ZONES): the maps page's OSM update button and weekly toggle. The "Now" item is a toggle, not the schema's
     # `button` widget: nothing in this tree defines what the app does for a `button`, and a toggle is known to write the
     # BOOL param. mapd_manager clears the param once it has taken the request - or refused it, onroad - without bumping

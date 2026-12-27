@@ -58,6 +58,44 @@ speed changes at most once for a press, and never without one where it needs one
 Cancel, brake, gas, switching cruise on, the 1 s the map must hold a new limit, and set speeds that go up by themselves are
 as before. So is everything on a car whose own cruise keeps the set speed.
 
+### 3. The dash asks too
+
+When a new limit begins and you have not pressed yet, **the dash shows the new limit, flashing** (0.4 s on, 0.2 s blank, the
+same as an early press today), for at most 6 s. Press the key the comma shows and it goes steady on the new number. Leave
+it, and it goes steady on your old set speed: nothing was changed. Higher limits flash only where they are asked for today.
+
+The dash stays on your real set speed, while the comma asks as usual, when:
+
+* it is the first limit after you switched cruise on - the dash must show the 105 the car is really set to;
+* you are more than 25 km/h above the new limit as it begins;
+* you cancelled this same limit in the last 15 s;
+* you switched it off: **Flash the Dash for a New Limit** (sunnylink, speed limit settings; default on). An early press
+  still flashes, as it does today.
+
+Before the sign the dash does not flash until you press: about a third of those boxes came to nothing in the 44 replayed
+drives. The flash also stops at once when cruise goes off or the planner stops sending.
+
+How it works: the plan carries `flashSpeed` (what the dash flashes) and `flashQuiet` (why not, for the logs); controlsd
+sends it on in the message that already carried the early press's flash. No new CAN message, no new sound, no change to
+opendbc, panda or the boards. The present comma screen does not show the difference yet: its own part comes separately.
+
+**44 of the owner's drives replayed through this code** (11.5 hours, 5.9 with cruise on; the real key presses, map and speed): the
+dash asks 37 times and flashes a held press 31 times, together about 12 times and 36 seconds in an hour of cruising. 18 drives
+have none, no drive more than 5, the longest is 6 s. The set speed never went up in a question for a lower limit and never
+moved while a press was held; with the old code it did the second in 3 drives.
+
+The set speed differs from the old code's in 12 of the 44 drives, each time because of a rule above:
+
+* 8 drives, 9 times: the press that switched cruise on answered the question by a hair in the replay of the old code, and the
+  next press took 1 off (105, 60, 59). Now the next press is the answer (105, 60), which is also what the car did.
+* 2 drives: the other key cancelled an early press. Before, it also moved the set speed (60 to 61, 80 to 90).
+* 1 drive: the map said another number for one second and an early press became 79 to 78. Now it is taken: 79 to 60 at the
+  sign. The - that was pressed anyway, 1.3 s later, makes 59: the quiet second had just passed.
+* 1 drive: + went down 0.06 s before the 80 was asked for. Before, that set 80; now it does nothing, and the box waits for
+  another press. This is the price of the rule.
+
+The replay cannot show what a driver would press who sees the new dash.
+
 ## 2026-12-23 — openpilot 1.0 (pushed, not driven; boards unchanged)
 
 The fork is on upstream sunnypilot `3f96baee4`, which is openpilot 1.0, with opendbc `4cae2ae0`. What you will notice, what

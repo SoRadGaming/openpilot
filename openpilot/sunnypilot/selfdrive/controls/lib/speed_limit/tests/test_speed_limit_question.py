@@ -15,9 +15,10 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.parameterized import parameterized
 from openpilot.common.constants import CV
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import speed_limit_assist as sla_module
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import ComingLimit, NowConfirm, END_OTHER_LIMIT
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.tests.speed_limit_chain import AssistState, Signs
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.tests.speed_limit_chain import DASH_BLANK, AssistState, Signs
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.tests.test_speed_limit_confirm_grace import GraceTestBase
 
 NOW_60 = ((6, 9, 60),)     # the map announces the 60 that begins at 10 in its messages at 6, 7 and 8
@@ -69,10 +70,11 @@ class TestWhatIsAsked(ChainBase):
   def test_a_message_without_the_fields(self):
     """An older log, or a planner that never set them: nothing is asked. The fields sit after all the older ones."""
     assist = messaging.new_message('longitudinalPlanSP').longitudinalPlanSP.speedLimit.assist
-    assert (assist.askKey, assist.askTarget) == (0, 0)
+    assert (assist.askKey, assist.askTarget, assist.flashSpeed, assist.flashQuiet) == (0, 0, 0., 0)
     fields = custom.LongitudinalPlanSP.SpeedLimit.Assist.schema.fields
     order = {name: f.proto.ordinal.explicit for name, f in fields.items()}
-    assert order['armEnd'] == 12 and (order['askKey'], order['askTarget']) == (13, 14), order
+    assert order['armEnd'] == 12 and [order[k] for k in ('askKey', 'askTarget', 'flashSpeed', 'flashQuiet')] == \
+      [13, 14, 15, 16], order
 
   def test_no_assist_no_question(self, mocker):
     self.params.put("SpeedLimitMode", 1, block=True)     # information only
@@ -85,7 +87,7 @@ class TestTheChain(ChainBase):
   def test_a_limit_counts_on_its_second(self, mocker):
     d = self.drive(mocker, 80, [(0, 80), (10, 60)], seconds=11.)
     assert next(x.t for x in d.log if x.limit == 60) == 10.
-    assert [len(list(g)) for v, g in itertools.groupby(x.dash for x in d.between(1., 11.))] == [1000], "80 all the time"
+    assert [len(list(g)) for v, g in itertools.groupby(x.dash for x in d.between(1., 10.))] == [900], "80 until it does"
 
   def test_an_early_press_flashes_on_the_dash(self, mocker):
     d = self.drive(mocker, 80, [(0, 80), (10, 60)], ahead=NOW_60, keys=[(7, 7.1, '-')])
@@ -211,6 +213,25 @@ def check_the_set_speed(d: Signs) -> None:
     assert p is not None, f"{where}: no press that way"
     used[p] = used.get(p, 0) + 1
     assert used[p] == 1 or p[1] - p[0] > 0.5, f"{where}: a second change for the short press {p}"
+
+
+def check_the_dash(d: Signs) -> None:
+  """The dash's rule on every drive: it flashes only the number of the held press or of the open question, never the set
+  speed, only with cruise on, 6 s at most for one question and 12 s for one press."""
+  since: dict = {}
+  for i, x in enumerate(d.log):
+    # what the plans said since a moment ago: a flash outlasts them by 2 frames (NowFlashHold), a plan is under way for a few
+    before = d.log[max(0, i - 6):i + 1]
+    if not x.flash:
+      since.clear()
+      continue
+    kind = 'held' if any(y.armed for y in before) else 'asked'
+    since = {k: v for k, v in since.items() if k == (kind, x.flash)}
+    start = since.setdefault((kind, x.flash), x.t)
+    assert x.set_kph is not None or before[0].set_kph is not None, f"cruise is off, and {x.flash} flashes at {x.t:.2f}"
+    assert x.t - start <= (12.1 if kind == 'held' else 6.1), f"{x.flash} flashes for longer at {x.t:.2f}"
+    if kind == 'asked':
+      assert any(y.ask[1] == x.flash and y.now_key == 0 for y in before), f"nobody asks for the {x.flash} at {x.t:.2f}"
 
 
 class TestEveryCase(ChainBase):
@@ -400,3 +421,130 @@ class TestAnyDrive(ChainBase):
       set_kph = rng.choice((60, 80, 100))
       check_the_set_speed(NoCar(mocker, set_kph, limits, ahead=ahead, keys=keys, v_kph=((0, set_kph), (1, 80)),
                                 plan_lag=rng.randint(1, 4)).run(40.))
+
+
+class TestTheDash(ChainBase):
+  """The number on the dash: steady is the set speed, flashing is not set yet. `flashes()` is what controlsd sends the car,
+  the bytes are what the car controller puts on the bus."""
+  @staticmethod
+  def flashes(d: Signs) -> list[tuple[int, float, float]]:
+    """(the number, from, to) of each unbroken flash, to 0.1 s."""
+    out = []
+    for number, xs in itertools.groupby(d.log, key=lambda x: x.flash):
+      ticks = list(xs)
+      if number:
+        out.append((number, round(ticks[0].t, 1), round(ticks[-1].t, 1)))
+    return out
+
+  def test_an_ignored_question_flashes_for_its_6_seconds(self, mocker):
+    d = self.drive(mocker, 80, TO_60, 18.)
+    assert self.flashes(d) == [(60, 10., 16.)]
+    assert {x.dash for x in d.between(0.2, 10.)} == {80} and {x.dash for x in d.between(16.2, 18.)} == {80}
+    # 0.4 s of 60, 0.2 s of nothing, never the 80 in between
+    shown = [(n, round(len(list(g)) * 0.01, 1)) for n, g in itertools.groupby(d.between(10.2, 15.9), key=lambda x: x.dash)]
+    assert {n for n, _ in shown} == {60, DASH_BLANK}
+    assert set(shown[1:-1]) == {(60, 0.4), (DASH_BLANK, 0.2)}
+
+  def test_an_answer_is_steady_at_once(self, mocker):
+    d = self.drive(mocker, 80, TO_60, 14., keys=((11, 11.1, '-'),))
+    assert self.flashes(d) == [(60, 10., 11.2)]
+    assert 80 not in {x.dash for x in d.between(10.2, 14.)}, "the old number never comes back"
+    assert {x.dash for x in d.between(11.3, 14.)} == {60}
+
+  def test_the_offer_before_the_sign_is_steady(self, mocker):
+    """38 of 104 of those boxes in his drives came to nothing."""
+    d = self.drive(mocker, 80, ((0, 80),), 12., ahead=NOW_60)
+    assert {x.ask for x in d.between(6.1, 9.)} == {(-1, 60)}
+    assert self.flashes(d) == [] and {x.dash for x in d.between(0.2, 12.)} == {80}
+
+  @parameterized.expand([
+    ('a second limit', 80, ((0, 80), (10, 70), (14, 60)), (), (), [(70, 10., 14.), (60, 14., 20.)], {}),
+    ('an early press', 80, TO_60, ((7, 7.1, '-'),), NOW_60, [(60, 7.2, 10.)], {}),
+    ('cancelled: not again for this limit', 80, TO_60, ((7, 7.1, '-'), (8, 8.1, '+')), NOW_60, [(60, 7.2, 8.1)], {}),
+    ('cancelled and pressed again', 80, TO_60, ((7, 7.1, '-'), (8, 8.1, '+'), (8.8, 8.9, '-')), NOW_60,
+     [(60, 7.2, 8.1), (60, 9., 10.)], {}),
+    ('cancelled, wanted after all, and the limit comes late', 80, ((0, 80), (15, 60)),
+     ((5, 5.1, '-'), (5.5, 5.6, '+'), (6, 6.1, '-')), ((4, 6, 60),), [(60, 5.2, 5.6), (60, 6.2, 11.7), (60, 15., 21.)], {}),
+    ('cancelled 15 s and more before', 80, ((0, 80), (22, 60)), ((5, 5.1, '-'), (5.5, 5.6, '+')), ((4, 6, 60),),
+     [(60, 5.2, 5.6), (60, 22., 23.)], {}),
+    ('cancelled, and another limit comes', 60, ((0, 60), (10, 80)), ((7, 7.1, '-'), (8.8, 9., '+')), ((6, 9, 50),),
+     [(50, 7.2, 8.9), (80, 10., 16.)], {}),
+    ('booked 50, 60 comes', 80, TO_60, ((7, 7.1, '-'),), ((6, 9, 50),), [(50, 7.2, 9.1), (60, 10., 16.)], {}),
+    ('by itself', 80, ((0, 80), (10, 100)), (), ((6, 9, 100),), [], {}),
+    ('cruise switched on far from the limit', 105, ((0, 60),), (), (), [], {'engage_at': 5.}),
+    ('... and that limit changes while it is asked for', 105, ((0, 60), (8, 80)), (), (), [(80, 8., 14.)],
+     {'engage_at': 5., 'v_kph': ((0, 105), (6, 90))}),
+    ('the first limit comes 7 s after cruise on', 105, ((0, 0), (12, 50)), (), (), [],
+     {'engage_at': 5., 'v_kph': ((0, 105), (6, 60))}),
+    ('... and the one after it', 105, ((0, 0), (12, 50), (16, 40)), (), (), [(40, 16., 22.)],
+     {'engage_at': 5., 'v_kph': ((0, 105), (6, 60))}),
+    ('25 km/h over it', 90, ((0, 90), (10, 50)), (), (), [], {'v_kph': ((0, 90), (1, 76))}),
+    ('24 km/h over it', 90, ((0, 90), (10, 50)), (), (), [(50, 10., 16.)], {'v_kph': ((0, 90), (1, 74))}),
+  ], names=["name", "set_kph", "limits", "keys", "ahead", "want", "kw"])
+  def test_when(self, mocker, name, set_kph, limits, keys, ahead, want, kw):
+    d = self.drive(mocker, set_kph, limits, 23., keys=keys, ahead=ahead, **kw)
+    got = self.flashes(d)
+    assert [n for n, _, _ in got] == [n for n, _, _ in want], (name, got)
+    assert all(abs(a - x) <= 0.15 and abs(b - y) <= 0.15 for (_, a, b), (_, x, y) in zip(got, want, strict=True)), (name, got)
+    check_the_dash(d)
+
+  def test_a_quiet_question_is_still_asked_and_says_why(self, mocker):
+    d = self.drive(mocker, 105, ((0, 60),), 14., engage_at=5.)
+    assert {x.ask for x in d.between(5.7, 11.4)} == {(-1, 60)}
+    assert {x.quiet for x in d.between(5.7, 11.4)} == {sla_module.QUIET_FIRST} and d.at(12.).quiet == 0
+    d = self.drive(mocker, 90, ((0, 90), (10, 50)), 14., v_kph=((0, 90), (1, 88)), keys=((12, 12.1, '-'),))
+    assert d.at(11.).ask == (-1, 50) and d.at(11.).quiet == sla_module.QUIET_FAR_ABOVE
+    assert d.set_speeds()[-1] == 50, "the press counts as ever"
+    d = self.drive(mocker, 80, TO_60, 14., ahead=NOW_60, keys=((7, 7.1, '-'), (8, 8.1, '+')))
+    assert d.at(11.).ask == (-1, 60) and d.at(11.).quiet == sla_module.QUIET_CANCELLED
+
+  def test_the_switch(self, mocker):
+    self.params.put_bool("SpeedLimitDashFlash", False, block=True)
+    d = self.drive(mocker, 80, TO_60, 18.)
+    assert self.flashes(d) == [] and {x.dash for x in d.between(0.2, 18.)} == {80}
+    assert d.at(12.).ask == (-1, 60) and d.at(12.).quiet == sla_module.QUIET_OFF, "the comma asks all the same"
+    d = self.drive(mocker, 80, TO_60, 13., ahead=NOW_60, keys=((7, 7.1, '-'),))
+    assert self.flashes(d) == [(60, 7.2, 10.)], "an early press flashes as before"
+
+  def test_it_is_on_by_default(self):
+    assert self.params.get("SpeedLimitDashFlash", return_default=True) is True
+
+  def test_cruise_off_ends_it(self, mocker):
+    class Off(Signs):
+      def engaged(self, t: float) -> bool:
+        return t < 12.
+    d = Off(mocker, 80, TO_60).run(16.)
+    assert d.at(11.9).flash == 60
+    assert all(x.flash == 0 and x.ask == (0, 0) for x in d.between(12.1, 16.))
+    assert {x.dash for x in d.between(12.2, 16.)} == {DASH_BLANK}
+
+  def test_the_first_limit_after_cruise_comes_back_is_quiet_again(self, mocker):
+    class OffAndOn(Signs):
+      def engaged(self, t: float) -> bool:
+        return not 6. <= t < 8.
+    d = OffAndOn(mocker, 80, TO_60).run(17.)
+    assert d.at(11.).quiet == sla_module.QUIET_NO and d.at(11.).flash == 60, "the 80 was dealt with as cruise came back"
+    d = OffAndOn(mocker, 105, ((0, 105), (7, 90))).run(16.)
+    assert d.at(9.).ask == (-1, 90) and d.at(9.).quiet == sla_module.QUIET_FIRST
+    assert all(x.flash == 0 for x in d.log)
+
+  def test_a_planner_that_stops_ends_it(self, mocker):
+    """The last plan says 'flash 60' for ever: controlsd stops when the plan is no longer arriving."""
+    d = Signs(mocker, 80, TO_60)
+    d.plan_dead_from = 12.
+    d.run(20.)
+    assert d.at(12.4).flash == 60 and all(x.flash == 0 for x in d.between(12.6, 20.))
+    assert {x.dash for x in d.between(12.8, 20.)} == {80}
+
+  def test_no_drive_breaks_the_rule(self, mocker):
+    for c in CASES:
+      check_the_dash(self.drive(mocker, c.set_kph, c.limits, c.seconds, keys=c.keys, ahead=c.ahead, **c.kw))
+
+
+class TestImperial(ChainBase):
+  def test_the_same_in_miles(self, mocker):
+    self.params.put_bool("IsMetric", False, block=True)
+    mph = CV.MPH_TO_KPH
+    d = self.drive(mocker, 45 * mph, ((0, 45 * mph), (10, 35 * mph)), 14., keys=((11, 11.1, '-'),))
+    assert d.at(10.8).ask == (-1, 35) and d.at(10.8).flash == round(35 * mph)
+    assert d.set_speeds() == [72, 56]

@@ -2222,13 +2222,29 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   - *Where the set speed goes up by itself* (SLA active, both 80 or more) nothing is asked. `nowKey` stays on the plan, so
     an early + is held for the limit, not a step to 81. The present screen draws its words from `nowKey` and still says
     'press +' there.
+- **The cluster asks as well (limit-1227, 2026-12-27; the flash itself HONDA_ELESYS only, as below).** One rule: a steady
+  dash number is the set speed; a flashing one is not set yet, and one press takes it. While the question for the limit in
+  force is open (6 s at most, each limit its own) the cluster flashes the number it asks for, by the same path and rhythm as
+  a held press. `SpeedLimitAssist._update_flash()` decides as the question opens or gets a new limit, and publishes
+  `assist.flashSpeed` and, when an open question does not flash, `flashQuiet`:
+
+  | `flashQuiet` | why the dash stays on the set speed |
+  |---|---|
+  | 1 | the first limit since cruise came on: it would hide what cruise came on at (105) |
+  | 2 | more than 25 km/h above the new limit as it begins |
+  | 3 | a press held for this same limit was cancelled in the last 15 s |
+  | 4 | `SpeedLimitDashFlash` is off (sunnylink, "Flash the Dash for a New Limit"; default on) |
+
+  The box is asked all the same (`askKey`), and a held press flashes whatever the setting. The offer before the sign does
+  not flash. The car carries on at the old set speed until the press, so a driver who reads the flashing number as the
+  set speed is wrong for those 6 s: that is the price of the question on the dash, and why the four cases are quiet.
 - **The cluster flashes the armed set speed (sla-flash, 2026-10-19, HONDA_ELESYS only, openpilot longitudinal only).**
   While a press made at 'now' is held, openpilot's own ACC_HUD (`0x30C`, bus 0) shows the set speed it will become as
   the Elesys radar shows a speed it is building up to: `CRUISE_SPEED` = N for 4 frames, 255 (blank, `ACC_ON` still 1)
   for 2, at 10 Hz - 0.4 s / 0.2 s, the pattern of every stock flash in 13 fully-stock drives (never two numbers
   alternating). It starts lit on the first send after the arm (about 0.2 s after the press: card, planner, controlsd,
   the next 10 Hz send) and goes solid on the first send where the set speed is N (the take) or the arm has gone.
-  The path: `assist.armedSpeed` (m/s) -> controlsd (`controlsd_ext.now_flash_speed`, held 2 cycles after it drops so
+  The path: `assist.flashSpeed` (m/s; `armedSpeed` before limit-1227) -> controlsd (`controlsd_ext.now_flash_speed`, held 2 cycles after it drops so
   the take never shows the old number for one send) -> `CarControlSP.speedLimitNowFlash` (flat, through
   `convert_carControlSP`) -> `carcontroller.py`, `hondacan.now_flash_speed`. Only `CRUISE_SPEED` (byte 3) and the
   checksum change; `hudControl.setSpeed`, `0x500 SET_SPEED` and every other byte are as before. Who reads it:

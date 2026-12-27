@@ -61,6 +61,15 @@ CRUISE_BUTTON_CONFIRM_HOLD = 0.5  # secs.
 PRE_ACTIVE_CONFIRM_GRACE = 1.0  # secs
 # FORK(SPEED-LIMIT): limit-1227 - after a press has set a limit, this long no new 'press + (or -)' for the next one
 LIMIT_SET_QUIET = 1.0  # secs
+# FORK(SPEED-LIMIT): limit-1227 - the dash number: steady is the set speed, flashing is not set yet and one press takes it.
+# It flashes the limit being asked for while the question is open, except (assist.flashQuiet; the comma asks all the same):
+QUIET_NO = 0
+QUIET_FIRST = 1         # the first limit since cruise came on: the dash must show what cruise came on at
+QUIET_FAR_ABOVE = 2     # driving more than FAR_ABOVE over it as it begins: the speed the car really holds matters more
+QUIET_CANCELLED = 3     # he cancelled this same limit within CANCEL_KEEP
+QUIET_OFF = 4           # SpeedLimitDashFlash off
+FAR_ABOVE = 25.         # km/h
+CANCEL_KEEP = 15.       # secs
 
 
 class SpeedLimitAssist:
@@ -127,7 +136,7 @@ class SpeedLimitAssist:
     self.now_confirm = NowConfirm()
     self._now_presses: list[bool] = []   # '+' (True) / '-' (False) releases since the last update(): they only disarm
     self.now_confirmed = False           # this frame's change was confirmed by a 'now' press (for logs and tests)
-    self.now_card = self._read_now_card()  # the card is switched on: with it off nothing says 'now', nothing arms
+    self.now_card = self._read_on("HudApproachingLimit")  # the card is on: with it off nothing says 'now', nothing arms
     # FORK(SPEED-LIMIT): sla-flash - card takes the press (no set-speed change) and reports it; the planner arms that
     self._now_seq_prev = 0
     self._now_arm: tuple[int, bool] | None = None   # card's latest consumed press since the last update(): (limit, plus)
@@ -144,6 +153,13 @@ class SpeedLimitAssist:
     self._plus_release_saw = 0
     self._minus_release_saw = 0
     self._quiet_until = 0.        # no new 'now' offer before this (LIMIT_SET_QUIET)
+    # FORK(SPEED-LIMIT): limit-1227 - the dash (assist.flashSpeed/flashQuiet)
+    self.dash_flash = self._read_on("SpeedLimitDashFlash")
+    self.flash_target = 0         # the set speed the cluster flashes (display units), 0: steady
+    self.flash_quiet = QUIET_NO   # why the open question does not
+    self._flash_limit = 0         # the limit that was decided for (display units), 0: no question open
+    self._first_limit = True      # no limit has been dealt with since cruise came on
+    self._cancelled = (0, 0.)     # the limit whose held press the other key cancelled last (display units), and when
 
     # TODO-SP: SLA's own output_a_target for planner
     # Solution functions mapped to respective states
@@ -205,13 +221,15 @@ class SpeedLimitAssist:
       set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
       self.enabled = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
       self.map_strict = self.params.get_bool("SpeedLimitMapStrict")  # FORK(SPEED-LIMIT)
-      self.now_card = self._read_now_card()  # FORK(SPEED-LIMIT): push9
+      # FORK(SPEED-LIMIT): push9 - the comma 4's coming-limit card. A press during 'now' is the confirm only where the
+      # card can say 'now' (now_confirm.py)
+      self.now_card = self._read_on("HudApproachingLimit")
+      self.dash_flash = self._read_on("SpeedLimitDashFlash")  # FORK(SPEED-LIMIT): limit-1227
 
-  def _read_now_card(self) -> bool:
-    """FORK(SPEED-LIMIT): push9 - the comma 4's coming-limit card (HudApproachingLimit, default on). A press during
-    'now' is the confirm only where the card can say 'now' (now_confirm.py)."""
+  def _read_on(self, key: str) -> bool:
+    """FORK(SPEED-LIMIT): a setting that is on unless switched off."""
     try:
-      return bool(self.params.get("HudApproachingLimit", return_default=True))
+      return bool(self.params.get(key, return_default=True))
     except Exception:
       return True
 
@@ -462,6 +480,7 @@ class SpeedLimitAssist:
     engaged = not self.pcm_op_long and self.long_enabled and self.enabled
     if engaged and arm is not None and self._now_arm_ok(*arm):
       self.now_confirm.arm(time.monotonic(), *arm)
+      self._cancelled = (0, 0.)  # limit-1227: he wants it after all
     if engaged and self.long_enabled_prev and \
        self.state in (SpeedLimitAssistState.active, SpeedLimitAssistState.inactive):
       armed = self.now_confirm.armed
@@ -470,6 +489,7 @@ class SpeedLimitAssist:
         self.now_confirm.press(time.monotonic(), plus, self.prev_v_cruise_cluster_conv)
       if armed and not self.now_confirm.armed:
         self._plus_hold = self._minus_hold = 0.
+        self._cancelled = (armed, time.monotonic())
     self.now_confirm.track(self.v_cruise_cluster_conv)
 
   def _now_arm_ok(self, limit: int, plus: bool) -> bool:
@@ -526,6 +546,31 @@ class SpeedLimitAssist:
     by_itself = key > 0 and self.state == SpeedLimitAssistState.active and \
       min(self.v_cruise_cluster_conv, target) >= CONFIRM_SPEED_THRESHOLD[self.is_metric]
     return (key, target) if key != 0 and not self.now_confirm.armed and not by_itself else (0, 0)
+
+  def _update_flash(self) -> None:
+    """FORK(SPEED-LIMIT): limit-1227. The number the cluster flashes: a held press's while it is held, whatever the
+    setting; else the open question's, unless one of the QUIET_* reasons held when that limit began. Never for the
+    offer before the sign: a third of those come to nothing."""
+    if not self.long_enabled:
+      self._first_limit = True
+      self._cancelled = (0, 0.)
+    limit = self.speed_limit_final_last_conv if self.question_open and not self.pcm_op_long else 0
+    if limit != self._flash_limit and limit > 0:
+      cancelled, at = self._cancelled
+      raw = round(self._speed_limit * (CV.MS_TO_KPH if self.is_metric else CV.MS_TO_MPH))
+      self.flash_quiet = QUIET_FIRST if self._first_limit else \
+        QUIET_FAR_ABOVE if self.v_ego - self._speed_limit_final_last > FAR_ABOVE * CV.KPH_TO_MS else \
+        QUIET_CANCELLED if raw > 0 and cancelled == raw and time.monotonic() - at < CANCEL_KEEP else QUIET_NO
+      self._cancelled = (0, 0.)
+    self._flash_limit = limit
+    if limit > 0 or self.state == SpeedLimitAssistState.active:
+      self._first_limit = False
+    if limit == 0:
+      self.flash_quiet = QUIET_NO
+    elif self.flash_quiet in (QUIET_NO, QUIET_OFF):
+      self.flash_quiet = QUIET_NO if self.dash_flash else QUIET_OFF
+    asked = self.ask[1] if limit > 0 and self.flash_quiet == QUIET_NO else 0
+    self.flash_target = self.now_confirm.armed_target if self.now_confirm.armed else asked
 
   def update_state_machine_non_pcm_long(self):
     self.long_engaged_timer = max(0, self.long_engaged_timer - 1)
@@ -680,6 +725,7 @@ class SpeedLimitAssist:
     self.now_offer = self.now_confirm.offer(self.v_cruise_cluster_conv) if offer_ok else (0, 0, 0)
     self._now_offer_arm = self.now_confirm.arm_seq if self.now_offer[0] and self.now_confirm.armed else None
     self._ask_prev, self.ask = self.ask, self._asked()  # FORK(SPEED-LIMIT): limit-1227
+    self._update_flash()
 
     # Update change tracking variables
     # FORK(SPEED-LIMIT): after the state machine and events, so a change is visible for exactly one frame.

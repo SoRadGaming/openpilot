@@ -421,10 +421,11 @@ class NowConfirm:
 
 
 class NowFlashHold:
-  """FORK(SPEED-LIMIT): sla-flash, for controlsd (controlsd_ext.py): longitudinalPlanSP's armedSpeed (m/s, 0 = none)
-  as CarControlSP.speedLimitNowFlash, the last non-zero value held NOW_FLASH_HOLD_FRAMES cycles after it drops.
+  """FORK(SPEED-LIMIT): sla-flash, for controlsd (controlsd_ext.py): longitudinalPlanSP's flashSpeed (m/s, 0 = none;
+  armedSpeed before limit-1227) as CarControlSP.speedLimitNowFlash, the last non-zero value held NOW_FLASH_HOLD_FRAMES
+  cycles after it drops.
 
-  WHY. At the take controlsd can see the plan with armedSpeed 0 a cycle before card's carState carries the new set
+  WHY. At the take controlsd can see the plan with flashSpeed 0 a cycle before card's carState carries the new set
   speed (the plan arrived between card's poll and controlsd's in the same 10 ms). For that cycle hudControl.setSpeed is
   still the OLD set speed and the flash 0: an ACC_HUD send landing on it (1-3 % of takes) would show the old number for
   100 ms between the flash and the new one - the double change the owner did not want, on the cluster. Held 2 cycles,
@@ -434,9 +435,9 @@ class NowFlashHold:
     self.value = 0.0
     self._left = 0
 
-  def update(self, armed_speed: float) -> float:
-    if armed_speed > 0:
-      self.value, self._left = float(armed_speed), NOW_FLASH_HOLD_FRAMES
+  def update(self, flash_speed: float) -> float:
+    if flash_speed > 0:
+      self.value, self._left = float(flash_speed), NOW_FLASH_HOLD_FRAMES
     elif self._left > 0:
       self._left -= 1
     else:

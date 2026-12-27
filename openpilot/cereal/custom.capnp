@@ -296,7 +296,7 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       nowTarget @7 :UInt16;    # the set speed it gives (display units): the card's 'press - to set N'
       armedLimit @8 :UInt16;   # the armed limit (display units), 0 none
       armedTarget @9 :UInt16;  # ... and the set speed it gives (display units)
-      armedSpeed @10 :Float32; # ... in m/s (armedTarget in display units), 0 none: what the cluster flashes
+      armedSpeed @10 :Float32; # ... in m/s (armedTarget in display units), 0 none (the cluster flashes flashSpeed)
       armSeq @11 :UInt16;      # arms so far this drive (wraps): counts an arm shorter than a qlog sample
       armEnd @12 :UInt8;       # how the last arm ended (now_confirm.END_*): 0 none, 1 taken, 2 lapsed, 3 otherKey,
                                # 4 walkedPast, 5 off, 6 cardOff, 7 otherLimit, 8 selfRaised, 9 capped. Persists.
@@ -305,6 +305,11 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       # alike: one press of askKey takes askTarget. The number is the one that press really sets, offset included.
       askKey @13 :Int8;        # the key asked for: +1 '+', -1 '-', 0 nothing is asked (also while a press is held)
       askTarget @14 :UInt16;   # the set speed that key gives (display units), 0 none
+
+      # FORK(SPEED-LIMIT): limit-1227 - the dash: a steady number is the set speed, a flashing one is not set yet
+      flashSpeed @15 :Float32; # the number the cluster flashes, m/s: the held press's, or the question's; 0 steady
+      flashQuiet @16 :UInt8;   # why an open question does not flash (speed_limit_assist.QUIET_*): 0 it does, or no
+                               # question, 1 first limit since cruise on, 2 far above it, 3 just cancelled, 4 switched off
     }
 
     enum Source {
@@ -457,8 +462,9 @@ struct CarControlSP @0xa5cd762cd951a455 {
   intelligentCruiseButtonManagement @4 :IntelligentCruiseButtonManagement;
   lateralControl @5 :LateralControl;
   # FORK(SPEED-LIMIT): sla-flash - the set speed the cluster flashes (openpilot's own ACC_HUD CRUISE_SPEED, 4 sends
-  # it, 2 blank) while Speed Limit Assist holds a press made at 'now', m/s; 0 = no flash. controlsd_ext.py from
-  # longitudinalPlanSP.speedLimit.assist.armedSpeed, held 2 cycles (now_confirm.NowFlashHold). Flat on purpose: it
+  # it, 2 blank) while Speed Limit Assist holds a press made at 'now' and (limit-1227) while it asks for a new limit,
+  # m/s; 0 = no flash. controlsd_ext.py from longitudinalPlanSP.speedLimit.assist.flashSpeed (armedSpeed before
+  # limit-1227), held 2 cycles (now_confirm.NowFlashHold). Flat on purpose: it
   # crosses convert_carControlSP by the top-level splat.
   speedLimitNowFlash @6 :Float32;
 
