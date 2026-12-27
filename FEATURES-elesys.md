@@ -489,12 +489,25 @@ What the comma 4 shows on the road since openpilot 1.0, and what is ours:
   openpilot is braking for it.** It looks the same in chill mode, with only lane centering on, or while you press the gas -
   then openpilot will not stop there by itself. Disengaged it is only dimmer. It first appears when the stop is 8 to 50 m
   ahead, and not when a car ahead is what you are stopping for. There is no distance number and no stopwatch any more.
-- **Top right is the confidence ball**, and above it an arrow with a speed when the car slows down for a curve.
+- **The middle of the black panel is for a new speed limit and for curves.** It is empty most of the time. See the next list.
+- **Top right is the confidence ball**, as in stock openpilot.
 - **An orange steering wheel means take control.** At a standstill it is the only thing you see, so the road stays clear. If
   the turn is too tight for the steering, a small orange banner says so as well.
-- **A speed limit that is coming, or that wants your press**, is a card at the top left.
 
-The curve, the small take-control warnings, the speed limit card and the car and distance bars each have their own switch in
+A new speed limit, in the order you see it. Example: you are set to 80 and a 60 zone is coming.
+
+1. **60, a small arrow with the distance, and a red line that runs out.** Nothing to do. For a higher limit the arrow points
+   up and the line is white.
+2. **The last 50 m: 60 in a white box, 'press' and a green - key, and 'still 80' above it.** You may press now, or wait.
+   80 is what you are really set to.
+3. **You pressed early:** 60 flashes, with a green tick and 'at sign'. It is booked, not set. At the sign it becomes 60.
+4. **You did not press, and the 60 zone has begun:** the box is there and the number flashes. One press of - takes it.
+5. **The panel is empty again.** If you pressed, MAX shows 60 for a moment. If you did not, nothing was changed.
+
+A flashing number is never the speed you are set to. **A curve** is an arrow left or right with the speed openpilot is slowing
+to. A question about a limit comes before a curve; a limit still on its way waits for it. Nothing of this covers the road.
+
+The curve, the small take-control warnings, the coming speed limit and the car and distance bars each have their own switch in
 the sunnylink app, under Visuals → HUD. These switches work straight away; they do not wait for the next ignition.
 
 ---

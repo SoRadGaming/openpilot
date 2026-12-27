@@ -451,17 +451,18 @@ screen marks a school zone now. What this feature still puts on screen is the **
 
 | on screen | from | setting (sunnylink Visuals → HUD) |
 |---|---|---|
-| Top left, in the stock MAX number's place: the coming limit as a card in the Limit Change Style (`HudLimitStyle`: the split card, the MAX held now small beside it and a red bar along its top filling as it comes; or stock-plus, a see-through card with a bar that drains), a down (lower) or up (higher) chevron, and 'in 300 m' ('now' close in, and while held) | `liveMapDataSP.speedLimitAhead*`: what mapd published - only while matched (state 2), so **never while dead reckoning**; and, whatever mapd says, nothing in `nswZone.state` 4 or 7 - and only while the limit in force is the resolver's, source map. Within 15 s of travel or 500 m. The 1 Hz distance is run down by `vEgo` between messages (for at most 1 s) and only counts down (a jump back up beyond a second's run-down + 10 m is taken). When the look-ahead ends at the change (within 2 s of travel or under 50 m) it is held, 'now', until the resolver's limit becomes it, 3 s at most; lost further out it stays a running distance for 2 s at most, never 'now' | Approaching Limit (`HudApproachingLimit`) |
+| In the black panel left of the road (2026-12-27, `hud_bar.py`; before, a card top left): the coming limit's number, a small arrow down (lower) or up (higher) with the distance ('now' close in, and while held), and a line that runs out, red for lower, white for higher | `liveMapDataSP.speedLimitAhead*`: what mapd published - only while matched (state 2), so **never while dead reckoning**; and, whatever mapd says, nothing in `nswZone.state` 4 or 7 - and only while the limit in force is the resolver's, source map. Within 15 s of travel or 500 m. The 1 Hz distance is run down by `vEgo` between messages (for at most 1 s) and only counts down (a jump back up beyond a second's run-down + 10 m is taken). When the look-ahead ends at the change (within 2 s of travel or under 50 m) it is held, 'now', until the resolver's limit becomes it, 3 s at most; lost further out it stays a running distance for 2 s at most, never 'now' | Approaching Limit (`HudApproachingLimit`) |
 
-It hands over in the same place to the speed-limit confirm box or the stock MAX number. School and Variable zones
+In the same place the question about it follows - a box with the number and the key to press, from the last 50 m on - and once
+it is taken the stock MAX number shows the new set speed. School and Variable zones
 ahead are not marked (phase 2: the matcher knows the zone type ahead, `ahead_kind` / `ahead_zone_type`, but
 `liveMapDataSP` has no field for it).
 
 ## Speed and red-light cameras (map data)
 
 push13 (2026-10-24, area **NSW-CAMERAS** in [README.md](README.md), markers `FORK(NSW-CAMERAS)`). The comma 4 shows a
-small camera, how far it is and **'camera (map)'** ('red-light cam (map)', 'school cam (map)') top left, right of the
-card in MAX's place, from about 400 m before a fixed speed, red-light(-speed) or school-zone camera on the road ahead,
+small camera, how far it is and **'camera (map)'** ('red-light cam (map)', 'school cam (map)') at the top, right of
+MAX's place, from about 400 m before a fixed speed, red-light(-speed) or school-zone camera on the road ahead,
 in the car's direction. **Display only:** nothing reads it to change the speed, and it makes no sound.
 
 **Legal.** NSW bans devices that detect or interfere with speed-measuring equipment (radar / laser detectors and
@@ -507,8 +508,8 @@ layer, OSM date, reason; logged, every message in the qlog). It works in modes 1
 **On the screen.** `HudCameraAlerts` (sunnylink Visuals > HUD > "Camera Alerts", on by default): `hud_model.CameraState`
 reads `customReserved12` while it is this drive's and still arriving, runs the distance down by vEgo between messages
 (one period at most) and shows nothing 2.5 s after the last one; `HudRendererSP._draw_camera` draws the badge at x 300,
-y 12 (right of the card, or under a wider one), and not at all while an alert other than the compact confirm has the
-screen. The maps page's attribution line credits OpenStreetMap.
+y 12 (always the same place, right of where MAX shows; under navigation at the picture's right edge, and not while MAX is up),
+and not at all while an alert that draws over the road is up. The maps page's attribution line credits OpenStreetMap.
 
 **No chime.** The owner asked for an optional chime (default off). Sounds on this device come only from a selfdrived
 alert, which needs a new `OnroadEventSP.EventName` ordinal in `custom.capnp`; push13 was limited to the reserved struct,

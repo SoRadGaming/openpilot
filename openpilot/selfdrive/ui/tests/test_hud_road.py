@@ -16,8 +16,8 @@ wide camera. test_hud_render.py's own scenes have no calibration, so upstream dr
     not blink it. What it does not say, as upstream: whether openpilot brakes for it;
   * with every HUD setting off (and Car and Distance Bars on) the frame is the stock drawing's, pixel for pixel;
   * as installed, the HUD changes nothing of the road: every pixel that differs lies in the HUD's own places and the dots;
-  * neither the bars nor the path run under a part of the HUD on any frame, but for the card in MAX's place (known, below),
-    and no radar dot is drawn where the HUD is.
+  * neither the bars nor the path run under a part of the HUD on any frame - only upstream's own MAX number, for its 2.5 s,
+    reaches down to where a bar can be - and no radar dot is drawn where the HUD is.
 
 Set HUD_RENDER_OUT=<dir> to keep the PNGs.
 """
@@ -105,8 +105,8 @@ def meets(a, b):
 
 def road_render(name, params, wide=False, stock=False, without=None, watch=None):
   """render(), with the road. without: a drawing method of the model renderer that does nothing. watch: a dict filled frame
-  by frame - 'over' the HUD's places a bar runs into, 'card' the same for the card in MAX's place (MAX itself is upstream's),
-  'dots' the dots drawn where the HUD already was."""
+  by frame - 'over' the HUD's places a bar runs into (upstream's MAX number apart), 'dots' the dots drawn where the HUD
+  already was."""
   keep = []
 
   def setup(view):
@@ -119,21 +119,26 @@ def road_render(name, params, wide=False, stock=False, without=None, watch=None)
       setattr(m, without, lambda *a, **k: None)
     if watch is None:
       return
-    watch.update(over=[], card=[], dots=[], frames=0)
-    real, before = view.render, [[]]
+    watch.update(over=[], dots=[], frames=0)
+    real, before, max_place = view.render, [[]], []
+    occupy = view._hud_renderer._occupy_max
+
+    def occupy_max(r):
+      n = len(hud_draw.occupied._now)
+      occupy(r)
+      max_place[:] = [[round(v, 1) for v in p] for p in hud_draw.occupied._now[n:]]
+    view._hud_renderer._occupy_max = occupy_max
 
     def render_and_look(r):
       drawn.clear()
+      max_place.clear()
       real(r)
       places = [[round(v, 1) for v in p] for p in hud_draw.occupied._now]
-      card = calls["approach"] + calls["box"] + calls["done"] > 0
       for bar in (*m._lead_bars, m._stop_point):
         if bar.fade_filter.x > 0.02 and len(bar.bar):
           p = bar.bar + m._draw_offset()
           b = [round(float(v), 1) for v in (*p.min(axis=0), *p.max(axis=0))]
-          for q in places:
-            if meets(b, q) and (card or q not in max_place):
-              watch["card" if q in max_place else "over"].append([b, q])
+          watch["over"] += [[b, q] for q in places if meets(b, q) and q not in max_place]
       for x, y, r in drawn:
         watch["dots"] += [[x, y, q] for q in before[0] if q in places and radar_dots.touches(x, y, r, [q])]
       before[0] = places
@@ -165,7 +170,7 @@ def across(m, offset=0.0):
 
 
 V60 = dict(v=60 / KPH, limit=60, set_kph=60)
-CURVE = dict(curve_kph=37, confident=True)
+CURVE = dict(kph=37, confident=True)
 roads = {   # name: (scene, road, wide camera, status)
   "cruise": (V60, dict(v0=16.0), False, "ENGAGED"),
   "lead": (V60, dict(lead_d=30.0, v0=16.0), False, "ENGAGED"),
@@ -176,15 +181,15 @@ roads = {   # name: (scene, road, wide camera, status)
   "stop_left": (dict(v=30 / KPH, limit=50), dict(stop_m=25.0, bend=-0.0032), False, "ENGAGED"),
   "stop_left_no_lines": (dict(v=30 / KPH, limit=50), dict(stop_m=25.0, bend=-0.0032, lines=0.2), False, "ENGAGED"),
   "stop_right_wide": (dict(v=4.0, limit=50), dict(stop_m=15.0, bend=0.008), True, "ENGAGED"),
-  "stop_curve": (dict(v=45 / KPH, limit=60, rail=CURVE), dict(stop_m=40.0, v0=12.0), False, "ENGAGED"),
+  "stop_curve": (dict(v=45 / KPH, limit=60, curve=CURVE), dict(stop_m=40.0, v0=12.0), False, "ENGAGED"),
   "close_follow": (dict(V60, cf=(True, True)), dict(lead_d=12.0, v0=16.0), False, "ENGAGED"),
   "stopped": (dict(limit=40, v=0.0, standstill=True, alert=STOPPED), dict(lead_d=6.0), True, "ENGAGED"),
-  "steer_limit": (dict(limit=50, v=40 / KPH, alert=SATURATED, rail=dict(CURVE, curve_kph=32)), dict(lead_d=20.0), False, "ENGAGED"),
+  "steer_limit": (dict(limit=50, v=40 / KPH, alert=SATURATED, curve=dict(CURVE, kph=32)), dict(lead_d=20.0), False, "ENGAGED"),
   "disengage": (dict(V60, alert=DISENGAGE), dict(lead_d=30.0, v0=16.0), False, "ENGAGED"),
   "disengaged": (dict(V60, enabled=False), dict(lead_d=30.0, v0=16.0), False, "DISENGAGED"),
   "approach": (dict(ahead=100, ahead_dist=300.0), dict(lead_d=30.0, v0=28.0), False, "ENGAGED"),
   "approach_far_lead": (dict(ahead=100, ahead_dist=300.0), dict(lead_d=80.0, v0=28.0), False, "ENGAGED"),
-  "confirm": (dict(limit=50, v=27 / KPH, alert=CONFIRM, assist="preActive", set_kph=105), dict(stop_m=20.0), False, "ENGAGED"),
+  "confirm": (dict(limit=50, v=27 / KPH, alert=CONFIRM, assist="preActive", set_kph=105, ask=(-1, 50)), dict(stop_m=20.0), False, "ENGAGED"),
   "critical": (dict(V60, alert=CRITICAL), dict(lead_d=30.0, v0=16.0), False, "ENGAGED"),
 }
 out = {}
@@ -194,7 +199,7 @@ for name, (kw, rd, wide, status) in roads.items():
   ui_state.status = UIStatus[status]
   watch = {}
   on, m = road_render(f"road_{name}_on", ON_DOTS, wide, watch=watch)
-  on_places, on_dots = list(last["places"]), list(drawn)
+  on_places, on_dots, on_kind = list(last["places"]), list(drawn), last["kind"]
   boxes = on_places + [[x - r, y - r, x + r, y + r] for x, y, r in on_dots]
   off, _ = road_render(f"road_{name}_off", OFF, wide)
   stock, sm_ = road_render(f"road_{name}_stock", ON, wide, stock=True)
@@ -204,7 +209,7 @@ for name, (kw, rd, wide, status) in roads.items():
     "stock_lead": bar_box(sm_, sm_._lead_bars[0]), "stock_stop": bar_box(sm_, sm_._stop_point),
     "places": on_places, "dots": [round(v, 1) for d in on_dots for v in d[:2]], "laid_out": len(m.radar_dots.dots),
     "stop_strength": round(m._stop_point.fade_filter.x, 2), "across": across(m) if len(m._stop_point.bar) else None,
-    "over": watch["over"][:3], "card": watch["card"][:1] + watch["card"][-1:], "dots_under": watch["dots"][:3], "frames": watch["frames"]}
+    "over": watch["over"][:3], "kind": on_kind, "dots_under": watch["dots"][:3], "frames": watch["frames"]}
   if name in ("lead", "lead_wide", "close_follow", "disengaged") or name.startswith("stop_") or name == "stop":
     # what is drawn, by the same frame with that drawing left out
     no_bar = road_render(f"road_{name}_no_bar", ON_DOTS, wide, without="_draw_lead_indicator")[0]
@@ -398,17 +403,18 @@ class TestHudOnTheRoad(OpenpilotTestCase):
         assert s["path_under"] == 0, f"{name}: {s['path_under']} pixels of the path in {s['places']}"
     assert self.r["overlaps"] == {}, self.r["overlaps"]
 
-  def test_only_the_card_reaches_a_bar(self):
-    # known: MAX's place reaches down to the horizon, so the coming limit's card touches the bar of a car 80 m ahead, and
-    # the confirm's card lies over the end of a bar 20 m ahead (as upstream's own MAX number does). Drawn over it, never
-    # under. The card is to leave this place (the limit moves into the black panel): then this set is empty
-    assert {name for name, s in self.scenes.items() if s["card"]} == {"approach_far_lead", "confirm"}, \
-      {name: s["card"] for name, s in self.scenes.items() if s["card"]}
+  def test_the_limit_and_the_curve_leave_the_road_alone(self):
+    # until 2026-12-27 the coming limit's card touched the bar of a car 80 m ahead, and the confirm's card lay over the end of
+    # a bar 20 m ahead. They are in the side panel now (test_hud_bar.py): in these scenes nothing of them is over the road
+    for name, kind in (("approach", "ahead"), ("approach_far_lead", "ahead"), ("confirm", "ask"), ("stop_curve", "curve"),
+                       ("steer_limit", "curve"), ("cruise", None)):
+      assert self.scenes[name]["kind"] == kind, f"{name}: {self.scenes[name]['kind']}"
+    for name in ("approach", "approach_far_lead", "confirm"):
+      s = self.scenes[name]
+      assert len(s["places"]) == 1 and s["places"][0][0] > 464, f"{name}: only the ball {s['places']}"
 
   def test_no_radar_dot_where_the_hud_is(self):
     for name, s in self.scenes.items():
       assert s["dots_under"] == [], f"{name}: {s['dots_under']}"
     for name in ("lead", "stop", "close_follow"):
       assert self.scenes[name]["dots"] and self.scenes[name]["laid_out"] >= 4, f"{name}: the dots are drawn {self.scenes[name]}"
-    s = self.scenes["confirm"]
-    assert 2 * s["laid_out"] > len(s["dots"]) > 0, f"those under the card are left out, the others not: {s}"

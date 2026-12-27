@@ -2249,9 +2249,7 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   frame byte-identical, other Hondas byte-identical, every flashed frame allowed by the safety tx hook and a byte-3
   change never altering its verdict, and - review 2 - a take landing in the flash's dark phase is solid N on that very
   send). The flash shows the destination, as stock does; the car still holds the old set speed until the sign, which
-  the comma card says ('sets 100 at sign') and the split card's MAX half shows. The stock-plus card puts the coming
-  limit in the MAX number's place, so in that style the held set speed is on neither display while armed (only the
-  speedometer shows what the car holds); the owner drives the split card.
+  the comma says in its black side panel: 'still 110' above the flashing 100, 'at sign' with a green tick under it.
 
 ### 11.4 sunnylink
 

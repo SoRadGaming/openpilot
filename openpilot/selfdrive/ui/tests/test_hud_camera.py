@@ -7,10 +7,11 @@ See the LICENSE.md file in the root directory for more details.
 FORK(NSW-CAMERAS): the comma 4's 'camera (map)' (HudCameraAlerts): what decides it (hud_model.CameraState, on mapd's
 customReserved12 - this drive's, still arriving, a camera ahead, its distance run down by vEgo between the 1 Hz
 messages) and how it is drawn, on the real AugmentedRoadView in a headless raylib window (the harness of
-test_hud_render.py): right of the card in MAX's place, or under a card too wide to leave room beside it, always short of
-the rail and the ball, touching nothing else the HUD draws on any frame; never under an alert that has the screen, nothing
-with its setting off - then the frame is pixel-identical to one with no camera at all. Set HUD_RENDER_OUT=<dir> to keep
-the PNGs. (The camera view is x 72..536, as in test_hud_render.py.)
+test_hud_render.py): at the top, right of the MAX number's place and always there - a new limit or a curve in the side panel
+moves nothing - and under navigation, where the picture is too narrow for both, against its right edge, after the MAX
+number; always short of the ball, touching nothing else the HUD draws on any frame; never under an alert that has the
+screen or a banner, nothing with its setting off - then the frame is pixel-identical to one with no camera at all. Set
+HUD_RENDER_OUT=<dir> to keep the PNGs. (The camera view is x 72..536, as in test_hud_render.py.)
 """
 import json
 import os
@@ -145,7 +146,7 @@ def run_cam(name, params, phases):
   save(arr, name)
   hr = view._hud_renderer
   res[name] = {"rect": [round(x, 1) for x in hr.camera_rect] if hr.camera_rect else None,
-               "approach_rect": calls.get("approach_rect"), "box_rect": calls.get("box_rect"),
+               "kind": seen(view)["kind"], "max": seen(view)["max"],
                "white": count(arr, (X0 + 226, 0, STRIP, 150), "white")}
   view.close()
   return arr
@@ -159,15 +160,18 @@ OFF_CAM = {**ON, HS.PARAM_CAMERA: False}
 
 plain = run_cam("cam_ref_no_camera", ON, [(CRUISE, None, 60), (CRUISE, None, 30)])
 on = run_cam("cam_on", ON, [(CRUISE, None, 60), (CRUISE, dict(kind=1, dist=300.0), 30)])
-red = run_cam("cam_red_beside_card", ON, [(CRUISE, None, 60), (COMING, dict(kind=2, dist=260.0), 30)])
-school = run_cam("cam_school_stock_plus", D1, [(CRUISE, None, 60), (COMING, dict(kind=3, dist=150.0), 30)])
-COMING_WIDE = dict(v=110 / KPH, limit=110, ahead=100, ahead_dist=300.0, set_kph=110)
-wide = run_cam("cam_under_wide_card", ON, [(dict(v=110 / KPH), None, 60), (COMING_WIDE, dict(kind=2, dist=390.0), 25)])
-rail = run_cam("cam_beside_rail", ON, [(CRUISE, None, 60), (dict(CRUISE, rail=dict(curve_kph=40, confident=True)),
-                                                            dict(kind=2, dist=300.0), 30)])
-conf = run_cam("cam_beside_confirm", ON, [(CRUISE, None, 60), (dict(v=V60, limit=40, set_kph=60, alert=CONFIRM), dict(kind=1, dist=250.0), 30)])
-conf_wide = run_cam("cam_no_room_beside_confirm", ON, [(CRUISE, None, 60), (dict(v=V60, limit=100, offset=10, set_kph=130, alert=CONFIRM),
-                                                                       dict(kind=1, dist=250.0), 30)])
+for name, kw, cam in (("cam_beside_limit", COMING, dict(kind=2, dist=260.0)),
+                      ("cam_beside_question", dict(CRUISE, limit=50, ask=(-1, 50), flash=50, alert=CONFIRM), dict(kind=3, dist=150.0)),
+                      ("cam_beside_curve", dict(CRUISE, curve=dict(kph=40, confident=True)), dict(kind=2, dist=300.0)),
+                      ("cam_after_set_speed_changed", dict(CRUISE, alert=CHANGED), dict(kind=1, dist=300.0)),
+                      ("cam_under_banner", dict(CRUISE, alert=DISENGAGE), dict(kind=1, dist=250.0))):
+  run_cam(name, ON, [(CRUISE, None, 60), (kw, cam, 30)])
+run_cam("cam_beside_max", ON, [(dict(CRUISE, set_kph=100), dict(kind=2, dist=390.0), 25)])   # MAX shows, three digits
+ui_state.navigation_enabled = ui_state.nav_destination_set = True
+run_cam("cam_nav_after_max", ON, [(CRUISE, dict(kind=2, dist=390.0), 25)])
+for kind in (1, 2, 3):
+  run_cam(f"cam_nav_{kind}", ON, [(CRUISE, None, 60), (dict(COMING, ask=(-1, 40)), dict(kind=kind, dist=300.0), 30)])
+ui_state.navigation_enabled = ui_state.nav_destination_set = False
 stop = run_cam("cam_stopped", ON, [(STOP, dict(kind=2, dist=22.0), 60)])
 off = run_cam("cam_setting_off", OFF_CAM, [(CRUISE, None, 60), (CRUISE, dict(kind=1, dist=300.0), 30)])
 crit_ref = run_cam("cam_ref_critical", ON, [(CRUISE, None, 60), (dict(CRUISE, alert=CRITICAL), None, 30)])
@@ -216,28 +220,29 @@ class TestCameraRender(OpenpilotTestCase):
     x0, y0, x1, y1 = self.r["on_diff_box"]
     assert x0 >= 300 and y0 >= 12 and x1 <= rect[2] + 1 and y1 <= rect[3] + 1, "nothing else on the screen changes"
 
-  def test_beside_the_card_or_under_a_wide_one(self):
-    for name, key, where in (("cam_red_beside_card", "approach_rect", "beside"), ("cam_beside_confirm", "box_rect", "beside"),
-                             ("cam_under_wide_card", "approach_rect", "under")):
-      rect, card = self.r[name]["rect"], self.r[name][key]
-      assert rect is not None and card is not None, f"{name}: {self.r[name]}"
-      if where == "beside":
-        assert rect[0] >= card[2] + 10 and rect[1] == 12.0, f"{name}: the camera {rect} right of the card {card}"
-      else:
-        assert rect[1] >= card[3] + 8 and rect[3] <= 196, f"{name}: the camera {rect} under the card {card}, over the arc"
-    # stock-plus's card with a school camera: where there is room, or nowhere - never over the card or the ball's strip
-    r = self.r["cam_school_stock_plus"]
-    assert r["rect"] is None or r["rect"][0] >= r["approach_rect"][2] + 10 or r["rect"][1] >= r["approach_rect"][3] + 8, r
-    # a three-digit confirm with its key row leaves no room beside or under it: the camera waits
-    r = self.r["cam_no_room_beside_confirm"]
-    assert r["rect"] is None and r["box_rect"] is not None, r
+  def test_the_side_panel_moves_nothing(self):
+    for name, kind in (("cam_beside_limit", "ahead"), ("cam_beside_question", "ask"), ("cam_beside_curve", "curve"),
+                       ("cam_after_set_speed_changed", None), ("cam_beside_max", None)):
+      r = self.r[name]
+      assert r["kind"] == kind and r["rect"][:2] == [300.0, 12.0], f"{name}: where it always is {r}"
+    assert self.r["cam_beside_max"]["max"], "also beside the MAX number"
 
   def test_never_over_anything_else(self):
     assert self.r["overlaps"] == {}, self.r["overlaps"]
     for name, r in self.r.items():
       if isinstance(r, dict) and r.get("rect"):
-        assert r["rect"][2] < 470, f"{name}: short of the rail's item and the ball: {r}"
-    assert self.r["cam_beside_rail"]["rect"][:2] == [300.0, 12.0], self.r["cam_beside_rail"]
+        assert r["rect"][2] < 470, f"{name}: short of the ball: {r}"
+    assert self.r["cam_under_banner"]["rect"] is None, "a banner has the top"
+
+  def test_under_navigation(self):
+    # the picture is 275 px wide there and has no ball: against its right edge, after the MAX number, beside the panel's
+    # column (hud_bar.py)
+    r = self.r["cam_nav_after_max"]
+    assert r["max"] and r["rect"] is None, r
+    for kind in (1, 2, 3):
+      r = self.r[f"cam_nav_{kind}"]
+      x0, y0, x1, _ = r["rect"]
+      assert r["kind"] == "ask" and abs(x1 - (536 - 261 - 8)) < 0.2 and y0 == 12.0 and x0 > 92, r
 
   def test_the_same_place_at_a_standstill(self):
     assert self.r["cam_stopped"]["rect"][:2] == [300.0, 12.0], self.r["cam_stopped"]

@@ -4,16 +4,15 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): what the comma 4 HUD shows, decided from the messages - no drawing here (hud_alerts.py, hud_rail.py and
+FORK(HUD): what the comma 4 HUD shows, decided from the messages - no drawing here (hud_alerts.py, hud_bar.py and
 hud_renderer.py draw it), so every rule is testable without a window.
 
 Round 5 (2026-10-09, the owner's option A) removed the live speed, the speed-limit sign with its school-zone lamps and
-electronic-sign styling, and the next lower limit, with their settings: the car's own dash has the speed, and the coming
-limit is announced top left instead (below). Nothing on the screen marks a school zone now. 2026-12-27: the stop timer and
-the planned stop's distance are gone too (hud_settings.py).
+electronic-sign styling, and the next lower limit, with their settings: the car's own dash has the speed. Nothing on the
+screen marks a school zone now. 2026-12-27: the stop timer and the planned stop's distance are gone too (hud_settings.py),
+and the coming limit, its question and the curve moved from the camera picture into the black side panel (hud_bar.py).
 
-THE COMING LIMIT (HudApproachingLimit, ApproachState; drawn by hud_renderer.py in the stock MAX number's place, as a
-card in the style HudLimitStyle picks - MaxCard below), from:
+THE COMING LIMIT (HudApproachingLimit, ApproachState; drawn by hud_bar.py), from:
   longitudinalPlanSP    the resolver's limit (speedLimitLast while valid or last-valid), source map: a car-sourced limit
                         is never paired with a map look-ahead, as sunnypilot's own sign does. Missing or stale: nothing.
   liveMapDataSP         the next limit (speedLimitAhead*, exactly what mapd published - never nswZone's own look-ahead,
@@ -21,7 +20,7 @@ card in the style HudLimitStyle picks - MaxCard below), from:
                         gave limits that never came). nswZone.state 4 or 7 (dead reckoning, or GPS still lost after it):
                         nothing, whatever else says so. Missing or stale: nothing.
                         It arrives once a second: between messages the distance is run down by the car's own speed (vEgo),
-                        for at most one period, so the pill drains smoothly instead of in ~30 m steps.
+                        for at most one period, so its line runs out smoothly instead of in ~30 m steps.
   carState              vEgo, standstill: never at a standstill.
 A limit LOWER or HIGHER than the one now in force, once it is within 15 s of travel or 500 m (next_window_m). While the
 same change is coming its distance only counts down - unless mapd's figure comes back up by more than one period's
@@ -29,9 +28,9 @@ run-down plus APPROACH_JUMP_M, which is news (the map matched it elsewhere), tak
 When the look-ahead stops giving it, what happens depends on how far away it was (the last distance shown, run down by
 vEgo since):
   REACHED - within APPROACH_NEAR_S of travel, or under sunnypilot's 'Near' (50 m, 100 ft): HELD, drawn 'now', until the
-            resolver's limit becomes it (the hand-over: the confirm prompt or the stock MAX number takes the same place),
-            for at most APPROACH_HOLD_S after the look-ahead ended: on route 10f mapd stopped publishing the 100 at 773.75
-            and MAX 100 came at 774.8, a second with nothing on screen.
+            resolver's limit becomes it (the question at the sign takes over in the same place), for at most
+            APPROACH_HOLD_S after the look-ahead ended: mapd stops giving a limit up to a second before it is in force,
+            and the panel would be empty for that second.
   further out - a 1 Hz message missed, the window shrinking as the car slows: the distance keeps running down, drawn as
             a distance, for at most APPROACH_GAP_S; it becomes held if it reaches the change in that time, and goes if
             not. Never a jump to 'now' (route 10f t 196.7-202.2, braking for a red light with the 70 still 40-65 m off:
@@ -56,8 +55,7 @@ one status AND its one visual:
                         wheel) or the orange wheel alone. The sound is soundd's, from selfdriveState: untouched.
 With the setting off both are upstream's full-screen alerts.
 
-WHAT FEEDS THE RIGHT RAIL (RailState, drawn by hud_rail.py in the confidence ball's strip): the curve, and what a missing
-message does:
+THE CURVE (HudCurve, CurveState; drawn by hud_bar.py), what feeds it and what a missing message does:
   modelV2               the predicted yaw rate, for the curve's direction. Missing: the arrow keeps its last one.
   longitudinalPlanSP    smart cruise control: the curve while vision is entering/turning, or the map is turning, AND it
                         is the target the cruise speed is limited by (longitudinalPlanSource sccVision / sccMap), with
@@ -70,10 +68,10 @@ message does:
                         and in an episode, the curve is its vGoal (the speed its target is heading for), not SCC-V's.
   carState              vEgo; at a standstill nothing is shown.
 Missing or stale (not this drive, or no longer arriving): longitudinalPlanSP or carState - no curve.
-FORK(CLOSE-FOLLOW) release13: the strip's FOOT, not its top, has close follow's mark (CloseFollowCue, HudCloseFollow)
-from customReserved15 - while close follow is live and raising the plan (following closer than without it); gone on the
-frame close follow drops out or openpilot disengages. The curve above never moves for it.
 The curve's figure is held so it can be read: it moves in 5 km/h (5 mph) steps with a margin before it changes.
+FORK(CLOSE-FOLLOW) release13: close follow's mark at the foot of the confidence ball's strip (CloseFollowCue,
+HudCloseFollow; hud_close_follow.py draws it) is from customReserved15 - while close follow is live and raising the plan
+(following closer than without it); gone on the frame close follow drops out or openpilot disengages.
 """
 import math
 from dataclasses import dataclass
@@ -84,7 +82,7 @@ from opendbc.car.structs import car
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings
 # FORK(SPEED-LIMIT): push9 - the coming limit's state machine is shared with the planner, which takes a press during
 # 'now' as the confirm (speed_limit/now_confirm.py): ApproachState below is its ComingLimit fed from the UI's SubMaster,
-# so the card and the planner cannot disagree about 'now'. The geometry and the confirm's target live there too.
+# so the screen and the planner cannot disagree about 'now'. The geometry and the confirm's target live there too.
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import (  # noqa: F401 - re-exported
   APPROACH_GAP_S, APPROACH_HOLD_S, APPROACH_JUMP_M, APPROACH_NEAR_S, CRUISE_MAX_KPH, CRUISE_MIN_KPH, KM_TO_MILE,
   MAP_EXTRAPOLATE_MAX_S, NEAR_FT, NEAR_M, NEXT_MAX_M, NEXT_MAX_S, NSW_NO_LOOKAHEAD, OFFSET_FIXED, OFFSET_PERCENT,
@@ -104,7 +102,7 @@ VisualAlert = car.CarControl.HUDControl.VisualAlert
 # mapd's last look-ahead to the limit in force took 1.05 s on route 10f, and plannerd's 1 s stability hold,
 # speed_limit/change_hold.py, comes on top), APPROACH_NEAR_S (2 s: the change is REACHED once the distance left is
 # within this much travel ...), NEAR_M / NEAR_FT (... or under sunnypilot's 'Near', SpeedLimitRenderer._format_dist:
-# 50 m / 100 ft, which the pill draws 'now'), APPROACH_GAP_S (2 s: the look-ahead lost further out, the distance runs
+# 50 m / 100 ft, which is drawn 'now'), APPROACH_GAP_S (2 s: the look-ahead lost further out, the distance runs
 # down by vEgo this long at most, then it goes), APPROACH_JUMP_M (10 m: mapd's figure coming back up by one period's
 # run-down + this is noise, held; more is news), NSW_NO_LOOKAHEAD and reached().
 
@@ -116,34 +114,18 @@ STEER_LIMIT_EVENT = 'steerSaturated'
 #   "wheel"   the orange wheel alone
 STEER_LIMIT_ALERT = "banner"
 
-# the compact confirm's card outline, from the frame it is first half visible: it flashes solid BOX_BLINKS times,
-# BOX_BLINK_ON_S lit and BOX_BLINK_OFF_S not - 2.8 flashes a second, under the 3 Hz photosensitivity line - then, while
-# the prompt waits, the split card's dashes march clockwise at BOX_MARCH_PX_S and the stock-plus card's outline breathes
-# at BREATH_HZ. The confirm's digits never blink. An ARMED coming limit's number (sla-flash, below) flashes at
-# ARM_FLASH_*, 1.67 Hz, under the 3 Hz line like the box's 2.8 Hz.
-BOX_BLINKS = 2
-BOX_BLINK_ON_S = 0.18
-BOX_BLINK_OFF_S = 0.18
-BOX_MARCH_PX_S = 30.0
-BREATH_HZ = 1.0
-
-# the card's own animations (MaxCard), in seconds
-CARD_ENTER_S = 0.25     # split card: it opens out of its MAX half when a coming limit appears
-CARD_GROW_S = 0.25      # the coming limit's card turns into the confirm's (stock-plus: grows to MAX size; split: footer)
-CARD_DONE_S = 0.3       # the confirm done: the split card's target slides into MAX's place, the stock-plus card
-                        # dissolves round its digits - then the stock MAX number takes over
-NOW_HALO_S = 0.2        # stock-plus: 'now' lights the outline once (the split card's red bar glows BOX_BLINKS times)
-# FORK(SPEED-LIMIT): sla-flash - a press at 'now' arms the coming limit and moves no set speed; until the limit is in
-# force its number flashes, the rest of the card solid
-ARM_FLASH_ON_S = 0.4    # an ARMED coming limit's number: lit 0.4 s ...
+# FORK(SPEED-LIMIT): sla-flash - a speed that is not set yet flashes, on the dash and in the side panel (hud_bar.py)
+ARM_FLASH_ON_S = 0.4    # lit 0.4 s ...
 ARM_FLASH_OFF_S = 0.2   # ... dim 0.2 s - the Elesys radar's own CRUISE_SPEED flash (4 frames N, 2 blank at 10 Hz),
 #                         1.67 Hz, under the 3 Hz photosensitivity line
-ARM_FLASH_FLOOR = 0.25  # dim, not gone: the card is where the driver reads the number, so it stays legible
+ARM_FLASH_FLOOR = 0.25  # dim, not gone: the screen is where the driver reads the number, so it stays legible
 
 # the compact alerts, by event name (hud_alerts.py draws them), each only under the one event type it has today
 # (COMPACT_TYPES): a new type of a listed name - a '/noEntry' 'openpilot Unavailable', which is normal / LOW / none like
 # these - would otherwise be drawn compact, under these banners' words or as nothing at all.
-CONFIRM_EVENT = 'speedLimitPreActive'   # 'press + (or -) to confirm speed limit': a banner
+# 'press + (or -) to confirm speed limit': nothing over the road either - the side panel's box asks (hud_bar.py). On a car
+# whose own cruise control has the speed it asks for a set speed, not a key, and no box does: a banner
+CONFIRM_EVENT = 'speedLimitPreActive'
 # the set speed was changed: nothing over the road - the stock MAX number shows the new set speed
 COMPACT_QUIET = frozenset({'speedLimitActive', 'speedLimitChanged', 'speedLimitPending'})
 COMPACT_LIMIT = COMPACT_QUIET | {CONFIRM_EVENT}
@@ -187,9 +169,9 @@ def fresh(sm, service: str, started_frame: int) -> bool:
 # ------------------------------------------------------------------------------------------- the coming limit
 # Approach (limit, lower, dist, frac, held) and ComingLimit, the state machine, are now_confirm.py's (imported above).
 def approach_text(dist_text: str, held: bool) -> str:
-  """The pill's words: 'in 300 m' from sunnypilot's own rounding (SpeedLimitRenderer._format_dist), which says 'Near'
-  close in - that, and a held limit, is 'now'."""
-  return "now" if held or not dist_text[:1].isdigit() else f"in {dist_text}"
+  """How far it is: sunnypilot's own rounding (SpeedLimitRenderer._format_dist, '180 m'), which says 'Near' close in -
+  that, and a held limit, is 'now'."""
+  return "now" if held or not dist_text[:1].isdigit() else dist_text
 
 
 def resolver_map_limit(sm, started_frame: int, conv: float) -> int:
@@ -212,9 +194,6 @@ def approach_now(sm, *, started_frame: int, is_metric: bool, limit: int, map_age
                     nsw_state=int(lmd.nswZone.state), v_ego=float(cs.vEgo), map_age_s=map_age_s, is_metric=is_metric)
 
 
-SLA_MODE_ASSIST = 3     # SpeedLimitMode: assist (speed_limit/common.py Mode.assist) - the mode with the confirm
-
-
 def press_words(lower: bool, target: int) -> str:
   """FORK(SPEED-LIMIT): push9's words for the press 'now' takes: 'press - to set 100' ('+' when not lower); '' with no
   target."""
@@ -223,13 +202,12 @@ def press_words(lower: bool, target: int) -> str:
 
 def now_prompt(limit: int, set_speed: int, *, is_metric: bool, offset_type: int = 0, offset_value: float = 0.0,
                pcm_cruise_speed: bool = True) -> str:
-  """FORK(SPEED-LIMIT): push9. The card's words at 'now' while the press would be the confirm (now_confirm.py):
-  'press - to set 100' when the set speed that limit gives is under the set speed, 'press + to set 100' over it; ''
-  when neither (the set speed is already it). The number - and so the key - is the set speed the press gives once the
-  limit is in force: the limit with the user's offset as the resolver adds it, clamped and rounded as the confirm
-  stores it (now_confirm.confirm_target, which the planner's NowConfirm.offer keys by). Pure. sla-flash: the card no
-  longer guesses with this - it shows the planner's own offer (assist.nowKey / nowTarget, press_words), which is
-  exactly when card would take the press; this stays as the reference the offer is tested against."""
+  """FORK(SPEED-LIMIT): push9. The press 'now' takes, in words: 'press - to set 100' when the set speed that limit gives
+  is under the set speed, 'press + to set 100' over it; '' when neither (the set speed is already it). The number - and
+  so the key - is the set speed the press gives once the limit is in force: the limit with the user's offset as the
+  resolver adds it, clamped and rounded as the confirm stores it (now_confirm.confirm_target). Pure. Not drawn: the
+  screen shows what the planner says it asks for (assist.askKey, hud_bar.py); this is the reference its offer is tested
+  against (test_speed_limit_now_confirm.py)."""
   if limit <= 0 or set_speed <= 0:
     return ""
   target = confirm_target(limit, is_metric=is_metric, offset_type=offset_type, offset_value=offset_value,
@@ -240,21 +218,28 @@ def now_prompt(limit: int, set_speed: int, *, is_metric: bool, offset_type: int 
 
 
 def arm_flash(t: float) -> float:
-  """FORK(SPEED-LIMIT): sla-flash. The armed coming limit's digit strength t seconds into the arm: 1 for ARM_FLASH_ON_S,
-  then ARM_FLASH_FLOOR for ARM_FLASH_OFF_S, repeating - lit first, the cluster's own rhythm. (A microsecond added so a
-  frame clock that sums 0.05 s steps - 1.2 s as 1.1999999 - lands in the phase it means.)"""
+  """FORK(SPEED-LIMIT): sla-flash. A flashing number's strength t seconds into its flash: 1 for ARM_FLASH_ON_S, then
+  ARM_FLASH_FLOOR for ARM_FLASH_OFF_S, repeating - lit first, the cluster's own rhythm. (A microsecond added so a frame
+  clock that sums 0.05 s steps - 1.2 s as 1.1999999 - lands in the phase it means.)"""
   return 1.0 if (max(0.0, t) + 1e-6) % (ARM_FLASH_ON_S + ARM_FLASH_OFF_S) < ARM_FLASH_ON_S else ARM_FLASH_FLOOR
 
 
-def armed_text(target: int) -> str:
-  """FORK(SPEED-LIMIT): sla-flash. The card's words while a press at 'now' is held: the set speed it becomes, and when."""
-  return f"sets {target} at sign"
+def plan_assist(sm, started_frame: int):
+  """FORK(SPEED-LIMIT): longitudinalPlanSP's Speed Limit Assist while the plan is this drive's and still arriving, else
+  None."""
+  return sm['longitudinalPlanSP'].speedLimit.assist if fresh(sm, 'longitudinalPlanSP', started_frame) else None
+
+
+def flash_speed(assist) -> float:
+  """FORK(SPEED-LIMIT): the speed the dash flashes, m/s, 0: it is steady (assist.flashSpeed). Where the message does not
+  have that field yet, the press held at 'now' - all the dash flashes then."""
+  return 0.0 if assist is None else float(getattr(assist, 'flashSpeed', assist.armedSpeed))
 
 
 class ApproachState:
   """The coming limit, frame by frame, with its run-down and hold: now_confirm.ComingLimit - the planner's 'now' is the
-  same machine - fed from the UI's SubMaster, behind the card's settings. One per HUD renderer; update() is idempotent
-  within a frame (the same now), as the face asks before the HUD draws."""
+  same machine - fed from the UI's SubMaster, behind its settings. One per HUD; update() is idempotent within a frame
+  (the same now)."""
   def __init__(self):
     self.core = ComingLimit()
 
@@ -280,7 +265,7 @@ class ApproachState:
                             is_metric=is_metric)
 
 
-# FORK(NSW-CAMERAS): the camera ahead, right of the card in MAX's place (hud_renderer._draw_camera; HudCameraAlerts)
+# FORK(NSW-CAMERAS): the camera ahead, right of the MAX number's place (hud_renderer._draw_camera; HudCameraAlerts)
 CAMERA_SERVICE = 'customReserved12'   # mapd's camera ahead (sunnypilot/mapd/live_map_data/nsw_map_data.py), 1 Hz
 CAMERA_STATES = (2, 3)                # a camera ahead: found this tick, or held by mapd through a short gap
 CAMERA_EXTRAPOLATE_S = 1.0            # between messages the distance is run down by vEgo, for at most one period ...
@@ -333,75 +318,6 @@ class CameraState:
     return CameraAhead(kind, dist, CAMERA_LABELS[kind])
 
 
-def box_outline(t: float) -> tuple[bool, float]:
-  """(lit, phase) of the compact confirm's card outline t seconds after it was first half visible: lit = the outline is
-  one solid line (a flash), else - the split card's dashes - drawn phase px along the outline (clockwise): 0 through the
-  flashes, then marching at BOX_MARCH_PX_S. (The stock-plus card breathes instead: box_breath.)"""
-  period = BOX_BLINK_ON_S + BOX_BLINK_OFF_S
-  flashes = BOX_BLINKS * period
-  t = max(0.0, t)
-  if t < flashes:
-    return (t % period) < BOX_BLINK_ON_S - 1e-9, 0.0
-  return False, BOX_MARCH_PX_S * (t - flashes)
-
-
-def box_breath(t: float) -> float:
-  """The stock-plus card's outline, t seconds after the confirm was first half visible: 1 (full) through the flashes,
-  then breathing 1 -> 0 -> 1 at BREATH_HZ while the prompt waits."""
-  flashes = BOX_BLINKS * (BOX_BLINK_ON_S + BOX_BLINK_OFF_S)
-  if t < flashes:
-    return 1.0
-  return 0.5 + 0.5 * math.cos(2 * math.pi * BREATH_HZ * (t - flashes))
-
-
-def ease_out(u: float) -> float:
-  u = min(1.0, max(0.0, u))
-  return 1 - (1 - u) ** 3
-
-
-def ease_in_out(u: float) -> float:
-  u = min(1.0, max(0.0, u))
-  return 4 * u ** 3 if u < 0.5 else 1 - (-2 * u + 2) ** 3 / 2
-
-
-# ------------------------------------------------------------------------------------------- the card in MAX's place
-CARD_APPROACH, CARD_PENDING, CARD_DONE = 0, 1, 2
-
-
-@dataclass(frozen=True)
-class MaxCard:
-  """One frame of what the MAX number's place shows, decided once (HudRendererSP) and drawn by the style's drawer
-  (hud_draw.split_card, D3; hud_draw.stock_plus_card, D1). The two styles draw the same states from the same fields;
-  each ignores the animations it does not have.
-    CARD_APPROACH  a coming limit (HudApproachingLimit): value, lower, text 'in 300 m' / 'now', frac
-    CARD_PENDING   the confirm waiting for the driver: value = the set speed it would set, text 'press - to set 100'
-    CARD_DONE      the confirm done (the set speed is now its target): done 0..1 turns the card into the stock MAX
-                   number - the split card slides its target there, the stock-plus card dissolves round its digits"""
-  kind: int
-  value: int                  # the coming limit, or the set speed the confirm sets (display units)
-  lower: bool | None          # lower (a down chevron, the '-' key), higher (up, '+'); None: no key
-  current: str                # the set speed now, as the stock MAX number shows it ('110'; an en dash with none, or while
-  #                             openpilot is not engaged, when the stock MAX is not drawn at all)
-  text: str = ""              # 'in 300 m', 'now', 'press - to set 100'
-  note: str = ""              # 'limit 50 +5': the limit, when the target is not the limit itself
-  frac: float = 0.0           # approach: what is left of the 15 s / 500 m window, 0..1
-  alpha: float = 1.0
-  color: tuple = (0, 0, 0)    # the confirm alert's color (normal: black)
-  lit: bool = False           # pending: the outline flashing; approach 'now': the glow (split) or halo (stock-plus)
-  phase: float | None = None  # pending, split card: the dashes' march (box_outline)
-  breath: float = 1.0         # pending, stock-plus: the outline's breathing (box_breath)
-  key_alpha: float = 1.0      # the green key's blink, sunnypilot's own arrow's
-  enter: float = 1.0          # approach, split card: the card opening, 0..1
-  grow: float = 1.0           # pending: turning from the coming limit's card into the confirm's, 0..1
-  done: float = 0.0           # CARD_DONE: 0..1, eased
-  max_right: float = math.inf  # the card's right edge stays left of this x (the ball's strip, the road's edge): the
-  #                              stock-plus card squeezes its row to fit (the split card is narrower than any limit)
-  armed: bool = False         # approach (sla-flash): a coming limit whose press at 'now' is held - drawn as at 'now',
-  #                              with text 'sets 80 at sign' and no key
-  digits: float = 1.0         # approach: the coming limit's number's strength, 0..1 (arm_flash while armed); nothing
-  #                              else on the card flashes
-
-
 # ------------------------------------------------------------------------------------------- alerts
 def event_name(alert) -> str:
   return alert.alert_type.split('/')[0] if alert is not None and alert.alert_type else ''
@@ -439,38 +355,23 @@ def compact_kind(alert, s: HudSettings) -> int:
 
 
 def frees_top_icons(alert, s: HudSettings) -> bool:
-  """Drawn as nothing at all (the set speed changed, the standstill prompt, 'turn exceeds limit' as the wheel alone): the
-  stock MAX number may show, as with no alert."""
+  """Drawn as nothing at all (the set speed changed, the confirm the side panel's box asks, the standstill prompt, 'turn
+  exceeds limit' as the wheel alone): the stock MAX number may show, as with no alert."""
   kind = compact_kind(alert, s)
   return kind == COMPACT_STANDSTILL_KIND or (kind == COMPACT_STEER_KIND and STEER_LIMIT_ALERT == "wheel") or \
-    (kind == COMPACT_LIMIT_KIND and event_name(alert) in COMPACT_QUIET)
+    (kind == COMPACT_LIMIT_KIND and (event_name(alert) in COMPACT_QUIET or not alert.text1 or confirm_lower(alert.text1) is not None))
 
 
 def compact_text(alert) -> tuple[str, str]:
-  """(line 1, line 2) of a compact banner: COMPACT_TEXT, or the alert's own words."""
-  return COMPACT_TEXT.get(event_name(alert), (alert.text1, alert.text2.lower()))
-
-
-def confirm_text(text1: str) -> str:
-  """The confirm banner's words: 'Press + to confirm speed limit' as 'press + to confirm' - the key and the sign beside
-  it say which limit."""
-  t = text1.lower()
-  return t[:-len(" speed limit")] if t.endswith(" to confirm speed limit") else t
-
-
-def confirm_prompt(text1: str, target: int) -> str:
-  """The confirm's words on the comma 4 (owner, 2026-10-12): 'Press - to confirm speed limit' as 'press - to set 100' -
-  the key the alert names (sunnypilot's text says the button the confirm accepts since batch 2) and the set speed that
-  press gives. No target (no limit) or a text naming no key: confirm_text."""
-  lower = confirm_lower(text1)
-  if lower is None or target <= 0:
-    return confirm_text(text1)
-  return f"press {'-' if lower else '+'} to set {target}"
+  """(line 1, line 2) of a compact banner: COMPACT_TEXT, or the alert's own words ('Speed Limit Assist: set to 130 km/h to
+  engage' - the one confirm drawn as a banner - in two lines)."""
+  line1, _, line2 = alert.text1.partition(": ")
+  return COMPACT_TEXT.get(event_name(alert), (line1, (line2 or alert.text2).lower()))
 
 
 def prompt_parts(text: str) -> tuple[str, str] | None:
-  """'press - to set 100' as ('press', 'to set 100'): the words either side of the key, for a card that draws the key
-  itself in its place; None when the text names no key."""
+  """'press - to set 100' as ('press', 'to set 100'): the words either side of the key; None when the text names no key.
+  (Not drawn; a test reads now_prompt with it.)"""
   for key in (" - ", " + "):
     if key in text:
       before, after = text.split(key, 1)
@@ -484,35 +385,7 @@ def confirm_lower(text1: str) -> bool | None:
   return True if "press -" in t else False if "press +" in t else None
 
 
-def pending_limit(sm, is_metric: bool) -> tuple[int, int]:
-  """(limit, offset) the speed-limit confirm asks for, in display units: the resolver's current limit and the user's
-  offset, which sunnypilot's own sign shows as a small number on the sign. The confirm sets limit + offset - the
-  arrow's own up/down compares the set speed with speedLimitFinalLast, which is that sum. limit 0 when there is none."""
-  conv = CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH
-  res = sm['longitudinalPlanSP'].speedLimit.resolver
-  if res.speedLimitLast <= 0:
-    return 0, 0
-  return int(round(res.speedLimitLast * conv)), int(round(res.speedLimitOffset * conv))
-
-
-# CRUISE_MIN_KPH, CRUISE_MAX_KPH, KM_TO_MILE and cruise_min_kph(): now_confirm.py's (imported above), which
-# confirm_target - the planner's too - uses.
-
-
-def target_speed(sm, is_metric: bool, pcm_cruise_speed: bool = True) -> int:
-  """The set speed the speed-limit confirm would set, as the MAX number will then show it: limit + offset
-  (speedLimitFinalLast) to 0.1 km/h and clamped to the cruise range, as the confirm stores it (cruise_ext.py:
-  clip(round(kph, 1), v_cruise_min, V_CRUISE_MAX)), then converted and rounded as HudRenderer._draw_set_speed does.
-  0 when there is no limit."""
-  res = sm['longitudinalPlanSP'].speedLimit.resolver
-  if res.speedLimitLast <= 0:
-    return 0
-  kph = min(max(round(res.speedLimitFinalLast * CV.MS_TO_KPH, 1), cruise_min_kph(is_metric, pcm_cruise_speed)),
-            CRUISE_MAX_KPH)
-  return max(0, int(round(kph * (1.0 if is_metric else KM_TO_MILE))))
-
-
-# ------------------------------------------------------------------------------------------- the right rail
+# ------------------------------------------------------------------------------------------- the curve
 CURVE_V_MAX_MS = 70.0   # a curve target above this is not one (smart cruise control's 'unset' is 255 m/s)
 CURVE_DIR_MIN = 0.3     # m/s^2: below this predicted lateral accel the model shows no curve to point the arrow at
 CURVE_UNDER_MS = 2.0 / 3.6  # the curve appears once its target is this far under the car's speed (it is slowing for it)
@@ -520,20 +393,17 @@ CURVE_OVER_MS = 3.0 / 3.6   # ... and goes once the target is this far over it: 
                             # showed '87 km/h' at 83 km/h through a lane change while the car sped up
 CURVE_STEP = 5          # the curve's figure in 5 km/h (5 mph) steps, as Australian curve advisory signs are ...
 CURVE_HOLD = 1.0        # ... and it changes only once the target is this far past the half step (display units)
-RAIL_ON_S = 0.3         # an item shows once its condition has held this long ...
-RAIL_OFF_S = 0.5        # ... and goes once it has been false this long, so neither flickers
+CURVE_ON_S = 0.3        # it shows once its condition has held this long ...
+CURVE_OFF_S = 0.5       # ... and goes once it has been false this long, so it does not flicker
 CURVE_V_TAU_S = 0.25    # the target speed is smoothed a little: the plan is re-solved 20 times a second
 
-RAIL_NONE, RAIL_CURVE = 0, 1
 
-
-@dataclass
-class RailFrame:
-  kind: int = RAIL_NONE
-  curve_v: float = 0.0      # RAIL_CURVE: m/s, openpilot's target speed for the curve (smoothed, not stepped)
-  curve_left: bool = False  # RAIL_CURVE: the curve turns left
-  num: str = ""             # the figures as drawn ('35') ...
-  unit: str = ""            # ... and their unit ('km/h', 'mph')
+@dataclass(frozen=True)
+class CurveFrame:
+  v: float          # m/s, openpilot's target speed for the curve (smoothed, not stepped)
+  left: bool        # the curve turns left
+  num: str          # the figures as drawn ('35') ...
+  unit: str         # ... and their unit ('km/h', 'mph')
 
 
 def _enum(v) -> int:
@@ -650,16 +520,16 @@ def _smooth(prev: float | None, x: float, dt: float, tau: float) -> float:
   return x if prev is None else prev + (x - prev) * (1.0 - math.exp(-max(dt, 0.0) / tau))
 
 
-class RailState:
-  """The right rail's item this frame: update() every frame, on a steady clock. It holds the debounces, the smoothing
-  and the figures' holds, so there is one per view (hud_rail.HudRail).
+class CurveState:
+  """The curve this frame, or None: update() every frame, on a steady clock. It holds the debounce, the smoothing and the
+  figure's hold, so there is one per view (hud_bar.HudBar).
 
   HARD hides, on the frame: the setting off, a standstill, a message missing, and the driver taking the speed back.
   Everything else - smart cruise control leaving its curve states or its target rising over the car's speed - goes through
-  the debounce: on after RAIL_ON_S, off after RAIL_OFF_S (drawn with its last value)."""
+  the debounce: on after CURVE_ON_S, off after CURVE_OFF_S (drawn with its last value)."""
   def __init__(self):
     self._t: float | None = None
-    self._curve_on = Debounce(RAIL_ON_S, RAIL_OFF_S)
+    self._curve_on = Debounce(CURVE_ON_S, CURVE_OFF_S)
     self._curve_v: float | None = None
     self._curve_fig: int | None = None    # the curve's figure (curve_figure), in ...
     self._curve_fig_metric = True         # ... these units
@@ -690,7 +560,7 @@ class RailState:
       self._curve_v = self._curve_fig = None
     return None
 
-  def update(self, sm, s: HudSettings, *, started_frame: int, now: float, is_metric: bool = True) -> RailFrame:
+  def update(self, sm, s: HudSettings, *, started_frame: int, now: float, is_metric: bool = True) -> CurveFrame | None:
     dt = 0.0 if self._t is None else now - self._t
     self._t = now
     moving = fresh(sm, 'carState', started_frame) and not sm['carState'].standstill
@@ -701,12 +571,11 @@ class RailState:
     else:
       self._curve_off()
 
-    if curve is not None:
-      if self._curve_fig is None or self._curve_fig_metric != is_metric:  # the units changed while it was held
-        self._curve_fig, self._curve_fig_metric = curve_figure(curve, is_metric, None), is_metric
-      return RailFrame(kind=RAIL_CURVE, curve_v=curve, curve_left=self._curve_left, num=str(self._curve_fig),
-                       unit=speed_unit(is_metric))
-    return RailFrame()
+    if curve is None:
+      return None
+    if self._curve_fig is None or self._curve_fig_metric != is_metric:  # the units changed while it was held
+      self._curve_fig, self._curve_fig_metric = curve_figure(curve, is_metric, None), is_metric
+    return CurveFrame(v=curve, left=self._curve_left, num=str(self._curve_fig), unit=speed_unit(is_metric))
 
 
 # ------------------------------------------------------------------------------------------- FORK(CLOSE-FOLLOW): the mark
@@ -718,7 +587,7 @@ CUE_OFF_S = 1.0     # ... and, while close follow is still in, not tightening th
 
 
 class CloseFollowCue:
-  """Whether the right strip's foot shows close follow's mark (HudCloseFollow): customReserved15 this drive's and still
+  """Whether the ball's strip has close follow's mark at its foot (HudCloseFollow): customReserved15 this drive's and still
   arriving, close follow LIVE and TIGHTENING (close_follow.CloseFollow.tightening: it raises the plan this frame - the
   plan with it is at least 0.02 m/s^2 above the plan without it) - debounced CUE_ON_S / CUE_OFF_S. HIDDEN ON THE FRAME
   (release13 review): close follow out - not live, not requested (a disengage), or doing nothing at all (not active:

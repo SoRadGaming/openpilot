@@ -241,15 +241,15 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // sunnylink restore must never turn it live behind the driver's back.
     {"LeadBrakeAssistMode", {PERSISTENT, INT, "1"}},
     // FORK(HUD): the comma 4 HUD, one setting per piece (sunnylink Visuals > HUD). Every piece defaults on; all off, with
-    // HudDistanceBars on, is the stock screen. Read by the UI at most once a second. HudCurve: the right strip
-    // (hud_rail.py); HudCompact*: named normal alerts small (hud_model.COMPACT_TYPES); HudApproachingLimit: the coming limit in MAX's
-    // place (round 5). HudLimitStyle (INT, not a toggle): how that and the confirm are drawn, 0 split card, 1 stock-plus.
+    // HudDistanceBars on, is the stock screen. Read by the UI at most once a second. HudApproachingLimit: the coming limit,
+    // HudCurve: the curve the car slows for, both in the black side panel (hud_bar.py); HudCompact*: named normal alerts
+    // small (hud_model.COMPACT_TYPES).
     {"HudApproachingLimit", {PERSISTENT | BACKUP, BOOL, "1"}},
     // FORK(NSW-CAMERAS): HudCameraAlerts - 'camera (map)' before a fixed speed / red-light / school-zone camera on the
     // road ahead (OSM, via the NSW zones index; customReserved12). Display only.
     {"HudCameraAlerts", {PERSISTENT | BACKUP, BOOL, "1"}},
-    // FORK(HUD): HudCloseFollow (release13) - close follow's cue at the foot of the right strip while it is live and
-    // holding the closer gap (hud_rail.py; customReserved15)
+    // FORK(HUD): HudCloseFollow (release13) - close follow's mark bottom right, under the confidence ball, while it is
+    // live and holding the closer gap (hud_close_follow.py; customReserved15)
     {"HudCloseFollow", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"HudCompactDisengage", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"HudCompactLimitPrompts", {PERSISTENT | BACKUP, BOOL, "1"}},
@@ -260,7 +260,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HudDistanceBars", {PERSISTENT | BACKUP, BOOL, "0"}},
     // FORK(HUD): HudLaneBlock (2026-10-12) - a refused lane change as a tile on the blinker side; also read by selfdrived
     {"HudLaneBlock", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"HudLimitStyle", {PERSISTENT | BACKUP, INT, "0"}},
     // FORK(HUD): HudRadarDots (push13, 2026-10-24) - every radar track as a dot on the comma 4's road view, a diagnostic;
     // defaults OFF (radar_dots.py)
     {"HudRadarDots", {PERSISTENT | BACKUP, BOOL, "0"}},

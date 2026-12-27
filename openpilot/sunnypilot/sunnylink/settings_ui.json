@@ -1644,7 +1644,7 @@
         {
           "id": "hud_comma4",
           "title": "HUD",
-          "description": "The comma 4 driving screen - the coming speed limit, smaller alerts, the curve above the confidence ball and what the black side panel shows. Changes show within a second.",
+          "description": "The comma 4 driving screen - what the black panel left of the road shows (a new speed limit, a curve) and smaller alerts. Changes show within a second.",
           "visibility": [
             {
               "type": "capability",
@@ -1663,35 +1663,19 @@
               "key": "HudApproachingLimit",
               "widget": "toggle",
               "title": "Approaching Limit",
-              "description": "A coming speed limit change - lower or higher - top left, where MAX shows the set speed, once it is within 15 seconds or 500 m - the new limit, an arrow down or up, 'in 300 m' and a bar that tracks the distance ('now' close in), drawn in the Limit Change Style below. It stays until the new limit is in force, then the confirm prompt or MAX takes the same place. It waits while MAX or any alert is showing, and while navigation has the side panel the driver-monitoring face makes way for it, as it does for MAX. Never while stopped, never for a car-sourced limit, and never in a tunnel, where the map only guesses the position. Needs Speed Limit not Off."
-            },
-            {
-              "key": "HudLimitStyle",
-              "widget": "option",
-              "title": "Limit Change Style",
-              "description": "How the coming limit and the confirm prompt look, top left. Split Card - one black card, the MAX you are set to small on the left and the new limit big on the right, a red bar along its top filling as you get there; 'press - to set 100' under it, and once you press, the new number slides into MAX's place. Stock-plus - the new limit always where MAX is, on a see-through card with a draining bar while it is coming and a solid card as big as MAX with 'press - to set 100' when you need to press; once you press, the card dissolves into the usual MAX. Only the look changes, so it is fine to switch while driving.",
-              "options": [
-                {
-                  "value": 0,
-                  "label": "Split Card"
-                },
-                {
-                  "value": 1,
-                  "label": "Stock-plus"
-                }
-              ]
+              "description": "The next speed limit, lower or higher, in the black panel left of the road, from 15 seconds or 500 m before it. The number, how far away it is and a line that runs out, red for a lower limit and white for a higher one. In the last 50 m it gets a white box if a press would take it early - 'press' and the green key, and above it 'still 80', the speed you are really set to. After an early press the number flashes until the sign, with a green tick and 'at sign'. Off - no number before the sign and no early press; at the sign the box still asks. Never while stopped, and never in a tunnel, where the map only guesses the position. Needs Speed Limit not Off."
             },
             {
               "key": "HudCameraAlerts",
               "widget": "toggle",
               "title": "Camera Alerts",
-              "description": "A small camera, how far it is and 'camera (map)' (or red-light cam, school cam) at the top, right of where MAX shows - under a speed limit card that leaves no room beside it, and not at all while a wide confirm prompt leaves none under it either - from about 400 m before a fixed speed, red-light or school-zone camera on the road you are on, in your direction. The locations come from OpenStreetMap in the NSW speed-zone data, updated weekly - they can be out of date or missing, so it says (map). Mobile and average-speed cameras are not shown. Display only - it never changes your speed, and there is no sound. Needs NSW Speed Zones on."
+              "description": "A small camera, how far it is and 'camera (map)' (or red-light cam, school cam) at the top, right of where MAX shows, from about 400 m before a fixed speed, red-light or school-zone camera on the road you are on, in your direction. The locations come from OpenStreetMap in the NSW speed-zone data, updated weekly - they can be out of date or missing, so it says (map). Mobile and average-speed cameras are not shown. Display only - it never changes your speed, and there is no sound. Needs NSW Speed Zones on."
             },
             {
               "key": "HudCompactLimitPrompts",
               "widget": "toggle",
               "title": "Compact Speed Limit Prompts",
-              "description": "'Auto adjusting to speed limit' and 'set speed changed' no longer cover the road: the new set speed shows as MAX top left, as after any change. 'Press + (or -) to confirm' shows the speed the confirm would set (the limit plus any offset) top left, where MAX is, with 'press - to set 100' and the green key, and 'limit 50 +5' when there is an offset, in the Limit Change Style. Its outline flashes twice when it appears, then keeps moving until you press; once you press it turns into the usual MAX. With no limit to show it is a one-line banner. The sounds are unchanged."
+              "description": "'Press + (or -) to confirm speed limit', 'auto adjusting to speed limit' and 'set speed changed' no longer cover the road. The question is asked in the black panel left of the road instead - the new limit in a white box with 'press' and the green key, and above it 'still 80', the speed you are really set to. While the number flashes it is not set yet. Once you have pressed, the box goes and MAX shows the new set speed for a moment, as after any change. The sounds are unchanged. Off - these messages cover the screen, as in stock sunnypilot."
             },
             {
               "key": "HudCompactDisengage",
@@ -1715,7 +1699,7 @@
               "key": "HudCurve",
               "widget": "toggle",
               "title": "Curve Speed",
-              "description": "Top right, above the confidence ball - a curve arrow and openpilot's target speed for the curve, in 5 km/h (5 mph) steps, while Smart Cruise Control is slowing the car for it. It goes as soon as you take over the speed."
+              "description": "In the black panel left of the road - a curve arrow and openpilot's target speed for the curve, in 5 km/h (5 mph) steps, while Smart Cruise Control is slowing the car for it. It goes as soon as you take over the speed. A question about a new speed limit comes first; a limit still on its way waits for the curve."
             },
             {
               "key": "HudCloseFollow",
@@ -1733,7 +1717,7 @@
               "key": "HudDistanceBars",
               "widget": "toggle",
               "title": "Car and Distance Bars",
-              "description": "The car ahead and your following distance as bars, in the black panel left of the road, between the driver-monitoring face and the steering wheel. Off by default, because the car's own dash shows the same more clearly; the face and the wheel stay where they are. While the car's own cruise control drives the speed there is a speed dial in that place, which this does not change. Also on the comma 4 under Settings > driving."
+              "description": "The car ahead and your following distance as bars, in the black panel left of the road, between the driver-monitoring face and the steering wheel. Off by default, because the car's own dash shows the same more clearly; the face and the wheel stay where they are. On, a new speed limit or a curve covers the bars while it lasts. While the car's own cruise control drives the speed there is a speed dial in that place, which this does not change. Also on the comma 4 under Settings > driving."
             }
           ]
         },

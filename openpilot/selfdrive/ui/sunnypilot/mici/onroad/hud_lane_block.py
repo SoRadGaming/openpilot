@@ -24,13 +24,16 @@ this tile shows the block instead:
 
 Truthful only: it is drawn while modelV2 says the change is waiting (preLaneChange) and the block selfdrived acts on
 is set - carState's blind spot first, then modelDataV2SP's road edge, selfdrived's own order - never predicted. Any
-alert on screen other than the lane-change ones wins: the tile goes on the frame (as the coming limit does), and while
-that alert is up a refused nudge has no answer at all - no flash, as the tile is not drawn, and no chime, as the chime
-(Priority.LOWER) never takes the place of an alert at LOW or above (a banner at LOWER or LOWEST it does preempt for its
-0.2 s, so there the chime plays without the flash). That alert has the screen and the sound; the refusal itself is
-unchanged and the tile is back when the alert has gone. A left tile has the top left: the driver-monitoring
-face, the stock MAX number, the coming limit and the confirm's box make way while it shows; a right one has the top
-right: the confidence ball (as for upstream's own alert), the right rail and 'camera (map)' make way.
+alert drawn on the screen other than the lane-change ones wins: the tile goes on the frame, and while that alert is up a
+refused nudge has no answer at all - no flash, as the tile is not drawn, and no chime, as the chime (Priority.LOWER) never
+takes the place of an alert at LOW or above (a banner at LOWER or LOWEST it does preempt for its 0.2 s, so there the chime
+plays without the flash). That alert has the screen and the sound; the refusal itself is unchanged and the tile is back
+when the alert has gone. An alert that draws nothing over the road (hud_alerts.frees_top_icons: since 2026-12-27 a question
+about a speed limit too) leaves the tile up; a nudge refused under it flashes, without the chime where that alert is at LOW.
+A left tile has the top left: the stock MAX number makes way
+while it shows (in navigation's column so do the driver's face and the new speed limit); a right one has the top right: the
+confidence ball (as for upstream's own alert), close follow's mark, 'camera (map)' and the driving-personality popup, whose
+words reach that far, make way.
 """
 from dataclasses import dataclass
 
@@ -65,13 +68,13 @@ ARROW_CY = 42                             # from the tile's top
 STRIKE, STRIKE_W, STRIKE_UNDER_W = 23, 6.0, 9.0
 WORD_CY = 82                              # the reason's ink center, from the tile's top
 WORD_SIZE = 28                            # Bold 28 nominal: ~20 px caps
-HALO = ((18, 30), (15, 45), (12, 65), (9, 95), (6, 140))   # the flash: pending_max's lit strokes, in orange
+HALO = ((18, 30), (15, 45), (12, 65), (9, 95), (6, 140))   # the flash
 
 FLASH_S = 0.18           # a refused nudge: the rim flashes twice, 0.18 s on, 0.18 s off
 FLASHES = 2
 FADE_IN_S = 0.1          # first-order, as the stock MAX number
 FADE_OUT_S = 0.15        # linear: gone in 0.15 s, so the green arrow that takes the place is clear at once
-STALE_S = 0.25           # no frame drawn for this long: the tile's state is old, not fading (as the confirm's box)
+STALE_S = 0.25           # no frame drawn for this long: the tile's state is old, not fading
 
 # the alerts the tile hands over to, or that leave the top corners free: they never cut it
 HANDOVER = ("preLaneChangeLeft", "preLaneChangeRight", "laneChange")
@@ -129,8 +132,8 @@ def tile_x(rect: rl.Rectangle, side: str) -> float:
 
 
 class LaneBlockTile:
-  """One per HUD renderer. update() any number of times a frame - the face, the MAX number's gate, the confirm's box,
-  the coming limit and the HUD's own state all ask - and it steps once: a frame is a gui_app frame and a SubMaster
+  """One per HUD renderer. update() any number of times a frame - the MAX number's gate, the face and the HUD's own
+  state all ask - and it steps once: a frame is a gui_app frame and a SubMaster
   frame, and render() ends it (for a sim that advances neither, as hud_alerts.FrameAlert). `now` is read on the
   frame's first call only, and render() draws at that time."""
   def __init__(self):

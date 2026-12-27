@@ -14,7 +14,7 @@ from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_rail import HudRail  # FORK(HUD)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_close_follow import CloseFollowMark  # FORK(CLOSE-FOLLOW)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  # FORK(HUD)
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -191,8 +191,7 @@ class AugmentedRoadView(CameraView):
     self._confidence_ball = ConfidenceBall()
     # FORK(HUD): it asks this frame's alert what it leaves free
     self._hud_renderer.alert_renderer = self._alert_renderer  # ty: ignore[missing-attribute] (HudRendererSP)
-    # FORK(HUD): the curve top right, above the confidence ball, the ball kept below it
-    self._hud_rail = HudRail(self._confidence_ball)
+    self._close_follow_mark = CloseFollowMark(self._confidence_ball)  # FORK(CLOSE-FOLLOW): bottom right, under the ball
     self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, 255),
                                        alignment=TextAlignment.LEFT,
@@ -276,6 +275,8 @@ class AugmentedRoadView(CameraView):
     rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
     self._model_renderer.radar_dots.draw(hud_draw.occupied.turn())  # FORK(HUD): over the fade, so a near track stays lit; none under the HUD's own
 
+    # FORK(HUD): what the black side panel's middle shows this frame, before the MAX number asks (hud_bar.py)
+    self._hud_renderer.bar.update(show_navigation)  # ty: ignore[missing-attribute] (HudRendererSP)
     # FORK(HUD): a compact 'set speed changed' draws nothing, so the MAX number shows the new set speed (hud_alerts.py)
     self._hud_renderer.set_can_draw_top_icons(alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))
     # critical alerts show a warning icon where the torque bar is
@@ -295,11 +296,11 @@ class AugmentedRoadView(CameraView):
     covered = hud_alerts.covers_road(alert_to_render)
     tile_right = self._hud_renderer.lane_block_right()  # ty: ignore[missing-attribute] (HudRendererSP)
     ball_hidden = show_navigation or (covered and not not_animating_out) or tile_right
-    # FORK(HUD): the right rail, before the ball - it sets the ball's floor (hud_rail.py)
+    # FORK(CLOSE-FOLLOW): its mark, at the foot of the ball's strip
     if show_navigation or covered or tile_right:
-      self._hud_rail.hide(ball_hidden)
+      self._close_follow_mark.hide()
     else:
-      self._hud_rail.render(self._content_rect)
+      self._close_follow_mark.render(self._content_rect)
     self._confidence_ball.set_hidden(ball_hidden)
     self._confidence_ball.render(self._content_rect)
     if self._confidence_ball.hud_box is not None:
@@ -313,6 +314,9 @@ class AugmentedRoadView(CameraView):
     hud_draw.clip.rect = None  # FORK(HUD)
 
     self._render_left_panel(show_navigation)
+    # FORK(HUD): the new speed limit and the curve, in the middle of that panel (its left_rect)
+    column = rl.Rectangle(self._rect.x, self._rect.y, LEFT_COLUMN_WIDTH if show_navigation else SIDE_PANEL_WIDTH, self._rect.height)
+    self._hud_renderer.bar.render(column, self._hud_renderer.drawing_top_icons())  # ty: ignore[missing-attribute] (HudRendererSP)
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds

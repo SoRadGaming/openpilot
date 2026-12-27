@@ -94,20 +94,20 @@ class TestCurveItemAndTheBendEase(OpenpilotTestCase):
     sm.recv_frame[HM.BEND_SERVICE] = STARTED - 1   # last drive's
     self.assertIsNone(HM.curve_target(sm, STARTED))
 
-  def test_on_the_rail(self):
-    # slowing toward 66.6 from 76.5: the curve item, in 5 km/h steps; the ease only holding the accel (its goal at or
-    # over the car's speed - the accel cap) is nothing to slow for, so nothing shows
-    rail, t, f = HM.RailState(), 100.0, HM.RailFrame()
+  def test_in_the_side_panel(self):
+    # slowing toward 66.6 from 76.5: the curve, in 5 km/h steps; the ease only holding the accel (its goal at or over the
+    # car's speed - the accel cap) is nothing to slow for, so nothing shows
+    curve, t, f = HM.CurveState(), 100.0, None
     for _ in range(20):
       t += 0.05
-      f = rail.update(hud_sm(), HS.ALL_ON, started_frame=STARTED, now=t, is_metric=True)
-    self.assertEqual(f.kind, HM.RAIL_CURVE)
+      f = curve.update(hud_sm(), HS.ALL_ON, started_frame=STARTED, now=t, is_metric=True)
+    assert f is not None
     self.assertEqual((f.num, f.unit), ("65", "km/h"))
-    rail, f = HM.RailState(), HM.RailFrame()
+    curve, f = HM.CurveState(), None
     for _ in range(40):
       t += 0.05
-      f = rail.update(hud_sm(bend=(2, True, True, 77.0 / KPH)), HS.ALL_ON, started_frame=STARTED, now=t, is_metric=True)
-    self.assertEqual(f.kind, HM.RAIL_NONE)
+      f = curve.update(hud_sm(bend=(2, True, True, 77.0 / KPH)), HS.ALL_ON, started_frame=STARTED, now=t, is_metric=True)
+    self.assertIsNone(f)
 
   def test_the_ui_subscribes(self):
     # the UI's SubMaster takes sm_services_ext (ui_state.py); read from the source, constructing UIStateSP starts sunnylink

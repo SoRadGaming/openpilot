@@ -10,8 +10,8 @@ pixels are tested in test_hud_render.py (a headless raylib child process).
 hud_model.py and hud_settings.py import no raylib, so they are imported here; the drawing files are only parsed (hud_alerts
 is imported for FrameAlert alone, which draws nothing).
 """
+import base64
 import dataclasses
-import itertools
 import json
 import re
 import subprocess
@@ -25,8 +25,7 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_settings as HS
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (Approach, ApproachState,
-                                                                     approach_now, approach_text, box_outline,
-                                                                     next_window_m, pending_limit, target_speed,
+                                                                     approach_now, approach_text, next_window_m,
                                                                      MAP_EXTRAPOLATE_MAX_S)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_model as HM
 
@@ -46,16 +45,16 @@ GATEWAY_ICON = ROOT / "sunnypilot/selfdrive/assets/icons_mici/gateway.png"
 HUD_RENDERER = ROOT / "selfdrive/ui/mici/onroad/hud_renderer.py"
 HUD_RENDERER_SP = ROOT / "selfdrive/ui/sunnypilot/mici/onroad/hud_renderer.py"
 HUD_ALERTS = ROOT / "selfdrive/ui/sunnypilot/mici/onroad/hud_alerts.py"
+HUD_BAR = ROOT / "selfdrive/ui/sunnypilot/mici/onroad/hud_bar.py"
 LONG_INDICATOR = ROOT / "selfdrive/ui/mici/onroad/long_indicator.py"
 MODEL_VIEW = ROOT / "selfdrive/ui/mici/onroad/model_renderer.py"
 KPH = 3.6
 
-DEFAULTS = {**dict.fromkeys(HS.ALL_PARAMS, True), HS.PARAM_LIMIT_STYLE: HS.STYLE_SPLIT, HS.PARAM_RADAR_DOTS: False,
-            HS.PARAM_DISTANCE_BARS: False}
-# round 5 (2026-10-09, option A) took these off the screen with what they switched, and 2026-12-27 the last two: nothing may
-# read them any more
+DEFAULTS = {**dict.fromkeys(HS.ALL_PARAMS, True), HS.PARAM_RADAR_DOTS: False, HS.PARAM_DISTANCE_BARS: False}
+# round 5 (2026-10-09, option A) took these off the screen with what they switched, and 2026-12-27 the last three: nothing
+# may read them any more
 RETIRED = ("HudSpeedCluster", "HudCurrentSpeed", "HudLimitSign", "HudSchoolZoneCue", "HudVariableLimitSign",
-           "HudNextLimit", "HudConfirmLimit", "HudStoppedTimer", "HudPlannedStop")
+           "HudNextLimit", "HudConfirmLimit", "HudStoppedTimer", "HudPlannedStop", "HudLimitStyle")
 RETIRED_RE = re.compile(r"\b(" + "|".join(RETIRED) + r")\b")
 
 
@@ -141,18 +140,15 @@ class TestHudParams(OpenpilotTestCase):
       assert m, f"{key} is not in params_keys.h; Params would raise UnknownKeyName"
       flags = m.group(1)
       assert "PERSISTENT" in flags and "BACKUP" in flags, f"{key}: a setting, kept and backed up"
-      if key == HS.PARAM_LIMIT_STYLE:
-        assert "INT" in flags and '"0"' in flags, f"{key}: an INT, the split card by default"
-      elif key == HS.PARAM_RADAR_DOTS:
+      if key == HS.PARAM_RADAR_DOTS:
         assert "BOOL" in flags and '"0"' in flags, f"{key}: the diagnostic defaults to off (test_radar_dots.py)"
       elif key == HS.PARAM_DISTANCE_BARS:
         assert "BOOL" in flags and '"0"' in flags, f"{key}: hidden unless he asks for them"
       else:
         assert "BOOL" in flags and '"1"' in flags, f"{key} defaults to on"
     assert set(HS.FIELDS) == set(HS.ALL_PARAMS) and len(HS.ALL_PARAMS) == 9  # FORK(NSW-CAMERAS) + HudCameraAlerts, FORK(CLOSE-FOLLOW) + HudCloseFollow
-    assert HS.KEYS == HS.ALL_PARAMS + (HS.PARAM_LIMIT_STYLE, HS.PARAM_RADAR_DOTS, HS.PARAM_DISTANCE_BARS)
-    assert {f.name for f in dataclasses.fields(HS.HudSettings)} == \
-      set(HS.FIELDS.values()) | {"limit_style", "radar_dots", "distance_bars"}
+    assert HS.KEYS == HS.ALL_PARAMS + (HS.PARAM_RADAR_DOTS, HS.PARAM_DISTANCE_BARS)
+    assert {f.name for f in dataclasses.fields(HS.HudSettings)} == set(HS.FIELDS.values()) | {"radar_dots", "distance_bars"}
 
   def test_the_built_params_library_knows_them(self):
     params = Params()
@@ -200,34 +196,6 @@ class TestHudParams(OpenpilotTestCase):
     params.v[HS.PARAM_APPROACHING_LIMIT] = True
     assert r.get(force=True).approaching_limit and r.reads == 3
 
-  def test_the_limit_style(self):
-    # 2026-10-12: one INT key, not a toggle - the split card (D3) unless set to stock-plus (D1)
-    assert HS.STYLES == (HS.STYLE_SPLIT, HS.STYLE_STOCK_PLUS) == (0, 1)
-    assert HS.ALL_ON.limit_style == HS.ALL_OFF.limit_style == HS.STYLE_SPLIT, "the default: the split card"
-    params = Params()
-    assert params.get(HS.PARAM_LIMIT_STYLE, return_default=True) == HS.STYLE_SPLIT
-    try:
-      params.put(HS.PARAM_LIMIT_STYLE, HS.STYLE_STOCK_PLUS, block=True)
-      assert HS.read_settings(params) == with_(limit_style=HS.STYLE_STOCK_PLUS), "the style changes the style only"
-      params.put(HS.PARAM_LIMIT_STYLE, 7, block=True)
-      assert HS.read_settings(params).limit_style == HS.STYLE_SPLIT, "a value this build does not know: the default"
-    finally:
-      params.put(HS.PARAM_LIMIT_STYLE, HS.STYLE_SPLIT, block=True)
-    for broken in (FakeParams(fail=True), FakeParams({HS.PARAM_LIMIT_STYLE: None}), FakeParams({HS.PARAM_LIMIT_STYLE: -1})):
-      assert HS.read_settings(broken).limit_style == HS.STYLE_SPLIT
-
-  def test_the_style_is_read_live(self):
-    # drawing only, so it may change while driving: read with the toggles, at most once a second
-    t = [0.0]
-    params = FakeParams()
-    r = HS.HudSettingsReader(params_fn=lambda: params, clock=lambda: t[0])
-    assert r.get().limit_style == HS.STYLE_SPLIT
-    params.v[HS.PARAM_LIMIT_STYLE] = HS.STYLE_STOCK_PLUS
-    t[0] = 0.5
-    assert r.get().limit_style == HS.STYLE_SPLIT and r.reads == 1
-    t[0] = 1.0
-    assert r.get().limit_style == HS.STYLE_STOCK_PLUS and r.reads == 2
-
   def test_the_reader_starts_with_everything_off(self):
     # before its first read (the first frame) nothing is drawn
     assert HS.HudSettingsReader(params_fn=FakeParams).settings == HS.ALL_OFF
@@ -235,8 +203,9 @@ class TestHudParams(OpenpilotTestCase):
 
 class TestRetiredKeys(OpenpilotTestCase):
   """Round 5 removed the live speed, the sign, its zone styling, the next lower limit and the old confirm drawing, and
-  2026-12-27 the stop timer and the planned stop's distance. A retired key read anywhere would raise UnknownKeyName (a
-  read with no default) or silently do nothing: it must not appear in code, the params table, or sunnylink's settings."""
+  2026-12-27 the stop timer, the planned stop's distance and the choice between two cards for the limit. A retired key read
+  anywhere would raise UnknownKeyName (a read with no default) or silently do nothing: it must not appear in code, the
+  params table, or sunnylink's settings."""
   def test_no_removed_key_is_read_anywhere(self):
     me = Path(__file__).resolve()
     hits = []
@@ -262,23 +231,38 @@ class TestRetiredKeys(OpenpilotTestCase):
     # his comma has files for the removed keys. The manager deletes what is not in the key table when it starts
     # (Params::clearAll); until then the file is read by nothing, and the settings read as if it were not there
     params = Params()
-    for key in ("HudStoppedTimer", "HudPlannedStop"):
+    # (HudLimitStyle was an INT, and may hold the second card's 1)
+    for key in ("HudStoppedTimer", "HudPlannedStop", "HudLimitStyle"):
       assert key.encode() not in params.all_keys() and key not in params.all_keys(), key
       with self.assertRaises(UnknownKeyName):
         params.get_bool(key)
-    left = Path(params.get_param_path("HudStoppedTimer"))
-    left.parent.mkdir(parents=True, exist_ok=True)
-    left.write_text("1")
+    left = [Path(params.get_param_path(key)) for key in ("HudStoppedTimer", "HudLimitStyle")]
+    left[0].parent.mkdir(parents=True, exist_ok=True)
+    for f in left:
+      f.write_text("1")
     kept = Path(params.get_param_path(HS.PARAM_CURVE))
     params.put_bool(HS.PARAM_CURVE, True, block=True)
     assert HS.read_settings(params) == HS.ALL_ON
     params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
-    assert not left.exists() and kept.exists(), "the removed key's file is gone, a setting's stays"
+    assert not any(f.exists() for f in left) and kept.exists(), "the removed keys' files are gone, a setting's stays"
+
+  def test_a_backup_or_an_app_that_still_has_one_does_no_harm(self):
+    # a sunnylink backup made before the update has the key, and an app that has not reloaded the page may still set it:
+    # both skip a key this build does not have, and the settings beside it land
+    from openpilot.sunnypilot.sunnylink.athena import sunnylinkd
+    from openpilot.sunnypilot.sunnylink.backups.manager import BackupManagerSP
+    params = Params()
+    off, on, style = (base64.b64encode(v).decode() for v in (b"0", b"1", b"1"))
+    for how, value in ((lambda v: BackupManagerSP._apply_config(SimpleNamespace(params=params), v), off),
+                       (sunnylinkd.saveParams, on)):
+      how({"HudLimitStyle": style, HS.PARAM_CURVE: value})
+      assert params.get_bool(HS.PARAM_CURVE) == (value == on)
+      assert not Path(params.get_param_path("HudLimitStyle")).exists()
 
 
 # ------------------------------------------------------------------------------------------- the coming limit
 class ApproachSim:
-  """An ApproachState on a 20 Hz sim clock, as HudRendererSP drives it; put() bumps liveMapDataSP's recv_frame like a
+  """An ApproachState on a 20 Hz sim clock, as HudBar drives it; put() bumps liveMapDataSP's recv_frame like a
   new 1 Hz message."""
   def __init__(self, settings=HS.ALL_ON, metric=True, sl_mode_on=True):
     self.st, self.t, self.settings, self.metric, self.sl_mode_on = ApproachState(), 100.0, settings, metric, sl_mode_on
@@ -356,10 +340,10 @@ class TestApproachRules(OpenpilotTestCase):
     assert a.limit == round(90 / KPH * 2.23694) == 56 and a.lower
 
   def test_the_words(self):
-    assert approach_text("300 m", False) == "in 300 m" and approach_text("1.2 km", False) == "in 1.2 km"
+    assert approach_text("300 m", False) == "300 m" and approach_text("1.2 km", False) == "1.2 km"
     assert approach_text("Near", False) == "now", "sunnypilot's 'Near' is drawn 'now'"
     assert approach_text("300 m", True) == "now", "held past the look-ahead"
-    assert approach_text("600 ft", False) == "in 600 ft"
+    assert approach_text("600 ft", False) == "600 ft"
 
   def test_the_setting_and_speed_limit_mode(self):
     assert ApproachSim().step(drive()) is not None
@@ -421,6 +405,8 @@ class TestApproachRules(OpenpilotTestCase):
     a = s.step(drive(ahead_dist=250.0))
     assert a.limit == 100 and not a.held and a.dist == 250.0
     a = s.step(drive(ahead=90, ahead_dist=240.0))
+    assert a.limit == 100 and a.dist < 250.0, "FORK(SPEED-LIMIT): another number counts once the map has said it twice"
+    a = s.step(drive(ahead=90, ahead_dist=235.0))
     assert a.limit == 90 and a.lower
     # lost for longer than APPROACH_GAP_S, still far out: it goes (and the tunnel, the stop and the hand-over end it too)
     s = ApproachSim()
@@ -474,6 +460,7 @@ class TestApproachRules(OpenpilotTestCase):
     a = s.step(drive(ahead_dist=50.8, **kw))
     assert a.dist == 49.0 and abs(a.frac - 49.0 / next_window_m(50 / KPH)) < 1e-6
     assert s.step(drive(ahead_dist=40.0, **kw)).dist == 40.0
+    s.step(drive(v=50 / KPH, limit=50, ahead=60, ahead_dist=81.0))  # FORK(SPEED-LIMIT): said once, not yet
     assert s.step(drive(v=50 / KPH, limit=50, ahead=60, ahead_dist=80.0)).dist == 80.0, "another change: its own distance"
     # ... but only by what a period's run-down could explain, + APPROACH_JUMP_M: more is news (route 10f t 199.7)
     s = ApproachSim()
@@ -490,57 +477,10 @@ class TestApproachRules(OpenpilotTestCase):
     assert first is not None and not first.held, "the same frame: the answer already given"
 
 
-# ------------------------------------------------------------------------------------------- the confirm's outline
-class TestBoxOutline(OpenpilotTestCase):
-  def test_two_flashes_then_the_march(self):
-    fps = 20
-    lit = [box_outline(i / fps)[0] for i in range(4 * fps)]
-    runs = [k for k in range(1, len(lit)) if lit[k] and not lit[k - 1]] + ([0] if lit[0] else [])
-    assert len(runs) == HM.BOX_BLINKS == 2, lit
-    assert not any(lit[int((HM.BOX_BLINKS * (HM.BOX_BLINK_ON_S + HM.BOX_BLINK_OFF_S)) * fps) + 1:]), "then never again"
-    phases = [box_outline(i / fps)[1] for i in range(4 * fps)]
-    assert all(p == 0.0 for p in phases[:14]) and phases[-1] > phases[-2] > 0, "still while flashing, then marching"
-    assert abs((phases[-1] - phases[-21]) - HM.BOX_MARCH_PX_S) < 1e-6, "30 px a second"
-
-  def test_under_three_flashes_a_second(self):
-    rate = 1.0 / (HM.BOX_BLINK_ON_S + HM.BOX_BLINK_OFF_S)
-    assert 2.5 < rate < 3.0, rate
-    assert box_outline(-1.0) == (True, 0.0) and box_outline(0.0)[0], "lit from the first half-visible frame"
-    assert not box_outline(HM.BOX_BLINK_ON_S + 0.01)[0]
-
-  def test_the_renderer_and_the_cards_use_it(self):
-    src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    body = src[src.index("  def _draw_pending_max"):src.index("  def _done_due")]
-    assert "box_outline(t)" in body and "box_breath(t)" in body and "lit=lit, phase=phase" in body
-    assert "alpha >= 0.5" in body
-    draw = (Path(HM.__file__).parent / "hud_draw.py").read_text(encoding="utf-8")
-    split = draw[draw.index("def split_card("):]
-    assert split.count("phase=c.phase") == 2, "both the underlay and the dashes march"
-    plus = draw[draw.index("def stock_plus_card("):draw.index("# ---- D3")]
-    assert "c.breath" in plus and "phase" not in plus, "the stock-plus card breathes, it does not march"
-    assert plus.index("rl.draw_text_ex(gui_app.font(FontWeight.DISPLAY)") > plus.index("if c.lit:"), \
-      "the digits are drawn over the outline, the same whether it is lit or not"
-
-  def test_the_stock_plus_outline_breathes(self):
-    flashes = HM.BOX_BLINKS * (HM.BOX_BLINK_ON_S + HM.BOX_BLINK_OFF_S)
-    assert all(HM.box_breath(i / 20) == 1.0 for i in range(int(flashes * 20))), "full through the two flashes"
-    b = [HM.box_breath(flashes + i / 20) for i in range(41)]
-    assert b[0] == 1.0 and abs(b[10] - 0.0) < 1e-9 and abs(b[20] - 1.0) < 1e-9 and abs(b[40] - 1.0) < 1e-9, \
-      f"then 1 -> 0 -> 1 once a second: {b}"
-    assert all(0.0 <= v <= 1.0 for v in b)
-
-  def test_the_cards_easing(self):
-    for f in (HM.ease_out, HM.ease_in_out):
-      assert f(-1.0) == 0.0 and f(0.0) == 0.0 and f(1.0) == 1.0 and f(2.0) == 1.0
-      v = [f(i / 20) for i in range(21)]
-      assert all(q >= p for p, q in itertools.pairwise(v)), f"never backwards: {v}"
-    assert HM.ease_in_out(0.5) == 0.5 and HM.ease_out(0.5) > 0.5
-
-
-# ------------------------------------------------------------------------------------------- sla-flash: the armed card
+# ------------------------------------------------------------------------------------------- sla-flash: a speed not set yet
 class TestArmFlash(OpenpilotTestCase):
-  """FORK(SPEED-LIMIT): sla-flash. A press at 'now' held by the planner: the coming limit's number flashes at the Elesys
-  radar's own rhythm (lit 0.4 s, dim 0.2 s), the words say what happens and when."""
+  """FORK(SPEED-LIMIT): sla-flash. A new speed that is not set yet flashes in the side panel at the Elesys radar's own rhythm
+  (lit 0.4 s, dim 0.2 s), as on the dash (hud_bar.HudBar; test_hud_bar.py)."""
   def test_the_rhythm(self):
     assert (HM.ARM_FLASH_ON_S, HM.ARM_FLASH_OFF_S) == (0.4, 0.2)
     assert all(HM.arm_flash(i / 1000) == 1.0 for i in range(400)), "lit on [0, 0.4)"
@@ -555,26 +495,23 @@ class TestArmFlash(OpenpilotTestCase):
     assert (hondacan.NOW_FLASH_PERIOD - hondacan.NOW_FLASH_ON) / 10 == HM.ARM_FLASH_OFF_S
     assert [hondacan.now_flash_speed(80, k) for k in range(7)] == [80] * 4 + [255] * 2 + [80]
 
-  def test_the_words(self):
-    assert HM.armed_text(80) == "sets 80 at sign"
-    assert HM.confirm_lower(HM.armed_text(80)) is None and HM.prompt_parts(HM.armed_text(80)) is None, \
-      "no key in the armed words: nothing more to press"
+  def test_the_reference_words(self):
+    # not drawn any more (the panel's box has the key): what the planner's own offer is tested against
     assert HM.press_words(True, 50) == "press - to set 50" and HM.press_words(False, 80) == "press + to set 80"
     assert HM.press_words(True, 0) == ""
     assert HM.now_prompt(50, 60, is_metric=True) == HM.press_words(True, 50)
+    assert HM.prompt_parts("press - to set 100") == ("press", "to set 100") and HM.prompt_parts("sets 80 at sign") is None
 
-  def test_the_card_carries_it(self):
-    c = HM.MaxCard(HM.CARD_APPROACH, 80, False, "60")
-    assert c.armed is False and c.digits == 1.0, "a card that does not set them is today's"
-    from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw
-    armed = HM.MaxCard(HM.CARD_APPROACH, 80, False, "60", text=HM.armed_text(80), armed=True)
-    assert hud_draw.approach_now(armed), "drawn as at 'now': the full red bar, the chip, the white outline"
-    assert hud_draw._sp_row(armed) == [("chev", False), ("gap", 8.0), ("text", "sets 80 at sign", hud_draw.FontWeight.BOLD, 240)]
+  def test_what_flashes(self):
+    assert HM.flash_speed(None) == 0.0
+    assert HM.flash_speed(SimpleNamespace(armedSpeed=0.0, flashSpeed=22.2)) == 22.2, "the plan's own field, when it has one"
+    assert HM.flash_speed(SimpleNamespace(armedSpeed=22.2, flashSpeed=0.0)) == 0.0, "and its 0 is steady"
+    assert HM.flash_speed(SimpleNamespace(armedSpeed=22.2)) == 22.2, "a plan without it: the press held before the sign"
 
 
-# ------------------------------------------------------------------------------------------- the right rail's rules
-def rail_sm(v=50 / KPH, long_active=True, scc=None, scc_src=None, v_target=37 / KPH, map_turning=False, yaw=-0.1, missing=()):
-  """Every message the rail reads, this drive's and arriving; `missing` leaves services out. The car at 50 km/h, so the
+# ------------------------------------------------------------------------------------------- the curve's rules
+def curve_sm(v=50 / KPH, long_active=True, scc=None, scc_src=None, v_target=37 / KPH, map_turning=False, yaw=-0.1, missing=()):
+  """Every message the curve reads, this drive's and arriving; `missing` leaves services out. The car at 50 km/h, so the
   default 37 km/h curve target is one it is slowing for."""
   sm = FakeSM()
   if 'carState' not in missing:
@@ -600,50 +537,50 @@ def rail_sm(v=50 / KPH, long_active=True, scc=None, scc_src=None, v_target=37 / 
   return sm
 
 
-class Rail:
-  """A RailState driven at 20 Hz on a sim clock, as HudRail drives it."""
+class Curve:
+  """A CurveState driven at 20 Hz on a sim clock, as HudBar drives it."""
   def __init__(self, settings=HS.ALL_ON, metric=True):
-    self.s, self.t, self.settings, self.metric = HM.RailState(), 100.0, settings, metric
+    self.s, self.t, self.settings, self.metric = HM.CurveState(), 100.0, settings, metric
 
-  def step(self, sm, seconds=0.05) -> HM.RailFrame:
-    f = HM.RailFrame()
+  def step(self, sm, seconds=0.05) -> HM.CurveFrame | None:
+    f = None
     for _ in range(max(1, int(round(seconds / 0.05)))):
       self.t += 0.05
       f = self.s.update(sm, self.settings, started_frame=STARTED, now=self.t, is_metric=self.metric)
     return f
 
-  def frames(self, sm, seconds) -> list[HM.RailFrame]:
+  def frames(self, sm, seconds) -> list[HM.CurveFrame | None]:
     return [self.step(sm) for _ in range(int(round(seconds / 0.05)))]
 
 
 STARTED = 5  # the drive's started_frame; FakeSM.put() receives at frame 10
 
 
-class TestRailRules(OpenpilotTestCase):
+class TestCurveRules(OpenpilotTestCase):
   def test_a_curve(self):
-    f = Rail().step(rail_sm(scc='entering'), 1.0)
-    assert f.kind == HM.RAIL_CURVE and abs(f.curve_v - 37 / KPH) < 1e-4 and f.curve_left
+    f = Curve().step(curve_sm(scc='entering'), 1.0)
+    assert f is not None and abs(f.v - 37 / KPH) < 1e-4 and f.left
     assert (f.num, f.unit) == ("35", "km/h"), "5 km/h steps"
-    f = Rail().step(rail_sm(scc='turning', yaw=0.1), 1.0)
-    assert f.kind == HM.RAIL_CURVE and not f.curve_left, "a positive yaw rate (z down) is a right curve"
-    f = Rail(metric=False).step(rail_sm(scc='entering', v_target=38 / KPH), 1.0)
+    f = Curve().step(curve_sm(scc='turning', yaw=0.1), 1.0)
+    assert f is not None and not f.left, "a positive yaw rate (z down) is a right curve"
+    f = Curve(metric=False).step(curve_sm(scc='entering', v_target=38 / KPH), 1.0)
     assert (f.num, f.unit) == ("25", "mph"), "38 km/h = 23.6 mph: 5 mph steps"
 
   def test_a_curve_only_while_the_car_is_slowing_for_it(self):
     # route 10f t 2050: the motorway, a lane change, smart cruise control limiting with a target AT or over the car's speed ('87 km/h'
     # at 83 km/h, accelerating) - nothing to slow for, nothing shown
     for target in (83, 84, 87, 89):
-      assert Rail().step(rail_sm(scc='entering', v=83 / KPH, v_target=target / KPH), 2.0).kind == HM.RAIL_NONE, target
+      assert Curve().step(curve_sm(scc='entering', v=83 / KPH, v_target=target / KPH), 2.0) is None, target
     # it appears 2 km/h under the car's speed ...
-    r = Rail()
-    assert r.step(rail_sm(scc='entering', v=50 / KPH, v_target=49 / KPH), 1.0).kind == HM.RAIL_NONE
-    assert r.step(rail_sm(scc='entering', v=50 / KPH, v_target=47 / KPH), 1.0).kind == HM.RAIL_CURVE
+    r = Curve()
+    assert r.step(curve_sm(scc='entering', v=50 / KPH, v_target=49 / KPH), 1.0) is None
+    assert r.step(curve_sm(scc='entering', v=50 / KPH, v_target=47 / KPH), 1.0) is not None
     # ... stays while the car settles on the target and a little over (turning) ...
-    assert all(f.kind == HM.RAIL_CURVE for f in r.frames(rail_sm(scc='turning', v=47 / KPH, v_target=49.5 / KPH), 2.0))
+    assert all(f is not None for f in r.frames(curve_sm(scc='turning', v=47 / KPH, v_target=49.5 / KPH), 2.0))
     # ... and goes, after the debounce, once the target is 3 km/h or more over the car's speed
-    held = r.frames(rail_sm(scc='turning', v=47 / KPH, v_target=51 / KPH), HM.RAIL_OFF_S - 0.05)
-    assert all(f.kind == HM.RAIL_CURVE for f in held)
-    assert r.step(rail_sm(scc='turning', v=47 / KPH, v_target=51 / KPH), 0.1).kind == HM.RAIL_NONE
+    held = r.frames(curve_sm(scc='turning', v=47 / KPH, v_target=51 / KPH), HM.CURVE_OFF_S - 0.05)
+    assert all(f is not None for f in held)
+    assert r.step(curve_sm(scc='turning', v=47 / KPH, v_target=51 / KPH), 0.1) is None
 
   def test_the_curve_figure_holds_between_steps(self):
     assert [HM.curve_figure(v / KPH, True, None) for v in (37.4, 37.6, 2.0, 112.4)] == [35, 40, 5, 110]
@@ -651,91 +588,91 @@ class TestRailRules(OpenpilotTestCase):
     assert HM.curve_figure(51.6 / KPH, True, 55) == 55 and HM.curve_figure(51.4 / KPH, True, 55) == 50
     assert HM.curve_figure(38 / KPH, False, None) == 25, "mph"
     # route 10f t 336: the target ran 58-57-58-57 within half a second, and the whole-unit figure with it
-    r, figures = Rail(), []
+    r, figures = Curve(), []
     for target in (55.0, 58.0, 57.0, 58.4, 57.2, 59.0, 56.9, 58.2) * 3:
-      f = r.step(rail_sm(scc='entering', v=62 / KPH, v_target=target / KPH), 0.1)
-      if f.kind == HM.RAIL_CURVE:
+      f = r.step(curve_sm(scc='entering', v=62 / KPH, v_target=target / KPH), 0.1)
+      if f is not None:
         figures.append(f.num)
     assert figures and set(figures) == {"55"}, figures
 
   def test_a_curve_only_while_it_is_the_limit(self):
     for state in ('disabled', 'enabled', 'leaving', 'overriding'):
-      assert Rail().step(rail_sm(scc=state, scc_src='sccVision'), 1.0).kind == HM.RAIL_NONE, state
+      assert Curve().step(curve_sm(scc=state, scc_src='sccVision'), 1.0) is None, state
     for src in ('cruise', 'speedLimitAssist', 'sccMap'):
-      assert Rail().step(rail_sm(scc='entering', scc_src=src), 1.0).kind == HM.RAIL_NONE, f"{src} is the limit"
-    sm = rail_sm(scc='entering')
+      assert Curve().step(curve_sm(scc='entering', scc_src=src), 1.0) is None, f"{src} is the limit"
+    sm = curve_sm(scc='entering')
     sm['longitudinalPlanSP'].smartCruiseControl.vision.active = False
-    assert Rail().step(sm, 1.0).kind == HM.RAIL_NONE
-    assert Rail().step(rail_sm(scc='entering', v_target=255.0), 1.0).kind == HM.RAIL_NONE, "the 'unset' target"
-    assert Rail().step(rail_sm(scc='entering', v_target=0.0), 1.0).kind == HM.RAIL_NONE
+    assert Curve().step(sm, 1.0) is None
+    assert Curve().step(curve_sm(scc='entering', v_target=255.0), 1.0) is None, "the 'unset' target"
+    assert Curve().step(curve_sm(scc='entering', v_target=0.0), 1.0) is None
 
   def test_a_map_curve(self):
-    f = Rail().step(rail_sm(map_turning=True, v_target=45 / KPH), 1.0)
-    assert f.kind == HM.RAIL_CURVE and (f.num, f.unit) == ("45", "km/h") and abs(f.curve_v - 45 / KPH) < 1e-4
-    assert Rail().step(rail_sm(map_turning=True, scc_src='cruise'), 1.0).kind == HM.RAIL_NONE
+    f = Curve().step(curve_sm(map_turning=True, v_target=45 / KPH), 1.0)
+    assert f is not None and (f.num, f.unit) == ("45", "km/h") and abs(f.v - 45 / KPH) < 1e-4
+    assert Curve().step(curve_sm(map_turning=True, scc_src='cruise'), 1.0) is None
 
   def test_the_curve_keeps_its_direction_when_the_model_sees_none(self):
-    r = Rail()
-    assert r.step(rail_sm(scc='entering', yaw=0.1), 1.0).curve_left is False
-    assert r.step(rail_sm(scc='entering', yaw=0.0), 0.5).curve_left is False
-    assert Rail().step(rail_sm(scc='entering', missing=('modelV2',)), 1.0).kind == HM.RAIL_CURVE, \
+    r = Curve()
+    assert r.step(curve_sm(scc='entering', yaw=0.1), 1.0).left is False
+    assert r.step(curve_sm(scc='entering', yaw=0.0), 0.5).left is False
+    assert Curve().step(curve_sm(scc='entering', missing=('modelV2',)), 1.0) is not None, \
       "the curve needs no model: the arrow just keeps its last direction"
 
   def test_the_driver_taking_the_speed_hides_the_curve_on_the_frame(self):
     # route 10f: the gas at t 338.0, the brake at t 2285.4 - it used to stay 0.5 s
-    r = Rail()
-    assert r.step(rail_sm(scc='entering'), 1.0).kind == HM.RAIL_CURVE
-    assert r.step(rail_sm(scc='overriding', scc_src='cruise')).kind == HM.RAIL_NONE, "the gas: smart cruise overriding"
-    r = Rail()
-    assert r.step(rail_sm(scc='entering'), 1.0).kind == HM.RAIL_CURVE
-    assert r.step(rail_sm(scc='entering', long_active=False)).kind == HM.RAIL_NONE, "the brake: openpilot lets go"
-    sm = rail_sm(map_turning=True)
+    r = Curve()
+    assert r.step(curve_sm(scc='entering'), 1.0) is not None
+    assert r.step(curve_sm(scc='overriding', scc_src='cruise')) is None, "the gas: smart cruise overriding"
+    r = Curve()
+    assert r.step(curve_sm(scc='entering'), 1.0) is not None
+    assert r.step(curve_sm(scc='entering', long_active=False)) is None, "the brake: openpilot lets go"
+    sm = curve_sm(map_turning=True)
     sm['longitudinalPlanSP'].smartCruiseControl.map.state = 'overriding'
-    assert Rail().step(sm, 1.0).kind == HM.RAIL_NONE, "the map's own override state too"
+    assert Curve().step(sm, 1.0) is None, "the map's own override state too"
     # back only through the debounce, as at first
-    assert r.step(rail_sm(scc='entering')).kind == HM.RAIL_NONE
-    assert r.step(rail_sm(scc='entering'), HM.RAIL_ON_S).kind == HM.RAIL_CURVE
+    assert r.step(curve_sm(scc='entering')) is None
+    assert r.step(curve_sm(scc='entering'), HM.CURVE_ON_S) is not None
     # stale carControl says nothing about the driver: the curve stays
-    sm = rail_sm(scc='entering', long_active=False)
+    sm = curve_sm(scc='entering', long_active=False)
     sm.alive['carControl'] = False
-    assert Rail().step(sm, 1.0).kind == HM.RAIL_CURVE
+    assert Curve().step(sm, 1.0) is not None
 
   def test_a_moment_out_of_its_states_does_not_flash_the_curve(self):
-    r = Rail()
-    assert r.step(rail_sm(scc='entering'), 1.0).kind == HM.RAIL_CURVE
-    assert all(f.kind == HM.RAIL_CURVE for f in r.frames(rail_sm(scc='enabled', scc_src='cruise'), 0.4))
-    assert r.step(rail_sm(scc='entering')).kind == HM.RAIL_CURVE
-    assert r.step(rail_sm(scc='enabled', scc_src='cruise'), HM.RAIL_OFF_S + 0.05).kind == HM.RAIL_NONE
+    r = Curve()
+    assert r.step(curve_sm(scc='entering'), 1.0) is not None
+    assert all(f is not None for f in r.frames(curve_sm(scc='enabled', scc_src='cruise'), 0.4))
+    assert r.step(curve_sm(scc='entering')) is not None
+    assert r.step(curve_sm(scc='enabled', scc_src='cruise'), HM.CURVE_OFF_S + 0.05) is None
 
   def test_it_shows_after_the_debounce(self):
-    r, sm = Rail(), rail_sm(scc='entering')
-    assert all(f.kind == HM.RAIL_NONE for f in r.frames(sm, HM.RAIL_ON_S)), "not before it has held 0.3 s"
-    assert r.step(sm).kind == HM.RAIL_CURVE
+    r, sm = Curve(), curve_sm(scc='entering')
+    assert all(f is None for f in r.frames(sm, HM.CURVE_ON_S)), "not before it has held 0.3 s"
+    assert r.step(sm) is not None
 
   def test_the_toggle(self):
-    sm, off = rail_sm(scc='entering'), dataclasses.replace(HS.ALL_ON, curve=False)
-    assert Rail(off).step(sm, 1.0) == HM.RailFrame()
-    assert Rail(HS.ALL_OFF).step(sm, 1.0) == HM.RailFrame()
+    sm, off = curve_sm(scc='entering'), dataclasses.replace(HS.ALL_ON, curve=False)
+    assert Curve(off).step(sm, 1.0) is None
+    assert Curve(HS.ALL_OFF).step(sm, 1.0) is None
     # switched off mid-curve: gone on the frame, and back on it starts over (the debounce again)
-    r = Rail()
-    assert r.step(sm, 1.0).kind == HM.RAIL_CURVE
+    r = Curve()
+    assert r.step(sm, 1.0) is not None
     r.settings = off
-    assert r.step(sm).kind == HM.RAIL_NONE
+    assert r.step(sm) is None
     r.settings = HS.ALL_ON
-    assert r.step(sm).kind == HM.RAIL_NONE and r.step(sm, HM.RAIL_ON_S).kind == HM.RAIL_CURVE
+    assert r.step(sm) is None and r.step(sm, HM.CURVE_ON_S) is not None
 
   def test_missing_or_stale_messages_never_raise(self):
-    assert Rail().step(FakeSM(), 1.0) == HM.RailFrame(), "nothing received"
+    assert Curve().step(FakeSM(), 1.0) is None, "nothing received"
     for svc in ('carState', 'modelV2', 'carControl', 'longitudinalPlanSP'):
-      frames = [Rail().step(rail_sm(scc='entering', missing=(svc,)), 1.0)]
-      sm = rail_sm(scc='entering')
+      frames = [Curve().step(curve_sm(scc='entering', missing=(svc,)), 1.0)]
+      sm = curve_sm(scc='entering')
       sm.alive[svc] = False
-      frames.append(Rail().step(sm, 1.0))
-      sm = rail_sm(scc='entering')
+      frames.append(Curve().step(sm, 1.0))
+      sm = curve_sm(scc='entering')
       sm.recv_frame[svc] = STARTED - 1   # last drive's
-      frames.append(Rail().step(sm, 1.0))
+      frames.append(Curve().step(sm, 1.0))
       needed = svc in ('carState', 'longitudinalPlanSP')
-      assert all(f.kind == (HM.RAIL_NONE if needed else HM.RAIL_CURVE) for f in frames), f"{svc}: {frames}"
+      assert all((f is None) == needed for f in frames), f"{svc}: {frames}"
 
   def test_the_planned_stop_is_the_road_views(self):
     # 2026-12-27: the distance top right is gone, and nothing of the plan's stop is read here; openpilot 1.0's own white
@@ -743,7 +680,6 @@ class TestRailRules(OpenpilotTestCase):
     # across the path on a bend, and no blinking while the plan hovers (test_hud_road.py)
     for gone in ("plan_stop_m", "stop_figure", "fmt_stop_dist", "RAIL_STOP", "HudFrame", "build_frame", "TIMER_DELAY_S"):
       assert not hasattr(HM, gone), gone
-    assert "stop_m" not in {f.name for f in dataclasses.fields(HM.RailFrame)}
     src = MODEL_VIEW.read_text(encoding="utf-8")
     assert "_stop_bar_hidden" not in src and "HONDA_ELESYS" not in src
     forks = [line for line in src.splitlines() if "FORK(HUD)" in line and "radar" not in line.lower()]
@@ -912,29 +848,8 @@ class TestTakeControlPrompts(OpenpilotTestCase):
         assert not small_prompt(ui_alert(name, et, a), HS.ALL_ON), f"{name}/{et}"
 
 
-class TestAlertRules(OpenpilotTestCase):
-  def test_the_pending_limit(self):
-    sm = drive(limit=50)
-    assert pending_limit(sm, True) == (50, 0)
-    assert pending_limit(sm, False) == (round(50 / KPH * 2.23694), 0)
-    assert pending_limit(drive(limit=50, offset=5), True) == (50, 5), "the offset, as sunnypilot's sign shows it"
-    assert pending_limit(drive(limit=50, offset=-3), True) == (50, -3)
-    assert pending_limit(FakeSM(), True) == (0, 0)
-
-  def test_the_target_speed(self):
-    # what the confirm sets: limit + offset, rounded as sunnypilot's arrow and the alert's '+' / '-' round it
-    assert target_speed(drive(limit=50), True) == 50
-    assert target_speed(drive(limit=50, offset=5), True) == 55
-    assert target_speed(drive(limit=50, offset=-3), True) == 47
-    assert target_speed(drive(limit=50), False) == round(50 / KPH * 2.23694) == 31
-    assert target_speed(drive(limit=0), True) == 0 and target_speed(FakeSM(), True) == 0, "no limit: nothing to show"
-    for limit, offset in ((60, 0), (80, 10), (40, -5), (110, 7)):
-      sm = drive(limit=limit, offset=offset)
-      final = sm['longitudinalPlanSP'].speedLimit.resolver.speedLimitFinalLast
-      for metric, conv in ((True, 1.0), (False, 0.621371)):
-        assert target_speed(sm, metric) == round(round(final * 3.6, 1) * conv), (limit, offset, metric)
-
-  def test_the_target_is_what_the_confirm_stores_and_max_then_shows(self):
+class TestTheSpeedAPressSets(OpenpilotTestCase):
+  def test_it_is_what_the_confirm_stores_and_max_then_shows(self):
     # cruise_ext.py: v_cruise_kph = clip(round(speed_limit_final_last_kph, 1), v_cruise_min, V_CRUISE_MAX); the MAX number
     # then shows round(v_cruise * KM_TO_MILE) in mph. The constants are the ones the confirm and the MAX number use.
     from openpilot.sunnypilot.selfdrive.car import cruise_ext
@@ -945,30 +860,26 @@ class TestAlertRules(OpenpilotTestCase):
     for metric in (True, False):
       assert HM.cruise_min_kph(metric, False) == get_minimum_set_speed(metric) and HM.cruise_min_kph(metric, True) == 8
 
-    def final(kph):
-      sm = drive(limit=kph)
-      sm['longitudinalPlanSP'].speedLimit.resolver.speedLimitFinalLast = kph / KPH
-      return sm
+    def target(limit, metric=True, percent=0.0, pcm=True):
+      return HM.confirm_target(limit, is_metric=metric, offset_type=HM.OFFSET_PERCENT, offset_value=percent, pcm_cruise_speed=pcm)
+    assert target(50) == 50 and target(0) == 0
+    assert HM.confirm_target(50, is_metric=True, offset_type=HM.OFFSET_FIXED, offset_value=-3) == 47
     # a .5 tie in mph: 50 mph + 5 % is 84.49 km/h, stored as 84.5 = 52.506 mph -> MAX shows 53 (not round(52.50) = 52)
-    assert target_speed(final(50 * 1.609344 * 1.05), False) == 53
+    assert target(50, metric=False, percent=5) == 53
     # under the floor: a 10 km/h shared zone on a button-managed car sets 30; with pcmCruiseSpeed 8 is the floor
-    assert target_speed(final(10), True, pcm_cruise_speed=False) == 30
-    assert target_speed(final(10), True) == 10 and target_speed(final(5), True) == 8
+    assert target(10, pcm=False) == 30 and target(10) == 10 and target(5) == 8
     # over the top: no more than V_CRUISE_MAX
-    assert target_speed(final(160), True) == 145
+    assert target(160) == 145
     # a % offset: 45 km/h + 10 % = 49.5, stored 49.5, shown 50 (round half even: 50)
-    assert target_speed(final(49.5), True) == 50
+    assert target(45, percent=10) == 50
 
-  def test_the_box_and_the_banner_ask_the_same_question(self):
-    # the HUD renderer's 'is the box up this frame' and the confirm's own drawing share confirm_target(): the
-    # face never makes way for a box that is not drawn, nor stays under one that is
-    src = (Path(HM.__file__).parent / "hud_alerts.py").read_text(encoding="utf-8")
-    confirm = src[src.index("def _draw_confirm("):]
-    box = src[src.index("def box_alert("):src.index("def _draw_confirm(")]
-    assert "target = confirm_target(alert)" in confirm and "confirm_target(alert) > 0" in box
-    assert "target_speed(" not in confirm, "one place computes the target"
-    note = confirm[confirm.index("note = \"\""):confirm.index("pending_max.publish(")]
-    assert "d = target - limit" in note, "the note adds up to the number beside it"
+  def test_the_question_has_one_place(self):
+    # the panel's box is the planner's question (assist.askKey, askTarget), never read from the alert's words; the alert
+    # over the road is drawn as nothing exactly when a key takes it - or as the banner no box stands for
+    bar = HUD_BAR.read_text(encoding="utf-8")
+    assert "assist.askKey" in bar and "assist.askTarget" in bar and "confirm_lower" not in bar and "frame_alert" not in bar
+    for gone in ("pending_max", "confirm_target(", "def box_alert", "def _draw_confirm", "confirm_banner"):
+      assert gone not in HUD_ALERTS.read_text(encoding="utf-8"), gone
 
 
 # ------------------------------------------------------------------------------------------- compact alerts
@@ -1171,9 +1082,18 @@ class TestCompactAlerts(OpenpilotTestCase):
       return SimpleNamespace(alert_type=f"{name}/{HM.COMPACT_TYPES.get(name, 'warning')}", status=0, visual_alert=0)
     for name in HM.COMPACT_QUIET:
       assert HM.frees_top_icons(a(name), HS.ALL_ON) and not HM.frees_top_icons(a(name), with_(compact_limit=False))
-    for name in (HM.CONFIRM_EVENT, *HM.COMPACT_DISENGAGE, *HM.COMPACT_TURN, "steerSaturated", "manualRestart"):
+    for name in (*HM.COMPACT_DISENGAGE, *HM.COMPACT_TURN, "steerSaturated", "manualRestart"):
       assert not HM.frees_top_icons(a(name), HS.ALL_ON), "a banner and the MAX number would share the top left"
     assert not HM.frees_top_icons(prompt("steerSaturated"), HS.ALL_ON), "the steering limit is a banner"
+    # the confirm that names a key is the side panel's box, nothing over the road; the one that asks for a set speed (a car
+    # with its own cruise control) is a banner
+    for words, free in (("Press + to confirm speed limit", True), ("Press - to confirm speed limit", True),
+                        ("Speed Limit Assist: set to 60 km/h to engage", False)):
+      confirm = SimpleNamespace(alert_type=f"{HM.CONFIRM_EVENT}/warning", status=0, visual_alert=0, text1=words, text2="")
+      assert HM.frees_top_icons(confirm, HS.ALL_ON) == free, words
+      assert HM.compact_kind(confirm, HS.ALL_ON) == HM.COMPACT_LIMIT_KIND, words
+      assert HM.compact_kind(confirm, with_(compact_limit=False)) == HM.COMPACT_NONE, "off: sunnypilot's full-screen alert"
+      assert not HM.frees_top_icons(confirm, with_(compact_limit=False)), words
 
   def test_banner_words(self):
     def a(name, t1="x", t2=""):
@@ -1183,30 +1103,11 @@ class TestCompactAlerts(OpenpilotTestCase):
     assert HM.compact_text(a('laneTurnRight')) == ("TURNING RIGHT", "")
     assert HM.compact_text(a('other', "Some Text", "Line Two")) == ("Some Text", "line two")
     assert set(HM.COMPACT_TEXT) == HM.COMPACT_DISENGAGE | HM.COMPACT_TURN | {'steerSaturated'}
-    assert HM.confirm_text("Press + to confirm speed limit") == "press + to confirm"
-    assert HM.confirm_text("Press - to confirm speed limit") == "press - to confirm"
-    assert HM.confirm_text("Speed Limit Assist: set to 60 km/h to engage") == "speed limit assist: set to 60 km/h to engage"
+    assert HM.compact_text(a('speedLimitPreActive', "Speed Limit Assist: set to 60 km/h to engage")) == \
+      ("Speed Limit Assist", "set to 60 km/h to engage"), "one line of 38 letters would not fit"
     assert HM.confirm_lower("Press - to confirm speed limit") is True
     assert HM.confirm_lower("Press + to confirm speed limit") is False
     assert HM.confirm_lower("Speed Limit Assist: set to 60 km/h to engage") is None
-
-  def test_the_prompt_says_the_key_and_the_speed(self):
-    # owner, 2026-10-12: 'press - to set 100', not 'press - to confirm' - the key the alert names (sunnypilot's text says
-    # the button the confirm accepts since batch 2), the set speed that press gives
-    assert HM.confirm_prompt("Press - to confirm speed limit", 100) == "press - to set 100"
-    assert HM.confirm_prompt("Press + to confirm speed limit", 55) == "press + to set 55"
-    assert HM.confirm_prompt("Press + to confirm speed limit", 0) == "press + to confirm", "no limit: no number"
-    pcm = "Speed Limit Assist: set to 60 km/h to engage"
-    assert HM.confirm_prompt(pcm, 60) == HM.confirm_text(pcm), "a text naming no key keeps its own words"
-    assert HM.prompt_parts("press - to set 100") == ("press", "to set 100")
-    assert HM.prompt_parts("press + to set 55") == ("press", "to set 55")
-    assert HM.prompt_parts("press + to confirm") == ("press", "to confirm")
-    assert HM.prompt_parts(HM.confirm_text(pcm)) is None
-    for src in (Path(HM.__file__).parent / n for n in ("hud_draw.py", "hud_renderer.py")):
-      assert "to confirm" not in src.read_text(encoding="utf-8"), f"{src.name}: the old wording"
-    alerts = (Path(HM.__file__).parent / "hud_alerts.py").read_text(encoding="utf-8")
-    confirm = alerts[alerts.index("def _draw_confirm("):]
-    assert "confirm_text(" not in confirm and confirm.count("confirm_prompt(alert.text1, ") == 2, "the card and the banner"
 
 
 # ------------------------------------------------------------------------------------------- sunnylink
@@ -1222,29 +1123,22 @@ class TestSunnylink(OpenpilotTestCase):
     assert panel["label"] == "Visuals" and sec["title"] == "HUD"
     keys = [it["key"] for it in sec["items"]]
     assert sorted(keys) == sorted(HS.KEYS)
-    assert keys[:3] == [HS.PARAM_STOPPED_BANNER, HS.PARAM_APPROACHING_LIMIT, HS.PARAM_LIMIT_STYLE], \
-      "the style next to what it styles"
+    assert keys[:2] == [HS.PARAM_STOPPED_BANNER, HS.PARAM_APPROACHING_LIMIT]
 
   def test_widgets_match_the_param_types(self):
     _, sec = hud_section()
     for it in sec["items"]:
-      assert it["widget"] == ("option" if it["key"] == HS.PARAM_LIMIT_STYLE else "toggle"), it["key"]
+      assert it["widget"] == "toggle", it["key"]
       assert it.get("title") and it.get("description"), it["key"]
       assert "visibility" not in it and "enablement" not in it, f"{it['key']}: every setting stands alone, any time"
 
-  def test_the_limit_style_item(self):
-    # the json the app reads, in step with the yaml it is compiled from, and with the values the UI knows
+  def test_the_json_is_the_yamls(self):
+    # the json the app reads, in step with the yaml it is compiled from
     import yaml
     _, sec = hud_section()
-    item = next(it for it in sec["items"] if it["key"] == HS.PARAM_LIMIT_STYLE)
     src = yaml.safe_load(VISUALS_YAML.read_text(encoding="utf-8"))
     hud = next(s for s in src["sections"] if s["id"] == "hud_comma4")
-    assert item == next(it for it in hud["items"] if it["key"] == HS.PARAM_LIMIT_STYLE), "settings_ui.json is stale"
-    assert [o["value"] for o in item["options"]] == list(HS.STYLES)
-    assert [o["label"] for o in item["options"]] == ["Split Card", "Stock-plus"]
-    assert item["title"] == "Limit Change Style"
-    for words in ("Split Card", "Stock-plus", "press - to set 100", "while driving"):
-      assert words in item["description"], words
+    assert sec["items"] == hud["items"] and sec["description"] == hud["description"], "settings_ui.json is stale"
 
   def test_shown_for_a_comma_4_only(self):
     _, sec = hud_section()
@@ -1255,18 +1149,24 @@ class TestSunnylink(OpenpilotTestCase):
     by_key = {it["key"]: it for it in sec["items"]}
     a = by_key[HS.PARAM_APPROACHING_LIMIT]
     assert a["title"] == "Approaching Limit"
-    for words in ("lower or higher", "15 seconds or 500 m", "tunnel", "now", "face"):
+    for words in ("lower or higher", "black panel", "15 seconds or 500 m", "last 50 m", "still 80", "at sign", "at the sign the box still asks", "tunnel"):
       assert words in a["description"], words
-    assert "flashes twice" in by_key[HS.PARAM_COMPACT_LIMIT]["description"]
+    c = by_key[HS.PARAM_COMPACT_LIMIT]
+    for words in ("black panel", "still 80", "flashes it is not set yet", "MAX shows the new set speed"):
+      assert words in c["description"], words
+    for it in sec["items"]:   # what the cards over the road were called, and where the curve was
+      for gone in ("Limit Change Style", "Split Card", "Stock-plus", "above the confidence ball"):
+        assert gone not in it["description"], (it["key"], gone)
 
   def test_the_curve_and_the_distance_bars_say_what_they_are(self):
     _, sec = hud_section()
     by_key = {it["key"]: it for it in sec["items"]}
-    assert "target speed" in by_key[HS.PARAM_CURVE]["description"]
+    for words in ("target speed", "black panel", "question"):
+      assert words in by_key[HS.PARAM_CURVE]["description"], words
     bars = by_key[HS.PARAM_DISTANCE_BARS]
     assert bars["title"] == "Car and Distance Bars"
-    for words in ("black panel", "Off by default", "dash"):
-      assert words in bars["description"], words
+    for words in ("black panel", "Off by default", "dash", "covers the bars while it"):
+      assert words in " ".join(bars["description"].split()), words
 
   def test_the_device_page_has_the_bars_too(self):
     src = (ROOT / "selfdrive/ui/mici/layouts/settings/driving.py").read_text(encoding="utf-8")
@@ -1276,35 +1176,35 @@ class TestSunnylink(OpenpilotTestCase):
 
 
 # ------------------------------------------------------------------------------------------- upstream files
-def marked(path: Path, needles, window=3):
+def marked(path: Path, needles, window=3, marker="FORK(HUD)"):
   lines = path.read_text(encoding="utf-8").splitlines()
   for needle in needles:
     idx = next((i for i, line in enumerate(lines) if needle in line), None)
     assert idx is not None, f"{path.name}: {needle!r} not found"
-    assert any("FORK(HUD)" in line for line in lines[max(0, idx - window):idx + 1]), \
-      f"{path.name}:{idx + 1}: {needle!r} has no FORK(HUD) marker"
+    assert any(marker in line for line in lines[max(0, idx - window):idx + 1]), \
+      f"{path.name}:{idx + 1}: {needle!r} has no {marker} marker"
 
 
 class TestUpstreamHunks(OpenpilotTestCase):
   def test_every_hook_in_an_upstream_file_is_marked(self):
-    marked(ROAD_VIEW, ("hud_rail import HudRail", "self._hud_rail = HudRail(", "self._hud_rail.render(",
-                       "import hud_alerts", "hud_alerts.frees_top_icons(", "radar_dots.draw(hud_draw.occupied.turn())",
+    marked(ROAD_VIEW, ("import hud_alerts", "hud_alerts.frees_top_icons(", "radar_dots.draw(hud_draw.occupied.turn())",
                        "self._hud_renderer.alert_renderer = self._alert_renderer", "hud_alerts.before_alerts(",
                        "hud_alerts.covers_road(", "self._hud_renderer.lane_block_right()",
-                       "self._hud_rail.hide(ball_hidden)", "hud_draw.occupied.add("), window=4)
+                       "self._hud_renderer.bar.update(show_navigation)", "column = rl.Rectangle(", "self._hud_renderer.bar.render(column",
+                       "hud_draw.occupied.add("), window=4)
+    marked(ROAD_VIEW, ("hud_close_follow import CloseFollowMark", "self._close_follow_mark = CloseFollowMark(",
+                       "self._close_follow_mark.hide()", "self._close_follow_mark.render("), window=5, marker="FORK(CLOSE-FOLLOW)")
     marked(LONG_INDICATOR, ("import bars_shown", "bars_shown()]"), window=0)
-    marked(BALL, ("self.hud_floor_y = -math.inf", "max(dot_height, self.hud_floor_y)", "self.hud_box: tuple",
-                  "self.hud_box = None", "self.hud_box = (dot_x"), window=0)
     marked(ALERTS, ("import hud_alerts", "hud_alerts.draw_compact(", "meta.laneChangeDirection"))
     marked(PARAMS_KEYS, [f'"{k}"' for k in HS.KEYS], window=12)
     marked(VISUALS_YAML, ("id: hud_comma4",))
     marked(MICI_SETTINGS, ("import cloudlog", "def gateway_icon():", "icons_mici/gateway.png", "gateway_icon())"), window=5)
     marked(REPO / ".gitattributes", ("icons_mici/gateway.png -filter",))
-    marked(HUD_RENDERER_SP, ("import hud_alerts, hud_draw", "pending_max.drawer = True", "self._draw_pending_max(rect)",
-                             "def drawing_top_icons", "def _draw_pending_max", "def lane_block_right",
-                             "self._draw_approach(rect)", "def _draw_approach", "def _approach_blocker",
-                             "def _draw_set_speed", "def _draw_card", "def set_wheel_critical_icon",
-                             "def _draw_steering_wheel"))
+    marked(HUD_RENDERER_SP, ("import hud_alerts, hud_draw", "hud_bar import HudBar", "self.bar = HudBar()",
+                             "def drawing_top_icons", "def lane_block_right", "def _popup_due", "def _occupy_max",
+                             "def set_can_draw_top_icons", "def _frame_alert", "def _lane_block_left",
+                             "def _draw_set_speed", "def set_wheel_critical_icon", "def _draw_steering_wheel"))
+    marked(HUD_RENDERER_SP, ("def _draw_camera", "def _camera_place"), marker="FORK(NSW-CAMERAS)")
 
   def test_the_drives_start_is_read_as_ui_state_keeps_it(self):
     # sync1207: commaai #39385 made ui_state.started_frame private (_started_frame), and reading the old name raises - on
@@ -1313,7 +1213,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert "self._started_frame: int = 0" in (ROOT / "selfdrive/ui/ui_state.py").read_text(encoding="utf-8")
     assert "return ui_state._started_frame" in HUD_ALERTS.read_text(encoding="utf-8")
     tests = [Path(__file__).parent / f for f in ("test_hud_render.py", "test_hud_camera.py", "test_hud_lane_block.py",
-                                                 "test_radar_dots.py", "test_hud_bend.py")]
+                                                 "test_radar_dots.py", "test_hud_bend.py", "test_hud_bar.py")]
     for f in sorted((ROOT / "selfdrive/ui/sunnypilot/mici/onroad").glob("*.py")) + tests:
       assert "ui_state.started_frame" not in f.read_text(encoding="utf-8"), f.name
 
@@ -1328,10 +1228,14 @@ class TestUpstreamHunks(OpenpilotTestCase):
       "no alert: the stock answer, untouched"
     assert road.index("set_wheel_critical_icon(warning") < road.index("hud_alerts.before_alerts(") < \
       road.index("self._alert_renderer.render(self._content_rect)"), "the frame's alert, before the alert renderer ends it"
-    rail, ball = road.index("self._hud_rail.render(self._content_rect)"), \
+    mark, ball = road.index("self._close_follow_mark.render(self._content_rect)"), \
       road.index("self._confidence_ball.render(self._content_rect)")
-    assert road.index("self._hud_renderer.render(self._content_rect)") < rail < ball < road.index("rl.end_scissor_mode()"), \
-      "the rail is in the ball's strip, over the picture, and sets its floor first"
+    assert road.index("self._hud_renderer.render(self._content_rect)") < mark < ball < road.index("rl.end_scissor_mode()"), \
+      "close follow's mark is in the ball's strip, over the picture, under the ball"
+    # 2026-12-27: what the side panel's middle shows is decided before the MAX number asks, and drawn once the panel is
+    assert road.index("self._hud_renderer.bar.update(") < road.index("self._hud_renderer.set_can_draw_top_icons(") < \
+      road.index("self._render_left_panel(show_navigation)") < road.index("self._hud_renderer.bar.render(")
+    assert road.index("rl.end_scissor_mode()") < road.index("self._hud_renderer.bar.render("), "outside the camera's scissor"
     # 2026-12-26: D8 (a), the panel on the right on this car, is gone - the panel is upstream's, for every car
     for gone in ("_panel_on_right", "panel_right", "HONDA_ELESYS"):
       assert gone not in road, gone
@@ -1339,13 +1243,21 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert "def _render_left_panel(self, show_navigation: bool):" in road and "self._render_left_panel(show_navigation)" in road
     panel = road[road.index("  def _render_left_panel("):road.index("  def close(self")]
     assert "FORK" not in panel, "upstream's own"
-    src = BALL.read_text(encoding="utf-8")
-    render = src[src.index("  def _render(self"):]
     # 2026-12-27: the bars' toggle asks one thing more of upstream's own fade, and the speed dial's half is untouched
     long_src = LONG_INDICATOR.read_text(encoding="utf-8")
     assert "np.array([not long, bars_shown()]) * self._should_draw" in long_src and long_src.count("FORK") == 2
-    assert render.index("dot_height = self._rect.y + dot_height") < render.index("max(dot_height, self.hud_floor_y)") < \
-      render.index("draw_circle_gradient("), "the floor applies to the stock position, before it is drawn"
+
+  def test_the_confidence_ball_is_upstreams(self):
+    # the curve above it had moved it down (a floor in upstream's file). It moved into the side panel, and the file is
+    # upstream's again; where the ball is - for the radar dots and close follow's mark - our own half works out
+    src = BALL.read_text(encoding="utf-8")
+    assert "FORK" not in src and "hud_" not in src
+    for literal in ("status_dot_radius = 16", "margin = 10",
+                    "dot_x = self._rect.x + self._rect.width - margin - status_dot_radius",
+                    "dot_height = (1 - self._confidence_filter.x) * (self._rect.height - 2 * (status_dot_radius + margin)) + status_dot_radius + margin"):
+      assert literal in src, f"{literal!r}: ConfidenceBallSP.hud_box repeats it"
+    sp = (ROOT / "selfdrive/ui/sunnypilot/mici/onroad/confidence_ball.py").read_text(encoding="utf-8")
+    assert "FORK(HUD)" in sp and "r, margin = 16, 10" in sp
 
   def test_the_old_confirm_drawing_is_gone(self):
     # round 5 (D0.3): the full-screen confirm is sunnypilot's own again - no hook in _draw_icons, no drawing behind it
@@ -1364,7 +1276,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     # the HUD renderer - the last to ask - has drawn
     assert "will_render(" not in src, "through hud_alerts.frame_alert"
     assert HUD_ALERTS.read_text(encoding="utf-8").count("ar.will_render()") == 1
-    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): the confirm's card, the coming limit")]
+    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): a left lane-block tile counts as a top icon")]
     assert render.rstrip().endswith("hud_alerts.frame_alert.clear()  # FORK(HUD): the last to ask this frame")
 
   def test_the_frame_alert_is_looked_up_once_a_frame(self):
@@ -1390,49 +1302,54 @@ class TestUpstreamHunks(OpenpilotTestCase):
     ar.answer = ("b", False)
     assert fa.get(ar) == ("b", False) and ar.n == 3, "a new SubMaster frame too"
 
-  def test_the_confirms_target_is_drawn_by_the_sunnypilot_subclass(self):
-    # design A needs no upstream change: the alert renderer publishes, the subclass draws after the stock HUD
+  def test_nothing_of_the_cards_over_the_road_is_left(self):
+    # 2026-12-27: the coming limit's and the confirm's cards, their style, the right rail and the ball's floor
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw
+    onroad = ROOT / "selfdrive/ui/sunnypilot/mici/onroad"
+    assert not (onroad / "hud_rail.py").exists()
+    for module, names in ((HM, ("MaxCard", "CARD_APPROACH", "CARD_CONFIRM", "RailState", "RailFrame", "pending_limit", "target_speed",
+                                "box_outline", "box_breath", "ease_out", "ease_in_out", "armed_text", "confirm_text", "confirm_prompt")),
+                          (hud_draw, ("split_card", "stock_plus_card", "max_card", "approach_now", "max_sizes")),
+                          (hud_alerts, ("PendingMax", "pending_max", "confirm_target", "box_alert")),
+                          (HS, ("PARAM_LIMIT_STYLE", "STYLES", "STYLE_SPLIT", "STYLE_STOCK_PLUS"))):
+      for name in names:
+        assert not hasattr(module, name), f"{module.__name__}.{name}"
+    for path in [*onroad.glob("*.py"), ROAD_VIEW, BALL, ALERTS]:
+      text = path.read_text(encoding="utf-8")
+      for gone in ("hud_rail", "HudRail", "hud_floor_y", "_draw_card", "_draw_approach", "_draw_pending_max", "limit_style"):
+        assert gone not in text, f"{path.name}: {gone}"
+
+  def test_the_side_panels_item_is_drawn_by_the_sunnypilot_subclass(self):
     assert "FORK" not in HUD_RENDERER.read_text(encoding="utf-8"), "upstream's HUD renderer is untouched"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): the confirm's card, the coming limit")]
-    assert render.index("super()._render(rect)") < render.index("self._draw_pending_max(rect)") < \
-      render.index("self._draw_approach(rect)"), "over the stock HUD"
-    assert "hud_alerts.pending_max.drawer = True" in src, "without the subclass the confirm stays the banner"
-    tops = src[src.index("  def drawing_top_icons"):src.index("  def _box_top_icon")]
-    assert "super().drawing_top_icons() or self._box_top_icon() or self._approach_top_icon()" in tops, \
-      "top icons as the stock MAX number is"
-    blocked = src[src.index("  def _approach_blocker"):src.index("  def _approach_top_icon")]
-    for who in ("self._frame_alert()[0]", "frees_top_icons(alert)", "self._pending is not None",
-                "self._max_place_alpha() > 1e-2"):
-      assert who in blocked, f"the coming limit gives way to: {who}"
-    draw = src[src.index("  def _draw_approach"):]
-    assert "self._approach_alpha.x * (1.0 - self._max_place_alpha())" in draw, "it cross-fades with MAX"
-    # sync1207 (D10): upstream draws its driving-personality popup in MAX's place; the cards give way to it as to MAX
-    place = src[src.index("  def _max_place_alpha"):src.index("  def _current_text")]
-    assert "self._set_speed_alpha_filter.x" in place and "self._personality_alpha_filter.x if self.is_cruise_set" in place
+    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): a left lane-block tile counts as a top icon")]
+    assert render.index("super()._render(rect)") < render.index("self._draw_camera(rect)") < render.index("self._lane_block.render(rect)")
+    # only a lane-block tile adds to upstream's top icons; what the side panel shows is none (it is not over the road), and
+    # under navigation it takes the MAX number's place through set_can_draw_top_icons
+    tops = src[src.index("  def drawing_top_icons"):src.index("  def _update_one_bar")]
+    assert "super().drawing_top_icons() or self._lane_block_left()" in tops
+    assert "can_draw_top_icons and not self._lane_block_left() and not self.bar.takes_max()" in src
+    # no second state machine: the panel's item is worked out from the plan, ApproachState and CurveState every frame
+    bar = HUD_BAR.read_text(encoding="utf-8")
+    item = bar[bar.index("def bar_item("):bar.index("class HudBar:")]
+    assert "self." not in item and "ApproachState()" in bar and "CurveState()" in bar
     road = ROAD_VIEW.read_text(encoding="utf-8")
     assert road.index("self._alert_renderer.render(self._content_rect)") < \
-      road.index("self._hud_renderer.render(self._content_rect)"), "the alerts publish before the HUD draws, each frame"
-    alerts = HUD_ALERTS.read_text(encoding="utf-8")
-    confirm = alerts[alerts.index("def _draw_confirm("):]
-    assert confirm.index("pending_max.publish(") < confirm.index("return\n") < confirm.index("hd.confirm_banner("), \
-      "the box or the banner, never both"
+      road.index("self._hud_renderer.render(self._content_rect)"), "the alerts are drawn before the HUD, each frame"
 
-  def test_the_private_upstream_names_the_card_relies_on(self):
+  def test_the_private_upstream_names_the_hud_relies_on(self):
     # HudRendererSP overrides and reads upstream HudRenderer internals (docs/fork/README.md, the auto-merged files to
-    # review): an upstream rename would not conflict, it would quietly break the card - so name them here
+    # review): an upstream rename would not conflict, it would quietly break the HUD - so name them here
     up = HUD_RENDERER.read_text(encoding="utf-8")
     # sync1207: the stock MAX number is faded by the disengaged status weight (no longer 'and self._engaged)' in its
     # filter's input), drawn by _draw_text over a drop shadow of its own (no longer a radial disc), and shares its place
     # with the driving-personality popup (_personality_alpha_filter, _show_personality)
     for name in ("def _draw_set_speed(self, rect", "self._set_speed_alpha_filter = ", "self._engaged = ",
                  "self._can_draw_top_icons = ", "self.is_cruise_set = ", "CRUISE_DISABLED_CHAR = ", "KM_TO_MILE = ",
-                 "set_speed: int = ", "max_speed: int = ", "rl.Vector2(x + 13 + 4, y + 3 - 8 - 3 + 4)",
-                 "rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4)",
-                 "engaged = 1 - self._status.weight(UIStatus.DISENGAGED)",
+                 "SET_SPEED_NA = ", "SET_SPEED_PERSISTENCE = ", "set_speed: int = ", "max_speed: int = ",
+                 "rl.Vector2(x + 13 + 4, y + 3 - 8 - 3 + 4)", "rl.Vector2(x + 25, y + FONT_SIZES.set_speed - 7 + 4)",
+                 "engaged = 1 - self._status.weight(UIStatus.DISENGAGED)", "self._set_speed_changed_time",
                  "self._personality_alpha_filter = ", "self._show_personality = ",
-                 "_text_shadows: dict", "def _text_shadow(", "SHADOW_PAD = ",
-                 "import SHADOW_ALPHA, SHADOW_OFFSET", "int(255 * SHADOW_ALPHA * alpha)",
                  # 2026-12-27, the wheel under a small take-control prompt (PromptStatus)
                  "def set_wheel_critical_icon(self, critical: bool)", "def _draw_steering_wheel(self, rect",
                  "self._wheel_critical_filter = ", "self._status = StatusFade(",
@@ -1440,22 +1357,12 @@ class TestUpstreamHunks(OpenpilotTestCase):
                  "critical = self._wheel_critical_filter.update(self._show_wheel_critical) * engaged",
                  "status_color = self._status.color("):
       assert name in up, f"upstream HudRenderer changed: {name!r}"
-    draw = (Path(HM.__file__).parent / "hud_draw.py").read_text(encoding="utf-8")
-    sizes = draw[draw.index("def max_sizes"):draw.index("def _max_ink")]
-    assert "FONT_SIZES.set_speed, FONT_SIZES.max_speed, FONT_SIZES.set_speed - 7 + 4" in sizes, "the stock sizes, not copies"
-    assert "stock._text_shadows" in draw and "stock._text_shadow(" in draw and "stock.SHADOW_PAD" in draw and \
-      "stock.SHADOW_ALPHA" in draw, \
-      "the card turning into MAX brings in the stock MAX number's own shadow"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    cur = src[src.index("  def _current_text"):src.index("  def _draw_card")]
-    assert "not self._engaged" in cur, "no MAX named while the stock MAX is not drawn (review M1)"
-    card = src[src.index("  def _draw_card"):src.index("  def _frame_alert")]
-    assert "hud_alerts.ball_strip.left - CARD_STRIP_GAP" in card and "max_right=" in card, "the card keeps left of the ball's strip"
     # 2026-12-26: the popup's 'close follow' at a size that fits, through upstream's own FONT_SIZES, put back at once
     assert "personality: int = " in up and "FONT_SIZES.personality" in up and "SET_SPEED_PERSISTENCE" in up
-    speed = src[src.index("  def _draw_set_speed"):src.index("  def lane_block_right")]
+    speed = src[src.index("  def _draw_set_speed"):src.index("  def _popup_due")]
     assert "dataclasses.replace(sizes, personality=CLOSE_FOLLOW_SIZE)" in speed and \
-      "self._personality, stock_hud.FONT_SIZES = personality, sizes" in speed[speed.index("finally:"):]
+      "self._can_draw_top_icons, self._personality, stock_hud.FONT_SIZES = can_draw, personality, sizes" in speed[speed.index("finally:"):]
 
 
 # ------------------------------------------------------------------------------------------- the gateway icon

@@ -19,10 +19,10 @@ owner's own three lines got upstream's new name ([The owner's port](#the-owners-
 
 * The screen after the update looks different in places: upstream draws it another way, moved the driver face, the wheel and
   the indicator into a left column, and shows a popup when the distance button changes the personality. The first build
-  kept that column on the right on your car; since 2026-12-26 it is on the left, and the curve and the confidence ball are top
-  right over the camera picture. Since 2026-12-27 a white bar across your lane shows where the driving model would stop, as
+  kept that column on the right on your car; since 2026-12-26 it is on the left, with the confidence ball top right over the
+  camera picture, and since 2026-12-27 a new speed limit and the curve are shown in the middle of that column. Since 2026-12-27 a white bar across your lane shows where the driving model would stop, as
   upstream draws it but for two corrections (D9 below); it does not say whether openpilot brakes for it. The indicator in the black column (the car ahead and the distance bars) is hidden unless you turn
-  Car and Distance Bars on.
+  Car and Distance Bars on; a new limit or a curve covers it while it lasts.
 * New alert sounds. A driver alert and a system alert no longer sound the same, and the critical ones are louder.
 * Driver monitoring looks for sleep all the time. Expect more alerts at night or with sunglasses, and too many of them end
   openpilot for that drive.

@@ -16,11 +16,10 @@ stock drawing. The camera view is x 72..536, right of the side panel, and the ri
 sync1207 the turn-intent arrow over the wheel was kept up under the tile; upstream removed that arrow with the side
 panel's move, commaai #39317.)
   * the tile on the blinker's side - right or left - and only there; EDGE and CAR differ only in the word;
-  * a right tile has the top right, as upstream's lane-change alert does: the confidence ball and the right rail are hidden
-    while it is up;
-  * a left tile has the top left: the stock MAX number makes way - and (push7, with the MAX card of
-    HudLimitStyle) the coming limit's card in either style, which goes on the frame and comes back once the tile has
-    faded out; a right tile leaves the card drawn, clear of it; the confirm's card, an alert, cuts the tile;
+  * a right tile has the top right, as upstream's lane-change alert does: the confidence ball is hidden while it is up, and
+    the driving-personality popup, whose words are wide enough to reach it, makes way;
+  * a left tile has the top left: the stock MAX number makes way; the coming limit and its question, in the side panel
+    (hud_bar.py), stay up beside either tile; the confirm, an alert, cuts the tile;
   * a refused nudge flashes the rim twice, then the rim is still;
   * when the block clears the tile goes on the frame the stock 'steer right' alert comes (never a struck-through arrow
     over its green one), that alert and its green arrow take the corner, and the screen is then the stock one pixel for
@@ -203,12 +202,12 @@ class TestHooks(OpenpilotTestCase):
     for needle in ("hud_lane_block import LaneBlockTile  # FORK(HUD)",
                    "self._lane_block_now()  # FORK(HUD)",
                    "self._lane_block.render(rect)  # FORK(HUD)",
-                   "or self._approach_top_icon() or self._lane_block_left()",
-                   "if self._lane_block_left():  # FORK(HUD): the lane-block tile has the top left\n      return APPROACH_CUT",
-                   "if self._lane_block_left():  # FORK(HUD): the lane-block tile has the top left; the box"):
+                   "return super().drawing_top_icons() or self._lane_block_left()",
+                   "popup_cut = self._show_personality and self._lane_block.covers_right()",
+                   "can_draw_top_icons and not self._lane_block_left()"):
       assert needle in src, needle
-    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): the confirm's card, the coming limit")]
-    assert render.index("self._draw_approach(rect)") < render.index("self._lane_block.render(") < \
+    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): a left lane-block tile counts as a top icon")]
+    assert render.index("self._draw_camera(rect)") < render.index("self._lane_block.render(") < \
       render.index("hud_alerts.frame_alert.clear()"), "drawn last of the top items, before the frame's alert is forgotten"
     # sync1207: the road view (its left column, while navigation has the panel) asks drawing_top_icons() after the HUD has
     # drawn; it gets the frame's answer, taken before the tile's render ends the frame - no second step of the tile
@@ -290,9 +289,9 @@ def put(svc, fill, frame=5):
 
 
 def scene(lc=None, side="right", edge=False, car=False, refused=False, alert=None, events=(), blinker=None, limit=None,
-          ahead=0, ahead_dist=0.0, assist="active", set_kph=110):
+          ahead=0, ahead_dist=0.0, assist="active", set_kph=110, ask=(0, 0), personality="aggressive"):
   """lc: None (off) | 'pre' | 'starting'. The blinker follows lc unless given. limit: the resolver's map limit (and mapd's
-  look-ahead, `ahead` km/h in `ahead_dist` m: the coming limit's card), none unless given."""
+  look-ahead, `ahead` km/h in `ahead_dist` m: the coming limit), none unless given. ask: the planner's (askKey, askTarget)."""
   for svc in SERVICES:
     sm.seen[svc] = sm.alive[svc] = sm.updated[svc] = False
     sm.recv_frame[svc] = 0
@@ -311,6 +310,7 @@ def scene(lc=None, side="right", edge=False, car=False, refused=False, alert=Non
   def ss(s):
     s.enabled = True
     s.state = "enabled"
+    s.personality = personality
     if alert is not None:
       s.alertType, s.alertText1, s.alertText2, s.alertSize, s.alertStatus = alert
   put("selfdriveState", ss)
@@ -339,6 +339,7 @@ def scene(lc=None, side="right", edge=False, car=False, refused=False, alert=Non
       r.speedLimitValid = r.speedLimitLastValid = True
       r.source = "map"
       p.speedLimit.assist.state = assist
+      p.speedLimit.assist.askKey, p.speedLimit.assist.askTarget = ask
     put("longitudinalPlanSP", plan)
 
     def lmd(d):
@@ -434,7 +435,7 @@ TILE_R = (CONTENT_R - 8 - 92, 8, CONTENT_R - 8, 108)
 TILE_L = (X0 + 8, 8, X0 + 100, 108)
 ARROW_SLOT_R = (CONTENT_R - 106, 5, CONTENT_R - 2, 101)
 LEFT_TOP = (X0, 0, X0 + 200, 170)       # the stock MAX number: the top left
-STRIP = (464, 0, 536, 240)              # the confidence ball's and the rail's, under a right tile
+STRIP = (464, 0, 536, 240)              # the confidence ball's, under a right tile
 HALO_R = (CONTENT_R - 114, 0, CONTENT_R, 122)
 out = {}
 
@@ -494,79 +495,63 @@ out["direct"] = {"arrow_green": count(g[-1], ARROW_SLOT_R, "green"), "tile_orang
 g, a, _ = run(ON, [(dict(lc="pre", edge=True), 60, "cut_block"), (dict(lc="pre", edge=True, alert=SATURATED), 1, "cut")])
 out["cut"] = {"alpha": a[-1]}
 
-# push7: the tile meets the MAX card (HudLimitStyle, both styles). The coming limit's card is up (the limit 80, mapd's
-# 60 in 200 m); a LEFT tile has the top left - the card goes on the frame, and comes back once the tile has faded out
-# (as after any cut: it opens again) - and a RIGHT tile leaves it drawn, clear of the tile; the confirm's card is an
-# alert, which cuts the tile on the frame. Every card drawn is counted through the module attributes the HUD calls.
+# the tile meets the rest: the coming limit (the limit 80, mapd's 60 in 200 m) and its question, both in the side panel; the
+# driving-personality popup, top left with words that reach past a right tile's left edge; the confirm, an alert that draws
+# nothing over the road. Per frame: what the panel shows, the popup, the MAX number, and any two places that touch
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw
-cards = []
-_split, _plus = hud_draw.split_card, hud_draw.stock_plus_card
 
 
-def counted_card(real, style):
-  def draw(c, x0, y0):
-    r = real(c, x0, y0)
-    cards.append([style, int(c.kind), [round(v, 1) for v in r] if r else None])
-    return r
-  return draw
+def meets(a, b):
+  return a[0] < b[2] - 0.5 and b[0] < a[2] - 0.5 and a[1] < b[3] - 0.5 and b[1] < a[3] - 0.5
 
 
-hud_draw.split_card, hud_draw.stock_plus_card = counted_card(_split, "split"), counted_card(_plus, "plus")
-
-
-def run_cards(params, steps):
-  """run(), but every frame's cards, the tile's alpha and side and the face's answer (as the view asked it)."""
-  ui_state.params.v = dict(params)
+def run_meet(steps):
+  ui_state.params.v = dict(ON)
   HS.hud_settings.get(force=True)
   view = AugmentedRoadView()
   view.set_rect(rect)
   hr = view._hud_renderer
-  asked = {}
-  real_top = hr.drawing_top_icons
-  def top():
-    asked["top"] = real_top()
-    return asked["top"]
-  hr.drawing_top_icons = top
-  phases, t = [], 100.0
+  phases, t = {}, 100.0
   for kw, frames, name in steps:
     scene(**kw)
     rows = []
     for _ in range(frames):
       clock["t"] = t
       t += 0.05
-      cards.clear()
-      asked.clear()
       frame(view)
-      rows.append({"cards": [list(c) for c in cards], "alpha": round(hr._lane_block.alpha, 3), "side": hr._lane_block.side(),
-                   "top": asked.get("top")})
-    phases.append({"rows": rows, "img": grab()})
+      p = [[round(v, 1) for v in q] for q in hud_draw.occupied._now]
+      rows.append({"bar": hr.bar.item.kind if hr.bar.rect else None, "alpha": round(hr._lane_block.alpha, 3), "side": hr._lane_block.side(),
+                   "popup": hr._personality_alpha_filter.x > 1e-2, "max": hr._set_speed_alpha_filter.x > 1e-2,
+                   "touch": [[a, b] for i, a in enumerate(p) for b in p[i + 1:] if meets(a, b)]})
+    phases[name] = {"rows": rows, "img": grab()}
     if OUT:
       from PIL import Image
-      Image.fromarray(phases[-1]["img"].astype(np.uint8)).save(os.path.join(OUT, f"lb_{name}.png"))
+      Image.fromarray(phases[name]["img"].astype(np.uint8)).save(os.path.join(OUT, f"lb_meet_{name}.png"))
   view.close()
   return phases
 
 
 mode0 = ui_state.speed_limit_mode
 ui_state.speed_limit_mode = 1   # Speed Limit on: the coming limit needs it
-COMING = dict(limit=80, ahead=60, ahead_dist=200.0)
-meet = {}
-for tag, style in (("d3", HS.STYLE_SPLIT), ("d1", HS.STYLE_STOCK_PLUS)):
-  prm = {**ON, HS.PARAM_LIMIT_STYLE: style}
-  ph = run_cards(prm, [(COMING, 100, f"meet_{tag}_1_card"),
-                       (dict(COMING, lc="pre", side="left", edge=True), 20, f"meet_{tag}_2_left"),
-                       (COMING, 20, f"meet_{tag}_3_left_gone"),
-                       (dict(COMING, lc="pre", side="right", edge=True), 20, f"meet_{tag}_4_right"),
-                       (dict(COMING, lc="pre", side="left", edge=True), 20, f"meet_{tag}_5_left_again"),
-                       (dict(lc="pre", side="left", edge=True, limit=60, set_kph=80, assist="preActive", alert=CONFIRM), 20,
-                        f"meet_{tag}_6_confirm")])
-  # the same drive with no coming limit: the left tile's frame must be the same pixels (nothing of the card left)
-  ref = run_cards(prm, [(dict(limit=80), 100, f"meet_{tag}_ref_1"), (dict(lc="pre", side="left", edge=True, limit=80), 20,
-                                                                     f"meet_{tag}_ref_2_left")])
-  meet[tag] = {"phases": [p["rows"] for p in ph], "left_vs_no_card": diff_px(ph[1]["img"], ref[1]["img"]),
-               "tile_l_orange": count(ph[1]["img"], TILE_L, "orange"), "tile_r_orange": count(ph[3]["img"], TILE_R, "orange")}
+COMING = dict(limit=80, ahead=60, ahead_dist=200.0, set_kph=80)
+ASKED = dict(limit=60, set_kph=80, ask=(-1, 60))
+BLOCK_L, BLOCK_R = dict(lc="pre", side="left", edge=True), dict(lc="pre", side="right", edge=True)
+ph = run_meet([(COMING, 100, "coming"), (dict(COMING, **BLOCK_L), 20, "left"), (dict(COMING, **BLOCK_R), 20, "right"),
+               (dict(ASKED, **BLOCK_R), 20, "right_asked"), (dict(ASKED, assist="preActive", alert=CONFIRM, **BLOCK_R), 5, "confirm"),
+               (dict(limit=60, set_kph=60), 60, "after"),
+               (dict(limit=60, set_kph=60, personality="relaxed"), 20, "popup"),
+               (dict(limit=60, set_kph=60, personality="relaxed", **BLOCK_R), 18, "popup_right_tile"),
+               (dict(limit=60, set_kph=60, personality="relaxed"), 6, "popup_back"),
+               (dict(limit=60, set_kph=60, personality="aggressive", **BLOCK_R), 20, "popup_due_under_right"),
+               (dict(limit=60, set_kph=60, personality="aggressive", **BLOCK_L), 5, "popup_left_tile")])
+ref = run_meet([(dict(limit=80, set_kph=80), 100, "ref_1"), (dict(limit=80, set_kph=80, **BLOCK_L), 20, "ref_left"),
+                (dict(limit=80, set_kph=80, **BLOCK_R), 20, "ref_right")])
+out["meet"] = {"rows": {k: v["rows"] for k, v in ph.items()},
+               "road": [diff_px(ph[n]["img"][:, X0:], ref[f"ref_{n}"]["img"][:, X0:]) for n in ("left", "right")],
+               "orange": [count(ph["left"]["img"], TILE_L, "orange"), count(ph["right"]["img"], TILE_R, "orange"),
+                          count(ph["popup_right_tile"]["img"], TILE_R, "orange")],
+               "popup_white": [count(ph[n]["img"], (X0, 0, 430, 140), "white") for n in ("popup", "popup_right_tile", "popup_back")]}
 ui_state.speed_limit_mode = mode0
-out["meet"] = meet
 
 # every state without a block, and the setting off with a block (selfdrived then raises the stock alert): stock
 same = {}
@@ -653,37 +638,30 @@ class TestLaneBlockRender(OpenpilotTestCase):
     for name, px in self.r["same"].items():
       assert px == 0, f"{name}: {px} pixels differ from the stock drawing"
 
-  # push7: the tile and the MAX card (HudLimitStyle) together
-  APPROACH, PENDING = 0, 1   # hud_model.CARD_APPROACH / CARD_PENDING
+  # the tile and the rest of the HUD
+  def test_the_side_panel_stays_up_beside_either_tile(self):
+    m = self.r["meet"]
+    assert m["orange"][0] > 400 and m["orange"][1] > 400
+    for name, side, kind in (("left", "left", "ahead"), ("right", "right", "ahead"), ("right_asked", "right", "ask")):
+      rows = m["rows"][name]
+      assert all(r["bar"] == kind for r in rows) and all(r["side"] == side for r in rows[1:]), f"{name}: {rows}"
+    assert m["road"] == [0, 0], f"and the road view is the tile's alone, with or without a limit on its way: {m['road']}"
 
-  def kinds(self, row, style):
-    assert all(c[0] == style for c in row["cards"]), row
-    return [c[1] for c in row["cards"]]
+  def test_the_confirm_leaves_the_tile_up_and_the_panel_asks(self):
+    # since 2026-12-27 the confirm draws nothing over the road (hud_alerts.py): nothing for the tile to make way for
+    conf = self.r["meet"]["rows"]["confirm"]
+    assert all(r["alpha"] > 0.9 and r["side"] == "right" and r["bar"] == "ask" for r in conf), conf
 
-  def test_a_left_tile_puts_the_max_card_away_in_both_styles(self):
-    for tag, style in (("d3", "split"), ("d1", "plus")):
-      m = self.r["meet"][tag]
-      card, left, gone = m["phases"][0], m["phases"][1], m["phases"][2]
-      assert self.kinds(card[-1], style) == [self.APPROACH] and card[-1]["top"], f"{tag}: the coming limit's card {card[-1]}"
-      assert all(r["side"] == "left" and self.kinds(r, style) == [] and r["top"] for r in left), \
-        f"{tag}: the card goes on the tile's first frame, the face stays away {left}"
-      assert m["tile_l_orange"] > 400 and m["left_vs_no_card"] == 0, f"{tag}: the tile, and nothing of the card {m}"
-      back = [i for i, r in enumerate(gone) if self.kinds(r, style)]
-      assert back and all(gone[i]["alpha"] < 1e-2 for i in back), f"{tag}: never under the fading tile {gone}"
-      assert back[0] <= 5 and self.kinds(gone[-1], style) == [self.APPROACH], f"{tag}: back once the tile has gone {gone}"
-      again = m["phases"][4]
-      assert all(self.kinds(r, style) == [] for r in again), f"{tag}: and away again for the next left tile {again}"
+  def test_the_popup_makes_way_for_a_right_tile(self):
+    # found by a review (2026-12-27): 'driving personality' reaches past the tile's left edge, and the two were drawn over
+    # each other
+    rows, white = self.r["meet"]["rows"], self.r["meet"]["popup_white"]
+    assert all(r["popup"] for r in rows["popup"][1:]) and white[0] > 1500, (white, rows["popup"])
+    for name in ("popup_right_tile", "popup_due_under_right"):
+      assert not any(r["popup"] or r["max"] for r in rows[name]), f"{name}: gone on the tile's first frame, no MAX in its place {rows[name]}"
+    assert self.r["meet"]["orange"][2] > 400 and white[1] == 0, white
+    assert rows["popup_back"][-1]["popup"] and not rows["popup_left_tile"][-1]["popup"], "back once the tile has gone, for what is left of its 2.5 s"
 
-  def test_a_right_tile_leaves_the_max_card_drawn_and_clear_of_it(self):
-    for tag, style in (("d3", "split"), ("d1", "plus")):
-      m = self.r["meet"][tag]
-      right = m["phases"][3]
-      assert all(r["side"] == "right" and self.kinds(r, style) == [self.APPROACH] for r in right), f"{tag} {right}"
-      x1 = max(c[2][2] for r in right for c in r["cards"])
-      assert m["tile_r_orange"] > 400 and x1 < 536 - 8 - 92, f"{tag}: the card ends at x {x1}, left of the tile's 436"
-
-  def test_the_confirms_card_cuts_the_tile(self):
-    for tag, style in (("d3", "split"), ("d1", "plus")):
-      conf = self.r["meet"][tag]["phases"][5]
-      assert all(r["alpha"] == 0.0 and r["side"] is None for r in conf), f"{tag}: the alert cuts the tile on the frame {conf}"
-      assert self.kinds(conf[-1], style) == [self.PENDING], f"{tag}: the confirm's card {conf[-1]}"
+  def test_no_two_parts_ever_touch(self):
+    for name, rows in self.r["meet"]["rows"].items():
+      assert all(r["touch"] == [] for r in rows), f"{name}: {[r['touch'] for r in rows if r['touch']]}"

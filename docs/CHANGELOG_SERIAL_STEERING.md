@@ -15,6 +15,63 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first part of `limit-1227`; not pushed, not driven; boards unchanged)
+
+The drawing part of the speed-limit question below, as in the picture you were shown. Drawing only: no sound, alert, button,
+steering, braking, panda or board change.
+
+### What you will notice
+
+* **Nothing about a speed limit covers the road any more.** It is all in the middle of the black panel, between the driver
+  face and the steering wheel. That place is empty most of the time and shows one thing at a time.
+* **A limit on its way:** the new number, a small arrow with the distance, and a line that runs out. Red for a lower limit,
+  white for a higher one. Nothing to do.
+* **The last 50 m:** the number gets a white box, with 'press' and the green - or + key under it. Above it, small and grey,
+  **'still 80'**: the speed you are really set to.
+* **You pressed before the sign:** the number flashes, with a green tick and 'at sign'. Booked, not set.
+* **You did not press and the zone has begun:** the box stays and the number flashes, together with the dash. One press takes it.
+* **Then the panel is empty.** Taken, the usual big MAX shows the new speed for a moment. Not taken, nothing was changed.
+* **A flashing number is not set.** It is 0.4 s bright and 0.2 s dim, never quite gone. In the box before the sign it is
+  steady, because there the dash is steady too.
+* **The curve arrow with its speed is in the same place** now, not above the confidence ball. A question about a limit comes
+  before it; a limit still on its way waits for the curve.
+* **The confidence ball is exactly openpilot's own again.** Nothing pushes it down any more.
+* **`camera (map)` always has the same place**, right of where MAX shows. It used to move under a wide card, or wait.
+* 'Take control, turn exceeds limit' is still the small orange banner, and the wheel is still orange with it.
+
+### Settings
+
+* **Limit Change Style is gone from sunnylink.** It chose between two cards, and there is no card any more. What your comma
+  or a sunnylink backup still has stored for it is ignored, and cleared the next time the comma starts.
+* **Approaching Limit** switches the number before the sign, **Curve Speed** the curve. **Compact Speed Limit Prompts** off
+  still means the full-screen messages of stock sunnypilot; the box in the panel shows as well then, unless Approaching Limit
+  is off too.
+* With **Car and Distance Bars** on, a new limit or a curve covers the bars while it lasts, and they are back when it goes.
+  During navigation, where the panel lies over the picture, it is drawn on a small black patch. There a question takes the
+  place of MAX, and anything else waits until MAX has gone.
+
+### Fixed on the way
+
+* The driving-personality popup ('relaxed', 'close follow') and a lane-block tile on the right could lie on each other. The
+  popup makes way now, and comes back if there is time left for it.
+* The fork's README said Radar Dots is the only one of these settings that is off by default. Car and Distance Bars is too.
+
+### Good to know
+
+* A lane-block tile now stays up while the panel asks about a limit. The old card used to push it away. If you nudge the wheel
+  again in that time the tile flashes, but there is no chime, because the question is the alert that is up.
+* You pressed early for 50 and then the map settles on 60: your press is dropped at once, and 60 is asked about a second
+  later. In that second the plain '50 now' can still be there. It is rare (2 of 44 drives) and it flashes nothing.
+* A car whose own cruise control keeps the set speed is asked for a speed, not for a key. That stays a banner. Not your car.
+* All of this was checked on computer pictures, also over pictures from your last drive. Nobody has seen it in the car yet.
+
+### Where
+
+`hud_bar.py` (new) is all of the drawing; it reads the planner's answer and decides nothing itself. `hud_close_follow.py` (new)
+is the small two-car mark that used to be in `hud_rail.py`, which is gone. The list is in `fork/README.md` (area HUD, 'The black
+side panel'). `test_hud_bar.py` (new) draws every state, in km/h and mph, over the empty panel, the distance bars, the speed
+dial and navigation, and checks that nothing touches anything else.
+
 ## 2026-12-27 — the speed-limit question (branch `limit-1227`: not pushed, not driven; opendbc, panda and the boards unchanged)
 
 One rule for the dash number: **a steady number is the speed you are set to. A flashing number is not set yet, and one
@@ -103,7 +160,7 @@ board change.
 * Close to a stop on a right-hand bend the bar's right end can run under the confidence ball. The ball is on top.
 * The bar for a stop, or for the car ahead, can run under the speed limit card when it is far away: from about 20 m (10 m at
   walking pace) under the card that asks you to press, about 80 m under the smaller one that announces a limit. The card is
-  on top. It ends when the limit moves into the black panel, which comes next.
+  on top. That ended with the black panel's new limit (branch `bar-1227`, above).
 * 'Turn exceeds limit' is still the small orange banner.
 
 ### Where
