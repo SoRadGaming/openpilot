@@ -14,7 +14,6 @@ from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_cluster import HudCluster  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_rail import HudRail  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  # FORK(HUD)
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
@@ -190,9 +189,9 @@ class AugmentedRoadView(CameraView):
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()
-    # FORK(HUD): the stop time, top right (hud_cluster.py); it also hands the alert renderer to the HUD renderer
-    self._hud_cluster = HudCluster(self._hud_renderer, self._alert_renderer)
-    # FORK(HUD): the planned stop or the curve top right, above the confidence ball, the ball kept below it
+    # FORK(HUD): it asks this frame's alert what it leaves free
+    self._hud_renderer.alert_renderer = self._alert_renderer  # ty: ignore[missing-attribute] (HudRendererSP)
+    # FORK(HUD): the curve top right, above the confidence ball, the ball kept below it
     self._hud_rail = HudRail(self._confidence_ball)
     self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, 255),
@@ -287,15 +286,14 @@ class AugmentedRoadView(CameraView):
                                                              alert_to_render.visual_alert == VisualAlert.steerRequired)
     self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
-    hud_alerts.cluster_edge.set_strip(self._content_rect, 0 if show_navigation else SIDE_PANEL_WIDTH)  # FORK(HUD)
-    self._hud_cluster.render(self._content_rect)  # FORK(HUD): under the alerts; it fades out while a full one is up
+    hud_alerts.before_alerts(self._alert_renderer, self._content_rect, 0 if show_navigation else SIDE_PANEL_WIDTH)  # FORK(HUD)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
     # FORK(HUD): an alert drawn small, or as nothing, leaves the top right free: the ball stays. Any other hides it, as
     # upstream does (hud_alerts.covers_road); so does a lane-change tile in that corner (hud_lane_block.py)
     covered = hud_alerts.covers_road(alert_to_render)
-    tile_right = self._hud_renderer.lane_block_right()
+    tile_right = self._hud_renderer.lane_block_right()  # ty: ignore[missing-attribute] (HudRendererSP)
     ball_hidden = show_navigation or (covered and not not_animating_out) or tile_right
     # FORK(HUD): the right rail, before the ball - it sets the ball's floor (hud_rail.py)
     if show_navigation or covered or tile_right:

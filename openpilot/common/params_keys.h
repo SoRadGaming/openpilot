@@ -240,9 +240,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // customReserved13, changes nothing), 2 live. Read once by plannerd when it starts (each drive). No UI. Not BACKUP: a
     // sunnylink restore must never turn it live behind the driver's back.
     {"LeadBrakeAssistMode", {PERSISTENT, INT, "1"}},
-    // FORK(HUD): the comma 4 HUD, one setting per piece (sunnylink Visuals > HUD). Every toggle defaults on; all off is
-    // the stock screen. Read by the UI at most once a second. HudPlannedStop / HudCurve: the right strip (hud_rail.py);
-    // HudCompact*: named normal alerts small (hud_model.COMPACT_TYPES); HudApproachingLimit: the coming limit in MAX's
+    // FORK(HUD): the comma 4 HUD, one setting per piece (sunnylink Visuals > HUD). Every piece defaults on; all off, with
+    // HudDistanceBars on, is the stock screen. Read by the UI at most once a second. HudCurve: the right strip
+    // (hud_rail.py); HudCompact*: named normal alerts small (hud_model.COMPACT_TYPES); HudApproachingLimit: the coming limit in MAX's
     // place (round 5). HudLimitStyle (INT, not a toggle): how that and the confirm are drawn, 0 split card, 1 stock-plus.
     {"HudApproachingLimit", {PERSISTENT | BACKUP, BOOL, "1"}},
     // FORK(NSW-CAMERAS): HudCameraAlerts - 'camera (map)' before a fixed speed / red-light / school-zone camera on the
@@ -255,15 +255,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HudCompactLimitPrompts", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"HudCompactTurn", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"HudCurve", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // FORK(HUD): HudDistanceBars (2026-12-27) - upstream's car and distance bars in the comma 4's black side panel (mici
+    // long_indicator.py). Defaults OFF, which hides them: the owner's dash shows them
+    {"HudDistanceBars", {PERSISTENT | BACKUP, BOOL, "0"}},
     // FORK(HUD): HudLaneBlock (2026-10-12) - a refused lane change as a tile on the blinker side; also read by selfdrived
     {"HudLaneBlock", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"HudLimitStyle", {PERSISTENT | BACKUP, INT, "0"}},
-    {"HudPlannedStop", {PERSISTENT | BACKUP, BOOL, "1"}},
     // FORK(HUD): HudRadarDots (push13, 2026-10-24) - every radar track as a dot on the comma 4's road view, a diagnostic;
-    // the one HUD toggle that defaults OFF (radar_dots.py)
+    // defaults OFF (radar_dots.py)
     {"HudRadarDots", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"HudStoppedBanner", {PERSISTENT | BACKUP, BOOL, "1"}},
-    {"HudStoppedTimer", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"IntelligentCruiseButtonManagement", {PERSISTENT | BACKUP , BOOL}},
     {"InteractivityTimeout", {PERSISTENT | BACKUP, INT, "0"}},
     // EPS-LKAS gateway board. PERSISTENT because the settings page is offroad and card,

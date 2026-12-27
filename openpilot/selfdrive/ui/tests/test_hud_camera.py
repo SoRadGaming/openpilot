@@ -7,10 +7,10 @@ See the LICENSE.md file in the root directory for more details.
 FORK(NSW-CAMERAS): the comma 4's 'camera (map)' (HudCameraAlerts): what decides it (hud_model.CameraState, on mapd's
 customReserved12 - this drive's, still arriving, a camera ahead, its distance run down by vEgo between the 1 Hz
 messages) and how it is drawn, on the real AugmentedRoadView in a headless raylib window (the harness of
-test_hud_render.py): right of the card in MAX's place, or under a card too wide to leave room beside it, under the stop
-timer at a standstill, always short of the rail and the ball, touching nothing else the HUD draws on any frame; never
-under an alert that has the screen, nothing with its setting off - then the frame is pixel-identical to one with no
-camera at all. Set HUD_RENDER_OUT=<dir> to keep the PNGs. (The camera view is x 72..536, as in test_hud_render.py.)
+test_hud_render.py): right of the card in MAX's place, or under a card too wide to leave room beside it, always short of
+the rail and the ball, touching nothing else the HUD draws on any frame; never under an alert that has the screen, nothing
+with its setting off - then the frame is pixel-identical to one with no camera at all. Set HUD_RENDER_OUT=<dir> to keep
+the PNGs. (The camera view is x 72..536, as in test_hud_render.py.)
 """
 import json
 import os
@@ -146,7 +146,6 @@ def run_cam(name, params, phases):
   hr = view._hud_renderer
   res[name] = {"rect": [round(x, 1) for x in hr.camera_rect] if hr.camera_rect else None,
                "approach_rect": calls.get("approach_rect"), "box_rect": calls.get("box_rect"),
-               "timer_left": hud_alerts.cluster_edge.timer_left if hud_alerts.cluster_edge.timer_left < 1e6 else None,
                "white": count(arr, (X0 + 226, 0, STRIP, 150), "white")}
   view.close()
   return arr
@@ -169,7 +168,7 @@ rail = run_cam("cam_beside_rail", ON, [(CRUISE, None, 60), (dict(CRUISE, rail=di
 conf = run_cam("cam_beside_confirm", ON, [(CRUISE, None, 60), (dict(v=V60, limit=40, set_kph=60, alert=CONFIRM), dict(kind=1, dist=250.0), 30)])
 conf_wide = run_cam("cam_no_room_beside_confirm", ON, [(CRUISE, None, 60), (dict(v=V60, limit=100, offset=10, set_kph=130, alert=CONFIRM),
                                                                        dict(kind=1, dist=250.0), 30)])
-stop = run_cam("cam_stopped_under_timer", ON, [(STOP, dict(kind=2, dist=22.0), 60)])
+stop = run_cam("cam_stopped", ON, [(STOP, dict(kind=2, dist=22.0), 60)])
 off = run_cam("cam_setting_off", OFF_CAM, [(CRUISE, None, 60), (CRUISE, dict(kind=1, dist=300.0), 30)])
 crit_ref = run_cam("cam_ref_critical", ON, [(CRUISE, None, 60), (dict(CRUISE, alert=CRITICAL), None, 30)])
 crit = run_cam("cam_under_critical", ON, [(CRUISE, None, 60), (dict(CRUISE, alert=CRITICAL), dict(kind=1, dist=300.0), 30)])
@@ -240,9 +239,8 @@ class TestCameraRender(OpenpilotTestCase):
         assert r["rect"][2] < 470, f"{name}: short of the rail's item and the ball: {r}"
     assert self.r["cam_beside_rail"]["rect"][:2] == [300.0, 12.0], self.r["cam_beside_rail"]
 
-  def test_under_the_stop_timer_at_a_standstill(self):
-    r = self.r["cam_stopped_under_timer"]
-    assert r["rect"] is not None and r["rect"][1] == 72.0 and r["timer_left"] is not None, r
+  def test_the_same_place_at_a_standstill(self):
+    assert self.r["cam_stopped"]["rect"][:2] == [300.0, 12.0], self.r["cam_stopped"]
 
   def test_nothing_with_its_setting_off_under_an_alert_with_none_ahead_or_when_mapd_is_silent(self):
     for name in ("cam_setting_off", "cam_under_critical", "cam_none_ahead", "cam_mapd_silent"):

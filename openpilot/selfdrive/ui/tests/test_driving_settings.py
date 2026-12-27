@@ -5,6 +5,7 @@ toggles.py before upstream renamed the page (ef9a8d4a6, sync1207):
   close follow   the "close follow at 1 bar" switch (CloseFollow), shown on the Elesys Accord with openpilot
                  longitudinal only
   radar dots     the "radar dots" switch (HudRadarDots), on every car
+  distance bars  the "car and distance bars" switch (HudDistanceBars), next to it: the black side panel's, off by default
   a pick leaves  a personality picked here clears CloseFollowOneBar, on the toggle's own Params handle, before the
                  toggle writes the personality (distance_bars.py "ONLY THE BUTTON ENTERS IT")
   description    the personality's long-press description is the Elesys Accord's own there (personality_text.py: relaxed
@@ -185,6 +186,12 @@ names = [getattr(w, "param", getattr(w, "_param", type(w).__name__)) for w in it
 out["page"] = {"items": names, "radar_checked": bool(items[names.index("HudRadarDots")]._checked),
                "radar_visible": bool(items[names.index("HudRadarDots")].is_visible),
                "close_follow_checked": bool(page._close_follow_toggle._checked), **view()}
+bars = items[names.index("HudDistanceBars")]
+P.log.clear()
+out["bars"] = {"checked": bool(bars._checked), "visible": bool(bars.is_visible), "text": bars.text}
+bars._handle_mouse_release(MousePos(10, 10))
+out["bars"]["tap"] = [list(P.log), bool(bars._checked)]
+P.log.clear()
 
 # the switch off: no 1-bar mode, bar 2 is aggressive again
 P.v["CloseFollow"] = False
@@ -286,9 +293,14 @@ class TestTheDrivingPage(unittest.TestCase):
   def test_the_fork_switches_are_on_the_page(self):
     p = self.r["page"]
     assert p["items"][:2] == ["LongitudinalPersonality", "CloseFollow"], p["items"]
-    assert "HudRadarDots" in p["items"] and p["items"][-1] == "OpenpilotEnabledToggle", p["items"]
+    assert p["items"][-3:] == ["HudRadarDots", "HudDistanceBars", "OpenpilotEnabledToggle"], p["items"]
     assert p["radar_checked"] and p["radar_visible"], "radar dots: refreshed from params, on every car"
     assert p["close_follow_checked"] and p["close_follow"], "close follow: shown on the Elesys Accord with op long"
+
+  def test_the_distance_bars_switch(self):
+    b = self.r["bars"]
+    assert b["text"] == "car and distance bars" and b["visible"] and not b["checked"], f"no value stored: off {b}"
+    assert b["tap"] == [[["put_bool", "HudDistanceBars", True]], True], b
 
   def test_close_follow_only_where_it_runs(self):
     assert self.r["other_car"]["close_follow"] is False

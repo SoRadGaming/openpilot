@@ -686,7 +686,7 @@ class TestRadarDotsRender(OpenpilotTestCase):
       assert 15 <= px[tid]["lit"] <= 160, f"{tid}: small {px[tid]}"
 
   def test_no_dot_where_the_hud_draws(self):
-    # 2026-12-26: the rail, the ball and the timer are over the picture now: a dot under one of them reads as part of it
+    # 2026-12-26: the rail and the ball are over the picture now: a dot under one of them reads as part of it
     k = self.r["keep_off"]
     assert k["dot2"] == 0 and k["others_changed"] == 0, f"the one it would touch, whole, and no other: {k}"
     assert k["clear_changed"] == 0, f"a pixel clear of its rim: drawn {k}"

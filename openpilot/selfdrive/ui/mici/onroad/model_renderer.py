@@ -12,7 +12,6 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.polygon import Gradient, draw_polygon
 from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import real_lead  # FORK(HONDA_ACCORD_9G_AU)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.radar_dots import RadarDots  # FORK(HUD)
-from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HUD): the stop bar's car gate (_stop_bar_hidden)
 
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.model_renderer import LANE_LINE_COLORS_SP, ModelRendererSP
 
@@ -205,7 +204,6 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     planning_stop = self._stop_point.update(sm['modelV2'], sm.updated['modelV2'], cs.vEgo, lead_distances)
     d_stop = self._stop_point.d + RADAR_TO_CAMERA
     visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0
-    visible = visible and not self._stop_bar_hidden()  # FORK(HUD): sync1207 D9, see _stop_bar_hidden
     # brighter than a lead bar to tell them apart
     self._stop_point.fade_filter.update(opacity + 0.2 if visible else 0.0)
     if visible:
@@ -217,13 +215,6 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
         y = np.interp(d_stop, line[:, 0], line[:, 1]) - path_y if prob > LANE_LINE_PROB and len(line) else default
         edges.append(f.update(y))
       self._stop_point.bar = self._get_lead_bar(lane, d_stop, 0.0, edges)
-
-  @staticmethod
-  def _stop_bar_hidden() -> bool:
-    """FORK(HUD): sync1207 decision D9. The Elesys Accord does not draw upstream's lane-wide stop bar: its planned stop
-    is the right rail's (hud_rail.py), the HUD decided for this car. To be reconsidered with the red-light work."""
-    CP = ui_state.CP
-    return CP is not None and CP.carFingerprint in HONDA_ELESYS
 
   def _get_lead_bar(self, lane, d_rel, y_rel, edges=(-LEAD_BAR_WIDTH / 2, LEAD_BAR_WIDTH / 2)):
     # bar on the road behind the lead, following the lane

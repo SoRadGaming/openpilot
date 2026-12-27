@@ -478,6 +478,25 @@ work the same. It needs its own update from Settings > gateway, its first over t
 
 ---
 
+## The small screen while driving (December 2026)
+
+What the comma 4 shows on the road since openpilot 1.0, and what is ours:
+
+- **The black panel on the left** has the driver's face at the top and the steering wheel at the bottom, as in stock openpilot.
+  The car and the distance bars that openpilot draws between them are **hidden**, because your dash shows the same thing more
+  clearly. **Settings → driving → car and distance bars** brings them back, also while driving.
+- **A white bar across your lane is where openpilot plans to stop.** That is openpilot's own drawing. There is no distance
+  number and no stopwatch any more.
+- **Top right is the confidence ball**, and above it an arrow with a speed when the car slows down for a curve.
+- **An orange steering wheel means take control.** At a standstill it is the only thing you see, so the road stays clear. If
+  the turn is too tight for the steering, a small orange banner says so as well.
+- **A speed limit that is coming, or that wants your press**, is a card at the top left.
+
+The curve, the small take-control warnings, the speed limit card and the car and distance bars each have their own switch in
+the sunnylink app, under Visuals → HUD. These switches work straight away; they do not wait for the next ignition.
+
+---
+
 ## The honest summary
 
 **Nothing here has been tested on a car.** Every number in this document comes from one of:

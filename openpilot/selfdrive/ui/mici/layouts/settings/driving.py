@@ -70,6 +70,10 @@ class DrivingLayoutMici(NavScroller):
     # FORK(HUD): every radar track as a dot on the road view, a diagnostic, off by default (radar_dots.py); also in
     # sunnylink Visuals > HUD. The road view re-reads it within a second, so it may change while driving.
     radar_dots_toggle = BigParamControl("radar dots", "HudRadarDots")
+    # FORK(HUD): upstream's car and distance bars in the black side panel, hidden unless on (mici long_indicator.py)
+    distance_bars_toggle = BigParamControl("car and distance bars", "HudDistanceBars",
+                                           description="Show the car ahead and your following distance in the black panel, left of the road.\n" +
+                                                       "Off by default: the dash shows the same.")
     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use sunnypilot driver assistance.\n" +
                                                    "Disable to use your car's stock driver assistance.")
@@ -82,6 +86,7 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       radar_dots_toggle,  # FORK(HUD)
+      distance_bars_toggle,  # FORK(HUD)
       enable_openpilot,
     ])
 
@@ -91,6 +96,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("HudRadarDots", radar_dots_toggle),  # FORK(HUD)
+      ("HudDistanceBars", distance_bars_toggle),  # FORK(HUD)
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 

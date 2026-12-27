@@ -28,7 +28,7 @@ them (draw(), mici augmented_road_view.py) right after its bottom fade, still in
 alerts. Drawn under the fade, a track nearer than about 10-12 m - exactly the range where the clutter guard holds one
 and a stopped queue sits - was dimmed to nothing (review, push13). draw() draws only what update() laid out since the
 last draw, so a frame the model renderer leaves early (no model or calibration yet) draws no dots. A dot that would touch
-something the HUD draws over the road - the stop timer, the rail, the ball, a card, a banner - is left out
+something the HUD draws over the road - the rail, the ball, a card, a banner - is left out
 (hud_draw.occupied: where they were on the frame before).
 
 Cost. With the toggle off the UI does no work for it: radarTracks is NOT in the UI's shared SubMaster, no socket is

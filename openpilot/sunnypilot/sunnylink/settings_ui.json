@@ -1644,7 +1644,7 @@
         {
           "id": "hud_comma4",
           "title": "HUD",
-          "description": "The comma 4 driving screen - the stop timer, the coming speed limit, smaller alerts, and the planned stop or curve above the confidence ball. Changes show within a second.",
+          "description": "The comma 4 driving screen - the coming speed limit, smaller alerts, the curve above the confidence ball and what the black side panel shows. Changes show within a second.",
           "visibility": [
             {
               "type": "capability",
@@ -1653,12 +1653,6 @@
             }
           ],
           "items": [
-            {
-              "key": "HudStoppedTimer",
-              "widget": "toggle",
-              "title": "Stop Timer",
-              "description": "After a second at a standstill, a stopwatch and how long you have been stopped, top right, left of the confidence ball. While engaged, a stop raises the 'take control' prompt, which covers the screen - and the stopwatch - unless Small Take Control Prompts is on. The stopwatch makes way while a speed limit card is up."
-            },
             {
               "key": "HudStoppedBanner",
               "widget": "toggle",
@@ -1718,16 +1712,10 @@
               "description": "When a lane change is refused - a road edge or a car in the blind spot on the blinker's side - a small tile in that top corner, where the green lane-change arrow shows, instead of the orange alert over the road - the arrow struck through and EDGE or CAR under it. Silent; if you steer toward the blinker anyway, the tile flashes twice and chimes once. When the change is allowed, the tile gives way to the usual green arrow in the same place. On the right it has the confidence ball's place while it shows. The refusal itself is unchanged."
             },
             {
-              "key": "HudPlannedStop",
-              "widget": "toggle",
-              "title": "Planned Stop",
-              "description": "Top right, above the confidence ball - an arrow onto a stop line and how far ahead the driving model plans to come to a stop, when that is within 10 seconds and there is no car ahead in the way. White while openpilot is driving your speed on that plan; grey with a dashed line when it is only the model's plan and openpilot is not braking for it. It never says why - a light, a sign or a queue look the same to it."
-            },
-            {
               "key": "HudCurve",
               "widget": "toggle",
               "title": "Curve Speed",
-              "description": "Top right, above the confidence ball - a curve arrow and openpilot's target speed for the curve, in 5 km/h (5 mph) steps, while Smart Cruise Control is slowing the car for it. It goes as soon as you take over the speed. A planned stop takes the place first."
+              "description": "Top right, above the confidence ball - a curve arrow and openpilot's target speed for the curve, in 5 km/h (5 mph) steps, while Smart Cruise Control is slowing the car for it. It goes as soon as you take over the speed."
             },
             {
               "key": "HudCloseFollow",
@@ -1740,6 +1728,12 @@
               "widget": "toggle",
               "title": "Radar Dots",
               "description": "For checking the radar - a small dot on the road under everything the car's radar is tracking. White is a track openpilot is not following; cyan is the car it is following (a second, smaller cyan dot is the next car it watches); a cyan ring is something on the radar that openpilot holds its speed back for without following it as a car. A car only the camera sees has no dot. Off by default. It only draws; it changes nothing openpilot does. Also on the comma 4 under Settings > driving."
+            },
+            {
+              "key": "HudDistanceBars",
+              "widget": "toggle",
+              "title": "Car and Distance Bars",
+              "description": "The car ahead and your following distance as bars, in the black panel left of the road, between the driver-monitoring face and the steering wheel. Off by default, because the car's own dash shows the same more clearly; the face and the wheel stay where they are. While the car's own cruise control drives the speed there is a speed dial in that place, which this does not change. Also on the comma 4 under Settings > driving."
             }
           ]
         },

@@ -506,9 +506,9 @@ layer, OSM date, reason; logged, every message in the qlog). It works in modes 1
 
 **On the screen.** `HudCameraAlerts` (sunnylink Visuals > HUD > "Camera Alerts", on by default): `hud_model.CameraState`
 reads `customReserved12` while it is this drive's and still arriving, runs the distance down by vEgo between messages
-(one period at most) and shows nothing 2.5 s after the last one; `HudRendererSP._draw_camera` draws the badge at x 236,
-y 12 (right of the card, or of a wider one), under the stop timer at a standstill, and not at all while an alert other
-than the compact confirm has the screen. The maps page's attribution line credits OpenStreetMap.
+(one period at most) and shows nothing 2.5 s after the last one; `HudRendererSP._draw_camera` draws the badge at x 300,
+y 12 (right of the card, or under a wider one), and not at all while an alert other than the compact confirm has the
+screen. The maps page's attribution line credits OpenStreetMap.
 
 **No chime.** The owner asked for an optional chime (default off). Sounds on this device come only from a selfdrived
 alert, which needs a new `OnroadEventSP.EventName` ordinal in `custom.capnp`; push13 was limited to the reserved struct,

@@ -15,6 +15,42 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2026-12-27 — the comma 4 screen: no stopwatch, openpilot's own stop bar, an empty black panel (branch `hud-1226`, not pushed, not driven; boards unchanged)
+
+You looked at the drawings of 2026-12-26 and chose. Drawing only: no sound, alert, priority, steering, braking, panda or
+board change.
+
+### What you will notice
+
+* **The stopwatch is gone.** Nothing is drawn top right but the curve and the confidence ball.
+* **Where openpilot plans to stop is a white bar across your lane**, on the road itself. That is openpilot 1.0's own
+  drawing; the sync had hidden it on this car because our distance figure said the same. The figure is gone.
+* **The car and distance bars in the black panel are hidden**, because your dash shows them more clearly. The driver face and
+  the steering wheel stay exactly where they are. To have the bars back: Settings > driving > **car and distance bars** on
+  the comma, or Visuals > HUD > **Car and Distance Bars** in sunnylink. It works while driving.
+* **The wheel now turns orange for 'take control' in two cases where it stayed white**: stopped with cruise on but lane
+  centering off, and with your foot or hands overriding. Since 2026-12-26 the wheel is all that prompt shows, so there
+  was nothing at all to see then.
+
+### Good to know
+
+* The settings Stop Timer and Planned Stop are gone from sunnylink. What your comma still has stored for them is ignored, and
+  cleared the next time it starts.
+* On a car (or in a mode) where the car's own cruise control drives the speed, openpilot shows a speed dial in the same place.
+  The new setting leaves it alone. During navigation the same column lies over the left edge of the camera picture,
+  and the bars are hidden there too.
+* Stock openpilot's screen is now: every HUD setting off, and Car and Distance Bars on. Then it is the same pixel for pixel.
+* The bar for a stop, or for the car ahead, can run under the speed limit card when it is far away: from about 20 m (10 m at
+  walking pace) under the card that asks you to press, about 80 m under the smaller one that announces a limit. The card is
+  on top. It ends when the limit moves into the black panel, which comes next.
+* 'Turn exceeds limit' is still the small orange banner.
+
+### Where
+
+The black panel's empty middle is `hud_panel.py` (`free_area()`); the file list is in `fork/README.md` (area HUD).
+`test_hud_road.py` (new) draws the HUD with a road under it - the path, both bars and the radar dots - and checks that they
+do not run into each other.
+
 ## 2026-12-26 — the comma 4 screen after the first openpilot 1.0 drives (branch `hud-1226`, not pushed, not driven; boards unchanged)
 
 You said the driver face, the speed indicator and the steering wheel look wrong outside the black bar, and that the 'take

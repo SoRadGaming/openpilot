@@ -64,24 +64,18 @@ sections:
     - $ref: '#/macros/hide_on_mici'
     enablement:
     - $ref: '#/macros/longitudinal'
-# FORK(HUD): the comma 4's stop timer, the coming limit, the alert changes (compact banners, the confirm in MAX's place)
-# and the planned stop and curve above the confidence ball (selfdrive/ui/sunnypilot/mici/onroad/hud_*.py). Shown for a comma 4 only:
-# nothing else draws them. Every item off gives exactly the stock comma 4 screen.
+# FORK(HUD): the comma 4's coming limit, compact alerts, the curve above the confidence ball (ui/sunnypilot/mici/onroad/
+# hud_*.py) and whether upstream's car and distance bars show (mici/onroad/long_indicator.py). For a comma 4 only: nothing
+# else draws them. Every item off but Car and Distance Bars, that one on: exactly the stock comma 4 screen.
 - id: hud_comma4
   title: HUD
-  description: The comma 4 driving screen - the stop timer, the coming speed limit, smaller alerts, and the planned
-    stop or curve above the confidence ball. Changes show within a second.
+  description: The comma 4 driving screen - the coming speed limit, smaller alerts, the curve above the confidence ball
+    and what the black side panel shows. Changes show within a second.
   visibility:
   - type: capability
     field: device_type
     equals: mici
   items:
-  - key: HudStoppedTimer
-    widget: toggle
-    title: Stop Timer
-    description: After a second at a standstill, a stopwatch and how long you have been stopped, top right, left of
-      the confidence ball. While engaged, a stop raises the 'take control' prompt, which covers the screen - and the
-      stopwatch - unless Small Take Control Prompts is on. The stopwatch makes way while a speed limit card is up.
   - key: HudStoppedBanner
     widget: toggle
     title: Small Take Control Prompts
@@ -151,19 +145,11 @@ sections:
       arrow struck through and EDGE or CAR under it. Silent; if you steer toward the blinker anyway, the tile flashes
       twice and chimes once. When the change is allowed, the tile gives way to the usual green arrow in the same place.
       On the right it has the confidence ball's place while it shows. The refusal itself is unchanged.
-  - key: HudPlannedStop
-    widget: toggle
-    title: Planned Stop
-    description: Top right, above the confidence ball - an arrow onto a stop line and how far ahead
-      the driving model plans to come to a stop, when that is within 10 seconds and there is no car ahead in the way.
-      White while openpilot is driving your speed on that plan; grey with a dashed line when it is only the model's
-      plan and openpilot is not braking for it. It never says why - a light, a sign or a queue look the same to it.
   - key: HudCurve
     widget: toggle
     title: Curve Speed
     description: Top right, above the confidence ball - a curve arrow and openpilot's target speed for the curve, in 5 km/h (5 mph)
-      steps, while Smart Cruise Control is slowing the car for it. It goes as soon as you take over the speed. A
-      planned stop takes the place first.
+      steps, while Smart Cruise Control is slowing the car for it. It goes as soon as you take over the speed.
   # FORK(CLOSE-FOLLOW): HudCloseFollow (release13) - close follow's mark bottom right, under the ball
   - key: HudCloseFollow
     widget: toggle
@@ -175,7 +161,7 @@ sections:
       goes the moment Close Follow steps out for a car braking, a short time to collision, a downhill, a warning, your
       pedals or a disengage, and within a few seconds once the traffic ahead pulls away. It is away while the confidence
       ball is down there. Display only.
-  # FORK(HUD): HudRadarDots (push13) - the radar's tracks as dots (radar_dots.py), the one HUD toggle that defaults off
+  # FORK(HUD): HudRadarDots (push13) - the radar's tracks as dots (radar_dots.py), off by default
   - key: HudRadarDots
     widget: toggle
     title: Radar Dots
@@ -184,6 +170,14 @@ sections:
       car it watches); a cyan ring is something on the radar that openpilot holds its speed back for without
       following it as a car. A car only the camera sees has no dot. Off by default. It only draws; it changes nothing
       openpilot does. Also on the comma 4 under Settings > driving.
+  # FORK(HUD): HudDistanceBars - upstream's own car and distance bars (mici long_indicator.py), hidden by default
+  - key: HudDistanceBars
+    widget: toggle
+    title: Car and Distance Bars
+    description: The car ahead and your following distance as bars, in the black panel left of the road, between the
+      driver-monitoring face and the steering wheel. Off by default, because the car's own dash shows the same more
+      clearly; the face and the wheel stay where they are. While the car's own cruise control drives the speed there is
+      a speed dial in that place, which this does not change. Also on the comma 4 under Settings > driving.
 - id: developer_ui
   title: Developer UI Info
   description: Speedometer and debug display options

@@ -3,6 +3,7 @@ import raylib_nb as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_panel import bars_shown  # FORK(HUD)
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
@@ -31,7 +32,7 @@ class LongIndicator(Widget):
 
   def _render(self, rect: rl.Rectangle) -> None:
     long = ui_state.has_longitudinal_control
-    dial_alpha, icons_alpha = self._alpha_filter.update(np.array([not long, long]) * self._should_draw).tolist()
+    dial_alpha, icons_alpha = self._alpha_filter.update(np.array([not long, bars_shown()]) * self._should_draw).tolist()  # FORK(HUD): bars_shown, was long
     # sunnypilot: MADS lateral-only doesn't drive longitudinal, so the bars stay dimmed
     disengaged = self._status.weight(UIStatus.DISENGAGED) + self._status.weight(UIStatus.LAT_ONLY)
     dial_rect = rl.Rectangle(rect.x - 2, rect.y, rect.width, rect.height)

@@ -5,28 +5,25 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
 FORK(HUD): the comma 4's right rail - top right on the camera picture, in the 72 px strip the confidence ball rides in.
-ONE item at a time:
+One item:
 
-    PLANNED STOP   an arrow down onto a stop line, and how far ahead the model's speed plan comes to a stop ('20 m').
-                   White with a solid line while openpilot is driving the speed on that plan; grey with a dashed line
-                   when it is only the model's plan (openpilot disengaged, in chill mode, or another target in charge).
-    CURVE          a curve arrow (left or right) and openpilot's target speed for it ('37 km/h'), while smart cruise
+    CURVE          a curve arrow (left or right) and openpilot's target speed for it ('35 km/h'), while smart cruise
                    control is slowing for a curve or about to.
 
-A planned stop wins over a curve. Never a reason: no message knows whether the plan stops for a light, a sign or a queue
-the radar has not locked onto, so there are no light or sign icons. The rules are hud_model.RailState; this file draws.
+The rules are hud_model.RailState; this file draws. (Until 2026-12-27 the planned stop's distance was the other item:
+upstream's own white bar on the road, mici model_renderer.py, shows where openpilot plans to stop.)
 
 FORK(CLOSE-FOLLOW) release13: the strip's FOOT has close follow's mark - two cars, one close behind the other - while close
 follow is live and raising the plan (hud_model.CloseFollowCue, HudCloseFollow); it starts fading out on the frame close
-follow drops out or openpilot disengages. It fades like the items and never moves them or the ball; when low confidence
+follow drops out or openpilot disengages. It fades like the curve and never moves it or the ball; when low confidence
 brings the ball that far down the mark is away until the ball has gone up again.
 
-The approved style-B rail (2026-10-03 mockups): a 48 px glyph from y 6, ~18 px figures under it. While an item shows,
+The approved style-B rail (2026-10-03 mockups): a 48 px glyph from y 6, ~18 px figures under it. While the item shows,
 the stock confidence ball - same size, math and colors - rides only the strip below it: its center is held at or
 below BALL_FLOOR, so it moves down only when it would otherwise reach the item. The ball eases down out of the way first,
 over FADE_S (a 90 px jump in one frame read like a sudden drop in confidence), and the item fades in after it; the item
 fades out first and the ball eases back after it. So the two never lie on each other (2026-12-26; before, both at once).
-With both settings off nothing is drawn and the ball is not touched: the stock screen, pixel for pixel.
+With both settings (HudCurve, HudCloseFollow) off nothing is drawn and the ball is not touched: the stock screen.
 
 Drawn straight on the picture since 2026-12-26 (upstream's black side panel is on the left again), so every glyph and
 figure has a soft dark edge, upstream's text shadow with a tighter one under it (hud_draw.stamp): white on a white sky
@@ -40,8 +37,7 @@ import raylib_nb as rl
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw as hd
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_alerts import started_frame
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import (CloseFollowCue, RailFrame, RailState, RAIL_NONE,
-                                                                     RAIL_STOP)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import CloseFollowCue, RailFrame, RailState, RAIL_NONE
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings, hud_settings
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -160,21 +156,15 @@ class HudRail(Widget):
     if k <= 0.0 or f.kind == RAIL_NONE:
       return
     x, y = rect.x + rect.width - SIDE_PANEL_WIDTH / 2 - 1 - ITEM_W / 2, rect.y + TOP
-    col = hd.RAIL_GREY if f.kind == RAIL_STOP and not f.solid else hd.WHITE
-    hd.draw_stamp(item_stamp(f), x, y, col, k)
+    hd.draw_stamp(item_stamp(f), x, y, hd.WHITE, k)
     hd.occupied.add(x, y, x + ITEM_W, y + ITEM_H)
 
 
 def item_stamp(f: RailFrame) -> hd.Stamp:
   """The item f - its glyph and its figures under it - as one stamp, ITEM_W x ITEM_H."""
-  way = f.solid if f.kind == RAIL_STOP else f.curve_left
-
   def draw():
-    if f.kind == RAIL_STOP:
-      hd.stop_glyph(ITEM_W / 2, 0, GLYPH, f.solid)
-    else:
-      hd.curve_glyph(ITEM_W / 2, 0, GLYPH, f.curve_left)
+    hd.curve_glyph(ITEM_W / 2, 0, GLYPH, f.curve_left)
     hd.rail_figure(f.num, f.unit, ITEM_W / 2, GLYPH + FIG_GAP + FIG_CAP / 2, FIG_CAP, FIG_MAX_W, hd.WHITE)
   # (measured here, not inside stamp(): a glyph's first measure uses the same corner of the screen)
   hd.rail_figure_size(f.num, f.unit, FIG_CAP, FIG_MAX_W)
-  return hd.stamp((f.kind, way, f.num, f.unit), ITEM_W, ITEM_H, draw)
+  return hd.stamp((f.kind, f.curve_left, f.num, f.unit), ITEM_W, ITEM_H, draw)

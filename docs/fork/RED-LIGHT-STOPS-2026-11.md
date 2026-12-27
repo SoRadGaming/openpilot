@@ -140,7 +140,7 @@
 | soft-stop ceiling active while rolling | 0.02–0.08 s, never binding | 0.60 s [0.44, 0.82] (first pass) |
 | roll after wheel-zero | 0.06 / 0.04 / 0.14 / 0.03 m (camera) | 0.007 m median, 0.11 max |
 
-The HUD hides the figure when a real lead is within the figure plus 10 m (`hud_model.py:568-569`). So "planned stop versus where the car stops" is only visible at red lights with nothing ahead (I). That is why the complaint is about red lights.
+The HUD hides the figure when a real lead is within the figure plus 10 m (`hud_model.py:568-569`; the figure was removed on 2026-12-27, upstream's bar across the lane shows the planned stop now). So "planned stop versus where the car stops" is only visible at red lights with nothing ahead (I). That is why the complaint is about red lights.
 
 ### 2.4 By build (M)
 

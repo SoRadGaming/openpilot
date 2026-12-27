@@ -47,13 +47,6 @@ def a(c: rl.Color, alpha: float) -> rl.Color:
   return rl.Color(c.r, c.g, c.b, int(max(0, min(255, c.a * alpha))))
 
 
-def fmt_mmss(seconds: float) -> str:
-  s = max(0, int(seconds))
-  if s >= 3600:
-    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
-  return f"{s // 60}:{s % 60:02d}"
-
-
 # ------------------------------------------------------------------------------------------- text by ink box
 class Clip:
   """The scissor in force while the HUD draws: augmented_road_view sets it to the camera rect it clips to, and back to
@@ -145,12 +138,12 @@ def _measure(w: FontWeight, chars: list[str]) -> None:
     clip.restore()
 
 
-# ---- a glyph with a soft dark edge, for the things drawn straight on the camera picture (the right rail, the stop timer)
+# ---- a glyph with a soft dark edge, for the things drawn straight on the camera picture (the right rail)
 STAMP_PAD = 14                 # px round a stamp for its shadow
 STAMP_EDGE = (1.5, 1.8, 0.8)   # (sigma px, gain, at most): a tight dark edge, which holds a white stroke on a white sky ...
 STAMP_SOFT = (4.0, 1.0, 0.75)  # ... and upstream's text shadow round it (mici confidence_ball: SHADOW_SIGMA, SHADOW_ALPHA)
 STAMP_OFFSET = 2               # the soft one is this many px down, as upstream's
-STAMPS_MAX = 128             # kept: a stop's distance alone runs through ~60
+STAMPS_MAX = 128             # kept: the curve alone has ~50 (its speeds, bending left and right)
 
 
 class Stamp(NamedTuple):
@@ -314,33 +307,6 @@ def sign(cx: float, cy: float, d: float, value: int, alpha: float = 1.0, dashed:
   cap = d * (0.40 if len(txt) >= 3 else 0.44)
   size, sx = fit_digits(txt, round(cap, 2), round(ring_in * 2 * 0.86, 2))
   text_ink(txt, size, cx, cy, a(AU_BLACK, alpha), sx=sx)
-
-
-def stopwatch_glyph(right_x: float, cy: float, size: float = 28) -> float:
-  """Filled white stopwatch, for a stamp(): a disc with its hand cut out, the crown on top. size = overall height. Returns
-  its width."""
-  r = size * 0.40
-  cx = right_x - r
-  ccy = cy + size * 0.08
-  col, cut = WHITE, rl.Color(0, 0, 0, 255)
-  rl.draw_circle_v(rl.Vector2(cx, ccy), r, col)
-  rl.draw_rectangle_rounded(rl.Rectangle(cx - size * 0.13, ccy - r - size * 0.17, size * 0.26, size * 0.13), 0.5, 6, col)
-  rl.draw_line_ex(rl.Vector2(cx, ccy), rl.Vector2(cx, ccy - r * 0.62), 2.4, cut)
-  rl.draw_line_ex(rl.Vector2(cx, ccy), rl.Vector2(cx + r * 0.45, ccy + r * 0.2), 2.4, cut)
-  return 2 * r
-
-
-def stop_time(right_x: float, cy: float, txt: str, size: float, watch: float, gap: float, alpha: float = 1.0) -> float:
-  """The stop time: a stopwatch (watch px tall) and ~35 px white digits, gap px apart, on one soft dark edge (stamp),
-  right-aligned at right_x. Returns its left edge."""
-  tw, th, _, _ = ink(txt, size)
-  w, h = math.ceil(tw + gap + 0.8 * watch) + 1, math.ceil(max(th, watch * 1.1)) + 2
-
-  def draw():
-    text_ink(txt, size, w, h / 2, WHITE, anchor="right")
-    stopwatch_glyph(w - tw - gap, h / 2, watch)
-  draw_stamp(stamp(("stop time", txt, size, watch, gap), w, h, draw), right_x - w, cy - h / 2, WHITE, alpha)
-  return right_x - w
 
 
 # ------------------------------------------------------------------------------------------- alerts
@@ -713,7 +679,7 @@ def stock_plus_card(c: MaxCard, x0: float, y0: float) -> tuple[float, float, flo
   _, mh, _, my0 = ink("MAX", label_size, 1.0, FontWeight.SEMI_BOLD)
   cy_p = y0 + label_y + my0 + mh / 2
   row_cy = cy_a + (cy_p - cy_a) * g
-  # never past max_right (the stop timer, the road's edge): a long row ('press - to set 110  limit 100 +10') squeezes
+  # never past max_right (the ball's strip, the road's edge): a long row ('press - to set 110  limit 100 +10') squeezes
   row_size, row_sx = _sp_row_fit(row, c.max_right - SP_PAD - ink_x)
   inner_w = max(iw, _sp_row_w(row, row_size, row_sx))
   bottom = row_cy + cap / 2
@@ -832,9 +798,8 @@ def split_layout(c: MaxCard, x0: float, y0: float) -> SplitLayout:
   tw = ink(str(int(c.value)), ts, tsx, FontWeight.DISPLAY)[0]
   lw = SC_PAD_X + max(ink(c.current, cs, csx, FontWeight.DISPLAY)[0], ink("MAX", SC_CAPTION, 1.0, FontWeight.SEMI_BOLD)[0]) + SC_GUTTER
   reserve = _sc_caption_w("in 300 m", False)   # the distance's room: the card keeps its width as it counts down
-  # never past max_right (the stop timer, the road's edge), as the stock-plus card's row (_sp_row_fit): a long caption
-  # ('limit 100 +10' beside a stopped car's timer - since sync1207 the camera view is 12 px narrower) squeezes, and the
-  # distance's room gives way; the target and the MAX half keep their size
+  # never past max_right (the ball's strip, the road's edge), as the stock-plus card's row (_sp_row_fit): a long caption
+  # ('limit 100 +10') squeezes, and the distance's room gives way; the target and the MAX half keep their size
   room = c.max_right - (x0 + SC_X + lw) - SC_GUTTER - SC_PAD_X
   cap_sx = 1.0
   cap_w = _sc_caption_w(caption, chip)
@@ -964,7 +929,6 @@ def offset_badge(cx: float, cy: float, r: float, offset: int, alpha: float = 1.0
 # primitives instead of PNGs: round-capped strokes are a line plus a disc at each end and joint. They are drawn on the
 # camera picture, so each is drawn once in white, opaque - the overlaps never show - and read back as a stamp() with a
 # dark edge, which is then drawn in its color and faded as one.
-RAIL_GREY = rl.Color(170, 170, 170, 255)  # the model's plan, which openpilot is not following
 RAIL_UNIT_GAP = 1.5     # the figures to their unit
 
 
@@ -981,23 +945,6 @@ def _stroke(points: list[rl.Vector2], w: float, col: rl.Color):
     rl.draw_line_ex(p0, p1, w, col)
   for p in points:
     rl.draw_circle_v(p, w / 2, col)
-
-
-def stop_glyph(cx: float, top: float, size: float, solid: bool, col: rl.Color = WHITE):
-  """The planned stop: an arrow coming down onto a stop line, in a size x size box. solid = openpilot is driving the
-  speed and stopping on this plan: a solid line (the rail draws it white). Otherwise the line is dashed (grey): the
-  model's plan only."""
-  k = size / 100.0
-
-  def p(x: float, y: float) -> rl.Vector2:
-    return rl.Vector2(cx + (x - 50) * k, top + y * k)
-  _stroke([p(50, 6), p(50, 52)], 14 * k, col)
-  _stroke([p(25, 38), p(50, 63), p(75, 38)], 14 * k, col)
-  if solid:
-    rl.draw_rectangle_rounded(rl.Rectangle(cx - 42 * k, top + 80 * k, 84 * k, 13 * k), 1.0, 8, col)
-  else:
-    for x in (8, 30.3, 52.6, 75):
-      rl.draw_rectangle_rounded(rl.Rectangle(cx + (x - 50) * k, top + 80 * k, 17 * k, 13 * k), 0.77, 6, col)
 
 
 def curve_glyph(cx: float, top: float, size: float, left: bool, col: rl.Color = WHITE):
@@ -1032,7 +979,7 @@ def rail_figure_size(num: str, unit: str, cap: float, max_w: float) -> tuple[flo
 
 
 def rail_figure(num: str, unit: str, cx: float, cy: float, cap: float, max_w: float, col: rl.Color) -> float:
-  """Condensed bold figures (cap px tall in ink) centered on cx, and their unit ('m', 'km/h') smaller after them on the
+  """Condensed bold figures (cap px tall in ink) centered on cx, and their unit ('km/h', 'mph') smaller after them on the
   same baseline; both squeezed together if they would be wider than max_w - the figures never lose height for their
   unit. Returns the total width."""
   size, sx, usize, usx, nw, total = rail_figure_size(num, unit, cap, max_w)
