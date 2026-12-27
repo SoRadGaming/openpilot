@@ -676,16 +676,30 @@ class TestCurveRules(OpenpilotTestCase):
 
   def test_the_planned_stop_is_the_road_views(self):
     # 2026-12-27: the distance top right is gone, and nothing of the plan's stop is read here; openpilot 1.0's own white
-    # bar on the road shows it, on this car as on any other (sync1207's D9 had hidden it here), with two corrections:
-    # across the path on a bend, and no blinking while the plan hovers (test_hud_road.py)
+    # bar on the road shows it, on this car as on any other (sync1207's D9 had hidden it here), with three corrections -
+    # across the path on a bend, no blinking while the plan hovers, over the bottom fade - and faint while openpilot does not
+    # brake for it (test_hud_road.py)
     for gone in ("plan_stop_m", "stop_figure", "fmt_stop_dist", "RAIL_STOP", "HudFrame", "build_frame", "TIMER_DELAY_S"):
       assert not hasattr(HM, gone), gone
     src = MODEL_VIEW.read_text(encoding="utf-8")
     assert "_stop_bar_hidden" not in src and "HONDA_ELESYS" not in src
     forks = [line for line in src.splitlines() if "FORK(HUD)" in line and "radar" not in line.lower()]
-    assert len(forks) == 5 and all("STOP_HOLD_SPEED" in f or "red light" in f or "at the path" in f or "bar stays up" in f for f in forks), \
-      f"the radar dots and the stop bar's two corrections are all of the HUD there: {forks}"
-    assert "visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0\n    # brighter" in src
+    ours = ("STOP_HOLD_SPEED", "red light", "at the path", "bar stays up", "openpilot brakes for", "STOP_BRAKE_HOLD", "draw_stop_bar", "fade")
+    assert len(forks) == 12 and all(any(word in f for word in ours) for f in forks), \
+      f"the radar dots and the stop bar's three corrections and strength are all of the HUD there: {forks}"
+    assert "visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0\n    # FORK(HUD): brighter" in src
+    # drawn once a frame, over the fade and under everything else: the dots, the alerts, the HUD
+    marked(ROAD_VIEW, ("self._model_renderer.draw_stop_bar()",), window=0)
+    road = ROAD_VIEW.read_text(encoding="utf-8")
+    order = [road.index(x) for x in ("rl.draw_texture_ex(self._fade_texture", "self._model_renderer.draw_stop_bar()", ".radar_dots.draw(",
+                                     "self._alert_renderer.render(", "self._hud_renderer.render(")]
+    assert order == sorted(order) and road.count("draw_stop_bar") == 1, order
+
+  def test_the_owners_text_does_not_promise_the_whole_stop(self):
+    # on the owner's recordings the driver finished most of the approaches with a bright bar himself
+    features = (REPO / "FEATURES-elesys.md").read_text(encoding="utf-8")
+    bar = next(" ".join(p.split()) for p in features.split("\n- ") if p.startswith("**A white bar across your lane"))
+    assert "Bright means that it is braking for it now, not that it will manage the whole stop" in bar, bar
 
 
 # ------------------------------------------------------------------------------------------- FORK(CLOSE-FOLLOW): the mark

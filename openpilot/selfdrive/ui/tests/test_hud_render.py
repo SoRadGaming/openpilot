@@ -11,8 +11,8 @@ curve - has its own file on this harness, test_hud_bar.py.
   * with every setting off (every piece off, Car and Distance Bars on), the frame is PIXEL-IDENTICAL to the stock drawing,
     i.e. the same view with the FORK(HUD) call sites neutralised (nothing drawn in the panel's middle nor for close follow,
     the alert hook answering "not mine", the bars and the wheel upstream's); with a road drawn under the HUD too:
-    test_hud_road.py, which also has the one exception - our corrections to upstream's stop bar, on in both of these
-    pictures;
+    test_hud_road.py, which also has the one exception - what is ours in upstream's stop bar (its place, its hold, its
+    strength, over the bottom fade), on in both of these pictures;
   * the black side panel on the left with upstream's face and wheel, pixel for pixel, in every state; between them the car
     and distance bars, upstream's with HudDistanceBars on and nothing as installed (2026-12-27);
   * nothing over the road, moving or stopped (round 5, option A: no speed, no sign, no next limit; 2026-12-27: no stop

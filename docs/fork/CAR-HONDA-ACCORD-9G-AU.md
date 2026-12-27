@@ -2200,7 +2200,8 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   screen), and over 22 routes the planner's windows sit on the HUD's to the frame. The key is the way of limit + offset,
   the number the card shows; with `HudApproachingLimit` off nothing arms; a press while the card is hidden by an
   alert or the lane-block tile still counts (the cluster flash is the feedback then). Replays:
-  `CHANGELOG_SERIAL_STEERING.md`, push9 and sla-flash.
+  `CHANGELOG_SERIAL_STEERING.md`, push9 and sla-flash. (Since 2026-12-27 there is no card: what it said is in the black side
+  panel, README, 'The black side panel'.)
 - **One press, one number (limit-1227, 2026-12-27, not car-gated: non-PCM cruise, area SL; branch, not driven).** The
   owner's rule: a press takes the number that was showing when the key went down, or nothing.
   - *What is asked* is on the plan: `assist.askKey` and `askTarget`, the same before the sign ('now') and after it. After
@@ -2220,8 +2221,8 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
     dropped (`armEnd` otherLimit). The screen runs the same class and works the held-back limit out from the same messages
     (`hud_model.waiting_limit()`), so its panel is empty in that second.
   - *Where the set speed goes up by itself* (SLA active, both 80 or more) nothing is asked. `nowKey` stays on the plan, so
-    an early + is held for the limit, not a step to 81. The present screen draws its words from `nowKey` and still says
-    'press +' there.
+    an early + is held for the limit, not a step to 81. The screen draws its box from `askKey`: there it is the plain number
+    and 'now'.
 - **The cluster flashes the armed set speed (sla-flash, 2026-10-19, HONDA_ELESYS only, openpilot longitudinal only).**
   While a press made at 'now' is held, openpilot's own ACC_HUD (`0x30C`, bus 0) shows the set speed it will become as
   the Elesys radar shows a speed it is building up to: `CRUISE_SPEED` = N for 4 frames, 255 (blank, `ACC_ON` still 1)
