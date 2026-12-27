@@ -94,7 +94,7 @@ class LongitudinalPlannerSP:
     self.limit_hold.update(self.resolver)
     limit = self.limit_hold
 
-    # FORK(SPEED-LIMIT): push9 - the 'now' window the comma 4's card shows, so a press in it can be the confirm
+    # FORK(SPEED-LIMIT): push9 - the 'now' window, the same one the comma 4 has, so a press in it can be the confirm
     self.update_now_window(sm)
 
     # Speed Limit Assist
@@ -120,9 +120,9 @@ class LongitudinalPlannerSP:
   def update_now_window(self, sm: messaging.SubMaster) -> None:
     """FORK(SPEED-LIMIT): push9 (speed_limit/now_confirm.py). The same inputs the HUD's ApproachState reads: mapd's
     look-ahead (liveMapDataSP, run down by vEgo between its 1 Hz messages), the limit in force when it is a map limit
-    (the held limit this planner publishes), carState. Missing or stale: no window. The card switched off
+    (the held limit this planner publishes), carState. Missing or stale: no window. The coming limit switched off
     (HudApproachingLimit, SpeedLimitAssist.now_card): no window either. The resolver's offset and the car's
-    pcmCruiseSpeed give the set speed a press would confirm, the number - and the key - the card shows."""
+    pcmCruiseSpeed give the set speed a press would confirm, the number - and the key - the side panel's box shows."""
     if not all(hasattr(sm, a) for a in ('seen', 'alive', 'recv_frame')):
       # the longitudinal-maneuver plant and the DEC gate tests pass a plain mapping: no map look-ahead, so no window
       self.sla.now_confirm.reset()

@@ -5,33 +5,37 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
 FORK(SPEED-LIMIT): push9 (owner, 2026-10-13, after route 137: "it says now but I can't set it"). A '+' or '-' press while
-the comma 4's card says 'now' for a coming limit, in that limit's direction, is the confirm for EXACTLY that limit: Speed
+a coming limit is 'now', in that limit's direction, is the confirm for EXACTLY that limit: Speed
 Limit Assist sets it the moment it comes into force (speed_limit_assist.py, the non-PCM state machine), with no prompt
 and no second press.
 
 WHY. 'now' means the coming limit is less than 50 m away (or held after mapd's look-ahead ended there), not that it is in
 force: the prompt only opens once the car has passed the sign, mapd has switched (1 Hz) and plannerd's 1 s change hold
 (change_hold.py) has run out - 4.0 to 4.4 s after 'now' on routes 134 and 137. A press in between was an ordinary 1 km/h
-step: SLA went active -> inactive, the card vanished behind the MAX number, and the driver had to press again when the
+step: SLA went active -> inactive, the MAX number took the limit's place, and the driver had to press again when the
 prompt came (137 305.16, 134 313.44 / 446.37 / 716.18 / 717.54).
 
 ONE STATE MACHINE. The coming limit - mapd's look-ahead, its run-down by vEgo between the 1 Hz messages, the 'distance
 only counts down' hysteresis, the 15 s / 500 m window, the hold at the change and the drop when the look-ahead is lost -
 is ComingLimit below, on plain values. The HUD's ApproachState (selfdrive/ui/sunnypilot/mici/onroad/hud_model.py) is
-ComingLimit fed from the UI's SubMaster, and NowConfirm is the same ComingLimit fed from plannerd's: the card and the
+ComingLimit fed from the UI's SubMaster, and NowConfirm is the same ComingLimit fed from plannerd's: the screen and the
 planner cannot disagree about 'now' (push9 review: a second copy here had no window cap, no hysteresis and the wrong
-drop time when the look-ahead was lost far out, and opened a planner-only 'now' on route 112 at 2170.65 with no card on
-screen). test_speed_limit_now_confirm feeds both the same frames.
+drop time when the look-ahead was lost far out, and once opened a 'now' of the planner's own with nothing on screen).
+test_speed_limit_now_confirm feeds both the same frames.
+
+ON THE SCREEN (hud_bar.py, the black side panel) 'now' is one of three: the box that asks, with its key and number, where a
+press would be taken; the number flashing over a tick and 'at sign' once one is held; the word 'now' where no key is asked for.
 
 THE GUARDS. Only a press:
-  - in the card's 'now': under sunnypilot's 'Near' (50 m, 100 ft), or held after the look-ahead ended there (within 2 s
+  - in 'now': under sunnypilot's 'Near' (50 m, 100 ft), or held after the look-ahead ended there (within 2 s
     of travel or 'Near') for at most APPROACH_HOLD_S. Not 'in 120 m'.
   - the right way: '-' when the set speed that limit gives (the limit with the user's offset, confirm_target - the
-    number the card shows) is below the set speed, '+' above it. Equal: nothing to press, nothing armed.
+    number in the box) is below the set speed, '+' above it. Equal: nothing to press, nothing armed.
   - for that exact limit: a different limit coming into force is the ordinary prompt, as today.
   - while long control is engaged, non-PCM cruise (the prompt's own flow), in SLA active or inactive - never a press
     the prompt itself is taking (preActive).
-  - with the card switched on (HudApproachingLimit): with it off nothing says 'now', so nothing arms.
+  - with the coming limit switched on (HudApproachingLimit): with it off the screen has nothing before the sign, so
+    nothing arms.
 The other key disarms as it goes DOWN and moves nothing (limit-1227), and presses that take the set speed past the armed
 target disarm too (NowConfirm.track: armed 100, '-' to 101 and again to 99 - the 100 must not raise it back). The map
 settling on another limit drops the arm at once (limit-1227). Otherwise the arm lapses ARM_KEEP_S after the 'now' window closes (kept while change_hold is still
@@ -57,11 +61,10 @@ hand-over (no 50 flashing over the prompt for a 70), an arm that lapsed meanwhil
 just restarted (card's old tally is no press). An arm never outlives ARM_MAX_S from its press (a crawl), and the key is
 then offered again while 'now' is open.
 
-WHAT IT DOES NOT KNOW. plannerd cannot see the screen. A press in 'now' counts while the card is hidden by something
-drawn over it - a full-screen alert, the lane-block tile - exactly as it would with the card showing: the card, when it
-shows, says what the press does, and the cluster's own set-speed number flashes the target while armed
-(CarControlSP.speedLimitNowFlash, honda carcontroller.py), which is the feedback when the card is hidden. The stock MAX
-number no longer hides the card after the press: the press moves no set speed.
+WHAT IT DOES NOT KNOW. plannerd cannot see the screen. A press in 'now' counts also while the driver has another page of
+the comma open, exactly as it would with the box in sight: the box, when it shows, says what the press does, and the
+cluster's own set-speed number flashes the target while armed (CarControlSP.speedLimitNowFlash, honda carcontroller.py),
+which is the feedback either way.
 """
 from dataclasses import dataclass
 
@@ -95,7 +98,7 @@ END_OTHER_LIMIT = 7   # a different limit came into force (the prompt), or the m
 END_SELF_RAISED = 8   # SLA ACTIVE raised the set speed by itself (a higher limit >= 80 with the set speed >= 80)
 END_CAPPED = 9        # held ARM_MAX_S without the limit coming into force
 
-# the confirm's target, as cruise_ext stores it and the MAX number shows it (hud_model.target_speed / now_prompt)
+# the confirm's target, as cruise_ext stores it and the MAX number shows it
 CRUISE_MIN_KPH = 8      # cruise_ext.V_CRUISE_MIN: the confirm's floor with pcmCruiseSpeed
 CRUISE_MAX_KPH = 145    # cruise_ext.V_CRUISE_MAX
 KM_TO_MILE = 0.621371   # mici/onroad/hud_renderer.KM_TO_MILE: how the MAX number converts
@@ -157,8 +160,8 @@ class Approach:
 
 
 def is_now(a: Approach | None, is_metric: bool) -> bool:
-  """The card says 'now' for it: held, or under sunnypilot's 'Near' (SpeedLimitRenderer._format_dist: < 50 m, < 100 ft),
-  which hud_model.approach_text turns into 'now'."""
+  """It is 'now': held, or under sunnypilot's 'Near' (SpeedLimitRenderer._format_dist: < 50 m, < 100 ft), which
+  hud_model.approach_text turns into the word 'now'."""
   return a is not None and (a.held or a.dist < near_m(is_metric))
 
 
@@ -182,7 +185,7 @@ def look_ahead(*, limit: int, map_ok: bool, car_ok: bool, standstill: bool, ahea
 
 
 class ComingLimit:
-  """The coming limit, frame by frame, with its run-down and hold - the one state machine behind the HUD's card
+  """The coming limit, frame by frame, with its run-down and hold - the one state machine behind the screen's coming limit
   (hud_model.ApproachState) and the planner's 'now' (NowConfirm). update() is idempotent within a frame (the same
   now). Rules (hud_model's docstring has the routes):
     - while the same change is coming its distance only counts down - unless mapd's figure comes back up by more than
@@ -292,7 +295,7 @@ class NowConfirm:
 
   def reset(self) -> None:
     self.coming.reset()
-    self.now_limit = 0             # the coming limit (display units) while the card says 'now'; 0 otherwise
+    self.now_limit = 0             # the coming limit (display units) while it is 'now'; 0 otherwise
     self.armed = 0                 # the limit a press armed (display units); 0: none
     self.armed_target = 0          # ... and the set speed its confirm gives (confirm_target)
     self._armed_plus = False       # ... and the key that armed it: '+' (the target above the set speed) or '-'
@@ -307,10 +310,10 @@ class NowConfirm:
              nsw_state: int, car_ok: bool, v_ego: float, standstill: bool, limit: int, is_metric: bool,
              holding: bool = False, enabled: bool = True, offset_type: int = 0, offset_value: float = 0.0,
              pcm_cruise_speed: bool = True, pending: int = 0) -> int:
-    """The coming limit while the card would say 'now' (display units), else 0. `limit`: the limit in force as the
+    """The coming limit while it is 'now' (display units), else 0. `limit`: the limit in force as the
     resolver has it, when it is a map limit (display units, 0 otherwise) - the HUD's resolver_map_limit. `holding`:
     change_hold.py is holding a new limit back, which keeps an armed press alive. `pending`: that limit, when it is
-    another number than the one in force (display units, 0 otherwise). `enabled`: the card is switched on
+    another number than the one in force (display units, 0 otherwise). `enabled`: the coming limit is switched on
     (HudApproachingLimit) - off, there is no 'now' and nothing stays armed. The offset and pcmCruiseSpeed are the
     resolver's and the car's, for the set speed a press gives (confirm_target)."""
     self._is_metric = is_metric

@@ -20,12 +20,12 @@ real AugmentedRoadView in a headless raylib window (the harness of test_hud_rend
     under it back once it is over; under navigation the question comes before the MAX number, anything else after it, and
     the map stays up with the alert of a question, of a changed set speed and of a stop, which draw nothing;
   * 'now' never blinks up between '50 m' and the box, which comes a plan later;
-  * no number the planner has dropped: both on the same messages, plannerd's own loop on the other side.
+  * no number the planner has dropped, and a flash only together with the dash's: all on the same messages, with plannerd's own
+    loop and controlsd on the other side.
 
 Set HUD_RENDER_OUT=<dir> to keep the PNGs.
 """
 from itertools import pairwise
-from types import SimpleNamespace
 
 from openpilot.common.parameterized import parameterized
 from openpilot.common.test import OpenpilotTestCase
@@ -143,23 +143,14 @@ class TestBarItem(OpenpilotTestCase):
     it = item(plan(ask=(-1, 45), set_kph=55 / HM.KM_TO_MILE), is_metric=False)
     assert (it.num, it.still) == ("45", "55")
 
-  @parameterized.expand([(True,), (False,)], names=["has_field"])
-  def test_what_flashes_is_the_planners(self, has_field):
-    def assist(flash, armed):
-      return SimpleNamespace(armedSpeed=armed, **({"flashSpeed": flash} if has_field else {}))
-    assert HM.flash_speed(None) == 0.0 and HM.flash_speed(assist(0.0, 0.0)) == 0.0
-    if has_field:
-      assert HM.flash_speed(assist(16.7, 0.0)) == 16.7, "a question after the sign"
-      assert HM.flash_speed(assist(0.0, 16.7)) == 0.0, "a held press with the flash switched off"
-    else:
-      assert HM.flash_speed(assist(0.0, 16.7)) == 16.7, "a plan from before the field: the held press"
-
-  def test_the_messages_own_field(self):
-    # the same on the real message, whichever of the two this build has
-    a = plan().put('longitudinalPlanSP').speedLimit.assist
-    assert HM.flash_speed(a) == 0.0
+  def test_what_flashes_is_the_planners(self):
+    # on the real message: its flashSpeed, and nothing else in it
+    a = plan(ask=(-1, 60)).put('longitudinalPlanSP').speedLimit.assist
+    assert HM.flash_speed(None) == 0.0 and HM.flash_speed(a) == 0.0
     a.armedSpeed = 10.0
-    assert HM.flash_speed(a) == (0.0 if hasattr(a, "flashSpeed") else 10.0)
+    assert HM.flash_speed(a) == 0.0
+    a.armedSpeed, a.flashSpeed = 0.0, 16.5
+    assert HM.flash_speed(a) == 16.5, "a question after the sign"
 
   def test_the_rhythm_is_the_dashs(self):
     assert [HM.arm_flash(0.05 * i) for i in range(24)] == ([1.0] * 8 + [0.25] * 4) * 2
@@ -201,13 +192,14 @@ class Screen(Signs):
   """speed_limit_chain's drive, plannerd's own loop, with the screen's coming limit on it: the plan it sent last, the same
   map message and carState. told: (t, the screen's 'now' limit, the planner's). shown: (t, the set speed, the number asked
   for or a press is held for by the plan the screen has, the side panel): that plan reaches the screen SCREEN_LATE ticks
-  later than card, which has set the speed by it already."""
+  later than card, which has set the speed by it already. flashes: (t, what the side panel shows, the speed in it that
+  flashes, km/h, 0 steady)."""
   CAR_CONTROLLER = False
   SCREEN_LATE = 3
 
   def __init__(self, *a, **kw):
     super().__init__(*a, **kw)
-    self.approach, self.told, self.shown = HM.ApproachState(), [], []
+    self.approach, self.told, self.shown, self.flashes = HM.ApproachState(), [], [], []
 
   def _one(self):
     super()._one()
@@ -222,7 +214,9 @@ class Screen(Signs):
     sm.put('selfdriveState').enabled = True
     sm.data['longitudinalPlanSP'] = next(p for f, _, p in reversed(self._plans) if f + self.plan_lag + self.SCREEN_LATE < self.tick)
     assist = sm['longitudinalPlanSP'].speedLimit.assist
-    self.shown.append((self.t, round(self.cs.vCruiseCluster), int(assist.askTarget if assist.askKey else assist.armedTarget), item(sm, approach=a)))
+    it = item(sm, approach=a)
+    self.shown.append((self.t, round(self.cs.vCruiseCluster), int(assist.askTarget if assist.askKey else assist.armedTarget), it))
+    self.flashes.append((self.t, it and it.kind, round(HM.flash_speed(assist) * KPH)))
 
 
 class TestWithThePlanner(GraceTestBase):
@@ -267,6 +261,18 @@ class TestWithThePlanner(GraceTestBase):
     assert [n for _, _, n, _ in after[:4]] == [60, 60, 60, 0], f"its plan still has it on those frames: {after[:4]}"
     assert all(it is None for _, _, _, it in after), "an empty panel from that frame on"
     assert all(it is None or it.num != it.still for _, _, _, it in d.shown)
+
+  @parameterized.expand([(70., None, 60), (90., None, 0), (90., 7., 60)], names=["v_kph", "pressed", "flash"])
+  def test_the_number_flashes_with_the_dash(self, mocker, v_kph, pressed, flash):
+    # one drive, plannerd's loop, controlsd and the screen: an 80 set, a 60 coming. After the sign the number in the box and
+    # the one on the dash flash together; more than 25 over the new limit neither does, and the box asks all the same; a
+    # press held for the sign flashes on both at any speed. Steady on both while a press before the sign would be early
+    d = self.drive(mocker, ((0, 80), (10, 60)), ((5, 9, 60),), v_kph=v_kph, keys=[(pressed, pressed + 0.1, '-')] if pressed else [])
+    assert {(kind, f) for t, kind, f in d.flashes if 6. < t < (pressed or 9.8)} == {(ASK, 0)}
+    assert {x.flash for x in d.between(6., pressed or 9.8)} == {0}
+    a, b = (7.5, 9.8) if pressed else (10.3, 13.9)
+    assert {(kind, f) for t, kind, f in d.flashes if a < t < b} == {(HELD if pressed else ASK, flash)}
+    assert {x.flash for x in d.between(a, b)} == {flash}
 
   def test_what_the_map_has_here(self):
     def waiting(here, limit=80, valid=True, conv=KPH):

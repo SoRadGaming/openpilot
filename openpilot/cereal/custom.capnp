@@ -288,12 +288,12 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       vTarget @3 :Float32;
       aTarget @4 :Float32;
 
-      # FORK(SPEED-LIMIT): sla-flash - a '+'/'-' press while the comma 4's card says 'now' arms the coming limit
-      # without moving the set speed (card swallows it); the limit is set once, when it comes into force
+      # FORK(SPEED-LIMIT): sla-flash - a '+'/'-' press in the last 50 m before a coming limit ('now') arms that limit
+      # without moving the set speed (card.py swallows it); the limit is set once, when it comes into force
       # (speed_limit/now_confirm.py). Every field 0 = nothing: no window, no press, today's values.
       nowKey @5 :Int8;         # the key card would take as that press now: +1 '+', -1 '-', 0 none; while armed, its key
       nowLimit @6 :UInt16;     # the limit that press arms (display units)
-      nowTarget @7 :UInt16;    # the set speed it gives (display units): the card's 'press - to set N'
+      nowTarget @7 :UInt16;    # the set speed it gives (display units), offset included
       armedLimit @8 :UInt16;   # the armed limit (display units), 0 none
       armedTarget @9 :UInt16;  # ... and the set speed it gives (display units)
       armedSpeed @10 :Float32; # ... in m/s (armedTarget in display units), 0 none (the cluster flashes flashSpeed)
@@ -306,7 +306,8 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       askKey @13 :Int8;        # the key asked for: +1 '+', -1 '-', 0 nothing is asked (also while a press is held)
       askTarget @14 :UInt16;   # the set speed that key gives (display units), 0 none
 
-      # FORK(SPEED-LIMIT): limit-1227 - the dash: a steady number is the set speed, a flashing one is not set yet
+      # FORK(SPEED-LIMIT): limit-1227 - the dash, and the comma 4's side panel with it: a steady number is the set speed, a
+      # flashing one is not set yet
       flashSpeed @15 :Float32; # the number the cluster flashes, m/s: the held press's, or the question's; 0 steady
       flashQuiet @16 :UInt8;   # why an open question does not flash (speed_limit_assist.QUIET_*): 0 it does, or no
                                # question, 1 first limit since cruise on, 2 far above it, 3 just cancelled, 4 switched off

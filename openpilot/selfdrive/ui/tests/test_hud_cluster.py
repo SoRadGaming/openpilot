@@ -495,18 +495,10 @@ class TestArmFlash(OpenpilotTestCase):
     assert (hondacan.NOW_FLASH_PERIOD - hondacan.NOW_FLASH_ON) / 10 == HM.ARM_FLASH_OFF_S
     assert [hondacan.now_flash_speed(80, k) for k in range(7)] == [80] * 4 + [255] * 2 + [80]
 
-  def test_the_reference_words(self):
-    # not drawn any more (the panel's box has the key): what the planner's own offer is tested against
-    assert HM.press_words(True, 50) == "press - to set 50" and HM.press_words(False, 80) == "press + to set 80"
-    assert HM.press_words(True, 0) == ""
-    assert HM.now_prompt(50, 60, is_metric=True) == HM.press_words(True, 50)
-    assert HM.prompt_parts("press - to set 100") == ("press", "to set 100") and HM.prompt_parts("sets 80 at sign") is None
-
   def test_what_flashes(self):
     assert HM.flash_speed(None) == 0.0
-    assert HM.flash_speed(SimpleNamespace(armedSpeed=0.0, flashSpeed=22.2)) == 22.2, "the plan's own field, when it has one"
+    assert HM.flash_speed(SimpleNamespace(armedSpeed=0.0, flashSpeed=22.2)) == 22.2, "the plan's own field"
     assert HM.flash_speed(SimpleNamespace(armedSpeed=22.2, flashSpeed=0.0)) == 0.0, "and its 0 is steady"
-    assert HM.flash_speed(SimpleNamespace(armedSpeed=22.2)) == 22.2, "a plan without it: the press held before the sign"
 
 
 # ------------------------------------------------------------------------------------------- the curve's rules
@@ -876,16 +868,17 @@ class TestTheSpeedAPressSets(OpenpilotTestCase):
     # then shows round(v_cruise * KM_TO_MILE) in mph. The constants are the ones the confirm and the MAX number use.
     from openpilot.sunnypilot.selfdrive.car import cruise_ext
     from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
+    from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import now_confirm as NC
     from openpilot.selfdrive.ui.mici.onroad import hud_renderer
-    assert (HM.CRUISE_MIN_KPH, HM.CRUISE_MAX_KPH) == (cruise_ext.V_CRUISE_MIN, cruise_ext.V_CRUISE_MAX)
-    assert HM.KM_TO_MILE == hud_renderer.KM_TO_MILE
+    assert (NC.CRUISE_MIN_KPH, NC.CRUISE_MAX_KPH) == (cruise_ext.V_CRUISE_MIN, cruise_ext.V_CRUISE_MAX)
+    assert HM.KM_TO_MILE == NC.KM_TO_MILE == hud_renderer.KM_TO_MILE
     for metric in (True, False):
-      assert HM.cruise_min_kph(metric, False) == get_minimum_set_speed(metric) and HM.cruise_min_kph(metric, True) == 8
+      assert NC.cruise_min_kph(metric, False) == get_minimum_set_speed(metric) and NC.cruise_min_kph(metric, True) == 8
 
     def target(limit, metric=True, percent=0.0, pcm=True):
-      return HM.confirm_target(limit, is_metric=metric, offset_type=HM.OFFSET_PERCENT, offset_value=percent, pcm_cruise_speed=pcm)
+      return NC.confirm_target(limit, is_metric=metric, offset_type=NC.OFFSET_PERCENT, offset_value=percent, pcm_cruise_speed=pcm)
     assert target(50) == 50 and target(0) == 0
-    assert HM.confirm_target(50, is_metric=True, offset_type=HM.OFFSET_FIXED, offset_value=-3) == 47
+    assert NC.confirm_target(50, is_metric=True, offset_type=NC.OFFSET_FIXED, offset_value=-3) == 47
     # a .5 tie in mph: 50 mph + 5 % is 84.49 km/h, stored as 84.5 = 52.506 mph -> MAX shows 53 (not round(52.50) = 52)
     assert target(50, metric=False, percent=5) == 53
     # under the floor: a 10 km/h shared zone on a button-managed car sets 30; with pcmCruiseSpeed 8 is the floor
@@ -1336,7 +1329,8 @@ class TestUpstreamHunks(OpenpilotTestCase):
     onroad = ROOT / "selfdrive/ui/sunnypilot/mici/onroad"
     assert not (onroad / "hud_rail.py").exists()
     for module, names in ((HM, ("MaxCard", "CARD_APPROACH", "CARD_CONFIRM", "RailState", "RailFrame", "pending_limit", "target_speed",
-                                "box_outline", "box_breath", "ease_out", "ease_in_out", "armed_text", "confirm_text", "confirm_prompt")),
+                                "box_outline", "box_breath", "ease_out", "ease_in_out", "armed_text", "confirm_text", "confirm_prompt",
+                                "press_words", "now_prompt", "prompt_parts")),
                           (hud_draw, ("split_card", "stock_plus_card", "max_card", "approach_now", "max_sizes")),
                           (hud_alerts, ("PendingMax", "pending_max", "confirm_target", "box_alert")),
                           (HS, ("PARAM_LIMIT_STYLE", "STYLES", "STYLE_SPLIT", "STYLE_STOCK_PLUS"))):

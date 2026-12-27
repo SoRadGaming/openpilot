@@ -181,7 +181,8 @@ sections:
         the map has no limit for, forget the previous road's map limit after 10 seconds instead of keeping it for the
         rest of the drive. While GPS is lost (tunnels), keep the limit you entered with instead of the streets overhead,
         until the map has found the road again, and do not prompt for it when engaging.
-    # FORK(SPEED-LIMIT): limit-1227, default on. Only the cluster's number: the comma asks either way.
+    # FORK(SPEED-LIMIT): limit-1227, default on. Only whether the number flashes, on the cluster and with it in the comma
+    # 4's side panel: the box asks either way.
     - key: SpeedLimitDashFlash
       widget: toggle
       title: Flash the Dash for a New Limit

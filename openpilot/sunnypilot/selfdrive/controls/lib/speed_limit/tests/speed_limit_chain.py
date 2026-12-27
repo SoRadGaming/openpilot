@@ -340,7 +340,7 @@ class Chain:
 
 class Signs(Chain):
   """A straight road at a constant speed. `limits`: (t, km/h), each counting from exactly that whole second on. `ahead`:
-  (from, to, km/h): the map announces that limit in every message of [from, to), 40 m off - the card's 'now'. `keys`:
+  (from, to, km/h): the map announces that limit in every message of [from, to), 40 m off - 'now'. `keys`:
   (down, up, '+' or '-'). `engage_at`: cruise is switched on there (at the speed driven). `v_kph`: the speed driven, the
   set speed if not given, or ((t, km/h), ...)."""
   def __init__(self, mocker, set_kph: float, limits, ahead=(), keys=(), v_kph=None, engage_at: float = 0., **kw):

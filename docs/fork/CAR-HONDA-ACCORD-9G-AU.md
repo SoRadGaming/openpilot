@@ -2246,8 +2246,10 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   | 4 | `SpeedLimitDashFlash` is off (sunnylink, "Flash the Dash for a New Limit"; default on) |
 
   The box is asked all the same (`askKey`), and a held press flashes whatever the setting. The offer before the sign does
-  not flash. The car carries on at the old set speed until the press, so a driver who reads the flashing number as the
-  set speed is wrong for those 6 s: that is the price of the question on the dash, and why the four cases are quiet.
+  not flash. The comma 4's side panel flashes its number on the same `flashSpeed` (`hud_model.flash_speed()`), so in the four
+  cases the number in the box is steady too. The car carries on at the old set speed until the press, so a driver who reads
+  the flashing number as the set speed is wrong for those 6 s: that is the price of the question on the dash, and why the
+  four cases are quiet.
 - **The cluster flashes the armed set speed (sla-flash, 2026-10-19, HONDA_ELESYS only, openpilot longitudinal only).**
   While a press made at 'now' is held, openpilot's own ACC_HUD (`0x30C`, bus 0) shows the set speed it will become as
   the Elesys radar shows a speed it is building up to: `CRUISE_SPEED` = N for 4 frames, 255 (blank, `ACC_ON` still 1)

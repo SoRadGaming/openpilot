@@ -15,11 +15,17 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
-## 2026-12-27 — the comma 4 screen: the black panel and the stop bar in one branch (`next-1227`: `bar-1227` and `stopbar-1227`; not pushed, not driven; boards unchanged)
+## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
-Two pieces of work on one screen: the black panel (`bar-1227`, the next entry) and the white stop bar that is bright only while
-openpilot brakes for it (`stopbar-1227`, in the entry 'no stopwatch, openpilot's own stop bar', two further down). And five
-small corrections from their last look-over. Drawing and texts only.
+Three pieces of work, now together: the black panel (`bar-1227`, the next entry), the speed-limit question behind it - the
+buttons, the map and the dash (`limit-1227`, the entry after that) - and the white stop bar that is bright only while openpilot
+brakes for it (`stopbar-1227`, in the entry 'no stopwatch, openpilot's own stop bar', the one after those two).
+
+* **The number in the panel and the number on the dash flash together**, on the same word from the planner. In the four cases
+  where the dash keeps showing your real set speed ('The dash asks too', below) the number in the box is steady as well. The
+  box, the key and 'still 80' are there all the same.
+
+And five small corrections from the last look-over of the screen, drawing and texts only:
 
 * **Never 'still 60' above a boxed 60.** The box, or the tick, goes on the very frame your set speed is the number asked for.
   Before, it could stay a picture or two longer, if the new set speed reached the screen before the planner's next message.
@@ -34,7 +40,7 @@ small corrections from their last look-over. Drawing and texts only.
 
 `test_hud_bar.py` has a test for each of the first four, `test_hud_cluster.py` for the text.
 
-## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first part of `limit-1227`; not pushed, not driven; boards unchanged)
+## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first two parts of `limit-1227`; not pushed, not driven; boards unchanged)
 
 The drawing part of the speed-limit question below, as in the picture you were shown. Drawing only: no sound, alert, button,
 steering, braking, panda or board change.
@@ -49,6 +55,7 @@ steering, braking, panda or board change.
   **'still 80'**: the speed you are really set to.
 * **You pressed before the sign:** the number flashes, with a green tick and 'at sign'. Booked, not set.
 * **You did not press and the zone has begun:** the box stays and the number flashes, together with the dash. One press takes it.
+  Where the dash stays on your real set speed ('The dash asks too', next entry) the number is steady, and the box asks all the same.
 * **Then the panel is empty.** Taken, the usual big MAX shows the new speed for a moment. Not taken, nothing was changed.
 * **A flashing number is not set.** It is 0.4 s bright and 0.2 s dim, never quite gone. In the box before the sign it is
   steady, because there the dash is steady too.
@@ -86,8 +93,7 @@ steering, braking, panda or board change.
   again in that time the tile flashes, but there is no chime, because the question is the alert that is up.
 * You pressed early for 50 and then the map settles on 60: your press is dropped at once, the panel is empty for about a
   second, and then 60 is asked about. It is the same without a press.
-* The flash after the sign, here and on the dash, comes with the last part of `limit-1227` ('The dash asks too'). A build
-  without that part asks with a steady number.
+* The planner decides what flashes, once, for this panel and for the dash: 'The dash asks too' in the next entry.
 * A car whose own cruise control keeps the set speed is asked for a speed, not for a key. That stays a banner. Not your car.
 * All of this was checked on computer pictures, also over pictures from your last drive. Nobody has seen it in the car yet.
 
@@ -102,15 +108,14 @@ dial and navigation, and checks that nothing touches anything else.
 
 One rule for the dash number: **a steady number is the speed you are set to. A flashing number is not set yet, and one
 press takes it.** This is the part behind the screen: the messages, the buttons, the map and the dash. The comma's own
-drawing is a separate piece of work. Three commits, in this order, and a fourth with fixes from the review (end of
-parts 2 and 3).
+drawing is the entry above. Three commits, in this order, and a fourth with fixes from the review (end of parts 2 and 3).
 
 ### 1. The plan says which key and which number are being asked
 
 * `longitudinalPlanSP.speedLimit.assist` has two new fields at the end: `askKey` (+1 for +, -1 for -, 0 nothing) and
   `askTarget` (the set speed that key gives, your offset included). They are the same before the sign ('now') and after
   it (the prompt), so the screen can show one box for both and never has to work out the number itself.
-* Nothing you notice changes. Old logs and the present screen read the messages as before.
+* The box in the black panel is drawn from these two. Old logs read as before.
 * The new tests drive past speed signs through the real code of card, selfdrived, controlsd, the car controller and
   plannerd together, down to the byte that is the number on the dash (`speed_limit_chain.py`).
 
@@ -152,7 +157,7 @@ When a new limit begins and you have not pressed yet, **the dash shows the new l
 same as an early press today), for at most 6 s. Press the key the comma shows and it goes steady on the new number. Leave
 it, and it goes steady on your old set speed: nothing was changed. Higher limits flash only where they are asked for today.
 
-The dash stays on your real set speed, while the comma asks as usual, when:
+The dash stays on your real set speed, while the comma asks as usual (its number then steady too), when:
 
 * it is the first limit after you switched cruise on - the dash must show the 105 the car is really set to;
 * you are more than 25 km/h above the new limit as it begins;
@@ -165,7 +170,7 @@ drives. The flash also stops at once when cruise goes off or the planner stops s
 
 How it works: the plan carries `flashSpeed` (what the dash flashes) and `flashQuiet` (why not, for the logs); controlsd
 sends it on in the message that already carried the early press's flash. No new CAN message, no new sound, no change to
-opendbc, panda or the boards. The present comma screen does not show the difference yet: its own part comes separately.
+opendbc, panda or the boards. The number in the black panel goes by the same `flashSpeed`.
 
 **44 of the owner's drives replayed through this code** (11.5 hours, 5.9 with cruise on; the real key presses, map and speed): the
 dash asks 37 times and flashes a held press 31 times, together about 12 times and 36 seconds in an hour of cruising. 18 drives

@@ -102,7 +102,7 @@ class VCruiseHelperSP:
     self._sla_grace_frames = -1
     self._sla_grace_limit_kph = 0.
     self._sla_frame = 0                           # card frames, to tell one press from the next
-    # FORK(SPEED-LIMIT): sla-flash - a '+'/'-' press while the card says 'now' arms the coming limit and moves nothing
+    # FORK(SPEED-LIMIT): sla-flash - a '+'/'-' press while a coming limit is 'now' arms that limit and moves nothing
     # (speed_limit/now_confirm.py). The plan's offer, and what card took, reported to the planner on carStateSP.
     self._now_key = 0                             # the plan's nowKey: +1 '+', -1 '-', 0 none
     self._now_limit = 0                           # ... the limit that press arms (display units)

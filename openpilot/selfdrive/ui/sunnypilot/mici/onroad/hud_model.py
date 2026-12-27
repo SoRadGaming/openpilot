@@ -85,11 +85,10 @@ from opendbc.car.structs import car
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import HudSettings
 # FORK(SPEED-LIMIT): push9 - the coming limit's state machine is shared with the planner, which takes a press during
 # 'now' as the confirm (speed_limit/now_confirm.py): ApproachState below is its ComingLimit fed from the UI's SubMaster,
-# so the screen and the planner cannot disagree about 'now'. The geometry and the confirm's target live there too.
+# so the screen and the planner cannot disagree about 'now'. The geometry lives there too.
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import (  # noqa: F401 - re-exported
-  APPROACH_GAP_S, APPROACH_HOLD_S, APPROACH_JUMP_M, APPROACH_NEAR_S, CRUISE_MAX_KPH, CRUISE_MIN_KPH, KM_TO_MILE,
-  MAP_EXTRAPOLATE_MAX_S, NEAR_FT, NEAR_M, NEXT_MAX_M, NEXT_MAX_S, NSW_NO_LOOKAHEAD, OFFSET_FIXED, OFFSET_PERCENT,
-  Approach, ComingLimit, confirm_target, cruise_min_kph, is_now, look_ahead, next_window_m, reached)
+  APPROACH_GAP_S, APPROACH_HOLD_S, APPROACH_JUMP_M, APPROACH_NEAR_S, KM_TO_MILE, MAP_EXTRAPOLATE_MAX_S, NEAR_FT, NEAR_M,
+  NEXT_MAX_M, NEXT_MAX_S, NSW_NO_LOOKAHEAD, Approach, ComingLimit, is_now, look_ahead, next_window_m, reached)
 
 SpeedLimitSource = custom.LongitudinalPlanSP.SpeedLimit.Source
 PlanSourceSP = custom.LongitudinalPlanSP.LongitudinalPlanSource
@@ -194,7 +193,7 @@ def waiting_limit(sm, started_frame: int, conv: float, limit: int) -> int:
   if limit <= 0 or not fresh(sm, 'liveMapDataSP', started_frame):
     return 0
   lmd = sm['liveMapDataSP']
-  if not getattr(lmd, 'speedLimitValid', False):   # (the planner's tests feed a look-ahead alone, with no such field)
+  if not lmd.speedLimitValid:
     return 0
   here = max(0, int(round(lmd.speedLimit * conv)))
   return here if here != limit else 0
@@ -208,29 +207,6 @@ def approach_now(sm, *, started_frame: int, is_metric: bool, limit: int, map_age
                     standstill=bool(cs.standstill), ahead_valid=bool(lmd.speedLimitAheadValid),
                     ahead_ms=float(lmd.speedLimitAhead), ahead_dist=float(lmd.speedLimitAheadDistance),
                     nsw_state=int(lmd.nswZone.state), v_ego=float(cs.vEgo), map_age_s=map_age_s, is_metric=is_metric)
-
-
-def press_words(lower: bool, target: int) -> str:
-  """FORK(SPEED-LIMIT): push9's words for the press 'now' takes: 'press - to set 100' ('+' when not lower); '' with no
-  target."""
-  return f"press {'-' if lower else '+'} to set {target}" if target > 0 else ""
-
-
-def now_prompt(limit: int, set_speed: int, *, is_metric: bool, offset_type: int = 0, offset_value: float = 0.0,
-               pcm_cruise_speed: bool = True) -> str:
-  """FORK(SPEED-LIMIT): push9. The press 'now' takes, in words: 'press - to set 100' when the set speed that limit gives
-  is under the set speed, 'press + to set 100' over it; '' when neither (the set speed is already it). The number - and
-  so the key - is the set speed the press gives once the limit is in force: the limit with the user's offset as the
-  resolver adds it, clamped and rounded as the confirm stores it (now_confirm.confirm_target). Pure. Not drawn: the
-  screen shows what the planner says it asks for (assist.askKey, hud_bar.py); this is the reference its offer is tested
-  against (test_speed_limit_now_confirm.py)."""
-  if limit <= 0 or set_speed <= 0:
-    return ""
-  target = confirm_target(limit, is_metric=is_metric, offset_type=offset_type, offset_value=offset_value,
-                          pcm_cruise_speed=pcm_cruise_speed)
-  if target <= 0 or target == set_speed:
-    return ""
-  return press_words(target < set_speed, target)
 
 
 def arm_flash(t: float) -> float:
@@ -247,9 +223,8 @@ def plan_assist(sm, started_frame: int):
 
 
 def flash_speed(assist) -> float:
-  """FORK(SPEED-LIMIT): the speed the dash flashes, m/s, 0: it is steady (assist.flashSpeed). Where the message does not
-  have that field yet, the press held at 'now' - all the dash flashes then."""
-  return 0.0 if assist is None else float(getattr(assist, 'flashSpeed', assist.armedSpeed))
+  """FORK(SPEED-LIMIT): the speed the dash flashes, m/s, 0: it is steady (assist.flashSpeed)."""
+  return 0.0 if assist is None else float(assist.flashSpeed)
 
 
 class ApproachState:
@@ -407,16 +382,6 @@ def compact_text(alert) -> tuple[str, str]:
   engage' - the one confirm drawn as a banner - in two lines)."""
   line1, _, line2 = alert.text1.partition(": ")
   return COMPACT_TEXT.get(event_name(alert), (line1, (line2 or alert.text2).lower()))
-
-
-def prompt_parts(text: str) -> tuple[str, str] | None:
-  """'press - to set 100' as ('press', 'to set 100'): the words either side of the key; None when the text names no key.
-  (Not drawn; a test reads now_prompt with it.)"""
-  for key in (" - ", " + "):
-    if key in text:
-      before, after = text.split(key, 1)
-      return before, after
-  return None
 
 
 def confirm_lower(text1: str) -> bool | None:

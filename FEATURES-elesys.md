@@ -501,14 +501,21 @@ A new speed limit, in the order you see it. Example: you are set to 80 and a 60 
    up and the line is white.
 2. **The last 50 m: 60 in a white box, 'press' and a green - key, and 'still 80' above it.** You may press now, or wait.
    80 is what you are really set to.
-3. **You pressed early:** 60 flashes, with a green tick and 'at sign'. It is booked, not set. At the sign it becomes 60.
-4. **You did not press, and the 60 zone has begun:** the box is there and the number flashes. One press of - takes it.
+3. **You pressed early:** 60 flashes, here and on your dash, with a green tick and 'at sign'. It is booked, not set. At the
+   sign it becomes 60.
+4. **You did not press, and the 60 zone has begun:** the box is there and 60 flashes, here and on your dash, for 6 seconds at
+   most. One press of - takes it.
 5. **The panel is empty again.** If you pressed, MAX shows 60 for a moment. If you did not, nothing was changed.
 
 If the last 50 m say 'now' and there is no box, there is nothing to press: you are set to that limit already, the car goes up
 to it by itself, or cruise is off.
 
-A flashing number is never the speed you are set to. **A curve** is an arrow left or right with the speed openpilot is slowing
+**A steady number on the dash is the speed you are set to. A flashing one is not set yet.** Sometimes the comma asks and nothing
+flashes, so that the dash keeps showing your real set speed: at the first limit after you switch cruise on, when you are more
+than 25 km/h above the new limit, and when you cancelled this same limit in the last 15 seconds. If you never want the dash to
+ask: **Flash the Dash for a New Limit** off, in the sunnylink app with the speed limit settings. Then only an early press flashes.
+
+**A curve** is an arrow left or right with the speed openpilot is slowing
 to. A question about a limit comes before a curve; a limit still on its way waits for it. Nothing of this covers the road.
 
 The curve, the small take-control warnings, the coming speed limit and the car and distance bars each have their own switch in

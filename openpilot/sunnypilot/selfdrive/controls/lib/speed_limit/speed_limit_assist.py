@@ -132,12 +132,12 @@ class SpeedLimitAssist:
     self._minus_release_down = 0.
     self._grace_deadline = 0.
     self._grace_limit_conv = 0
-    # FORK(SPEED-LIMIT): push9 - a press while the card says 'now' is the confirm for that coming limit (now_confirm.py).
+    # FORK(SPEED-LIMIT): push9 - a press while a coming limit is 'now' is the confirm for it (now_confirm.py).
     # The planner feeds the window (LongitudinalPlannerSP.update_targets); the releases are queued by update_buttons.
     self.now_confirm = NowConfirm()
     self._now_presses: list[bool] = []   # '+' (True) / '-' (False) releases since the last update(): they only disarm
     self.now_confirmed = False           # this frame's change was confirmed by a 'now' press (for logs and tests)
-    self.now_card = self._read_on("HudApproachingLimit")  # the card is on: with it off nothing says 'now', nothing arms
+    self.now_card = self._read_on("HudApproachingLimit")  # the screen shows the coming limit: off, no 'now', nothing arms
     # FORK(SPEED-LIMIT): sla-flash - card takes the press (no set-speed change) and reports it; the planner arms that
     self._now_seq_prev = 0
     self._now_arm: tuple[int, bool] | None = None   # card's latest consumed press since the last update(): (limit, plus)
@@ -224,8 +224,8 @@ class SpeedLimitAssist:
       set_speed_limit_assist_availability(self.CP, self.CP_SP, self.params)
       self.enabled = self.params.get("SpeedLimitMode", return_default=True) == Mode.assist
       self.map_strict = self.params.get_bool("SpeedLimitMapStrict")  # FORK(SPEED-LIMIT)
-      # FORK(SPEED-LIMIT): push9 - the comma 4's coming-limit card. A press during 'now' is the confirm only where the
-      # card can say 'now' (now_confirm.py)
+      # FORK(SPEED-LIMIT): push9 - the comma 4's coming limit. A press during 'now' is the confirm only where the screen
+      # shows it (now_confirm.py)
       self.now_card = self._read_on("HudApproachingLimit")
       self.dash_flash = self._read_on("SpeedLimitDashFlash")  # FORK(SPEED-LIMIT): limit-1227
 

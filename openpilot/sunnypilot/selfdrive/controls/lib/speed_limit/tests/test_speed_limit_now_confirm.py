@@ -4,7 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(SPEED-LIMIT): push9 - a '+'/'-' press while the comma 4's card says 'now' is the confirm for that coming limit
+FORK(SPEED-LIMIT): push9 - a '+'/'-' press while a coming limit is 'now', its last 50 m, is the confirm for that limit
 (speed_limit/now_confirm.py). Route 137 at 305.16 and route 134 at 313.44, 446.37, 716.18 and 717.54: the driver pressed
 during 'now', got a 1 km/h step, and had to press again ~4 s later when the prompt opened.
 
@@ -70,7 +70,7 @@ class NowRig(Rig):
         self.force_frame = self.frame
       self.now = t
       frame, valid, dist = self._map_now()
-      # the planner's window, behind the card's setting (HudApproachingLimit: SpeedLimitAssist.now_card)
+      # the planner's window, behind the coming limit's setting (HudApproachingLimit: SpeedLimitAssist.now_card)
       self.now_window.append(self.sla.now_confirm.update(
         t, map_ok=True, map_frame=frame, ahead_valid=valid, ahead_ms=self.ahead_kph * CV.KPH_TO_MS, ahead_dist=dist,
         nsw_state=2, car_ok=True, v_ego=V, standstill=False, limit=int(self.limit_kph), is_metric=True,
@@ -122,7 +122,7 @@ class NowConfirmBase(GraceTestBase):
 
 
 class TestNowWindow(NowConfirmBase):
-  def test_the_window_is_the_cards_now(self):
+  def test_the_window_is_the_screens_now(self):
     assert NEAR_M == 50.0 and APPROACH_HOLD_S == 3.0 and ARM_KEEP_S == 2.5
     from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_model
     # one definition: the HUD imports it, and its ApproachState is the same state machine the planner runs
@@ -154,8 +154,9 @@ class TestNowWindow(NowConfirmBase):
     assert now(4, False) == 0 and now(7, False) == 0, "never in a tunnel"
     assert now(2, True) == 0, "never at a standstill"
 
-  def test_nothing_says_now_with_the_card_switched_off(self):
-    """HudApproachingLimit off: the card never says 'now', so the planner has no window and drops an armed press."""
+  def test_no_now_with_the_coming_limit_switched_off(self):
+    """HudApproachingLimit off: the screen has nothing before the sign, so the planner has no window and drops an armed
+    press."""
     n = NowConfirm()
 
     def update(t: float, enabled: bool) -> int:
@@ -168,7 +169,7 @@ class TestNowWindow(NowConfirmBase):
 
 
 def _fmt(d: float) -> str:
-  """SpeedLimitRenderer._format_dist, metric: what the HUD's card turns into 'in 60 m' or, under 50 m, 'now'."""
+  """SpeedLimitRenderer._format_dist, metric: what the screen shows as '60 m' or, under 50 m, 'now'."""
   return "Near" if d < 50 else f"{int(round(d, -1) if d < 200 else round(d, -2))} m"
 
 
@@ -184,9 +185,9 @@ class _HudSM:
     return self.d[k]
 
 
-class TestCardAndPlannerAgree(GraceTestBase):
-  """push9 review: the HUD's card and the planner's window are one state machine, so on the same frames they say 'now'
-  for the same limit on the same frames. Each scenario failed on the second copy NowConfirm had before."""
+class TestScreenAndPlannerAgree(GraceTestBase):
+  """push9 review: the screen's coming limit and the planner's window are one state machine, so on the same frames both have
+  'now' for the same limit. Each scenario failed on the second copy NowConfirm had before."""
   @staticmethod
   def _run(frames):
     """frames: (t, map message this frame?, look-ahead valid, coming kph, its distance m, v m/s, limit in force kph).
@@ -199,7 +200,8 @@ class TestCardAndPlannerAgree(GraceTestBase):
     lmd = None
     for t, msg, valid, ahead_kph, dist, v, limit_kph in frames:
       if msg or lmd is None:
-        lmd = SimpleNamespace(speedLimitAheadValid=valid, speedLimitAhead=ahead_kph * CV.KPH_TO_MS,
+        lmd = SimpleNamespace(speedLimitValid=True, speedLimit=limit_kph * CV.KPH_TO_MS,
+                              speedLimitAheadValid=valid, speedLimitAhead=ahead_kph * CV.KPH_TO_MS,
                               speedLimitAheadDistance=dist, nswZone=SimpleNamespace(state=2))
         sm.recv_frame['liveMapDataSP'] += 1
       sm.d['liveMapDataSP'] = lmd
@@ -216,7 +218,7 @@ class TestCardAndPlannerAgree(GraceTestBase):
     return out
 
   def test_lost_far_out_at_speed_never_opens_now(self):
-    """Route 112 at 2170.65: 'in 60 m'... then the look-ahead lost 120 m out at 105 km/h. The card drops it after
+    """Route 112 at 2170.65: 'in 60 m'... then the look-ahead lost 120 m out at 105 km/h. The screen drops it after
     APPROACH_GAP_S; the planner's copy ran it down for APPROACH_HOLD_S and opened 'now' with nothing on screen."""
     v = 105 / 3.6
     frames = [(i * 0.05, i % 20 == 0, i < 20, 60, 120. + v * (1 - i // 20 * 1.0) if i < 20 else 0., v, 110)
@@ -226,7 +228,7 @@ class TestCardAndPlannerAgree(GraceTestBase):
     assert not any(p for _, p in out), "no 'now' anywhere: the change was never reached"
 
   def test_the_bounce_back_over_50_m_stays_now(self):
-    """Route 10f t 194.64: run down under 50 m between messages ('now'), then mapd's next figure 51 m. The card holds
+    """Route 10f t 194.64: run down under 50 m between messages ('now'), then mapd's next figure 51 m. The screen holds
     the run-down distance (it only counts down); the planner's copy closed 'now' and a press there was a 1 km/h step."""
     v = 10.
     frames = []
@@ -320,7 +322,7 @@ class TestNowConfirm(NowConfirmBase):
       assert rig.sla.state == AssistState.preActive and rig.set_speeds[-1] == walked_to
 
   def test_the_same_key_again_while_armed_moves_nothing(self, mocker):
-    """The card's key again - inside 'now', and after 'now' has closed while the arm still waits (ARM_KEEP_S): taken
+    """The same key again - inside 'now', and after 'now' has closed while the arm still waits (ARM_KEEP_S): taken
     again, nothing moves, the arm is unchanged (armSeq stays 1). The limit comes in 4.5 s after the sign, past the
     3 s 'now' hold."""
     rig = self.rig(mocker, in_force_s=4.5)
@@ -394,7 +396,7 @@ class TestNowConfirm(NowConfirmBase):
     assert rig.sla.state == AssistState.preActive
 
   def test_a_higher_limit_sla_raises_by_itself_still_one_change(self, mocker):
-    """SLA ACTIVE at 80 with a 100 coming: the press is taken (the card offered it), SLA raises the set speed by itself
+    """SLA ACTIVE at 80 with a 100 coming: the press is taken (the box asked for it), SLA raises the set speed by itself
     at the change as upstream (a limit >= 80 with the set speed >= 80), the arm ends selfRaised - one change."""
     rig = self.rig(mocker, set_kph=80., limit_kph=80., ahead_kph=100.)
     n = len(rig.set_speeds)
@@ -591,7 +593,7 @@ class TestTheArmIsTheOffer(NowConfirmBase):
 
   @parameterized.expand([(1,), (4,)], names=["lag"])
   def test_a_press_at_the_lapse_does_not_arm_again(self, mocker, lag):
-    """A3: a phantom's arm, and the card's key again in the last moments before it lapses. card takes it (the plan
+    """A3: a phantom's arm, and the same key again in the last moments before it lapses. card takes it (the plan
     still offers the arm's key) but the report arrives after the lapse: it must not arm afresh - another 2.5 s of
     flashing for a limit that never came."""
     base = NowRig(60., 60., 50., phantom=True, plan_lag=lag, button_lag=lag)
@@ -625,30 +627,34 @@ class TestTheArmIsTheOffer(NowConfirmBase):
 
 
 class TestNowPressWithOffset(GraceTestBase):
-  """The key is decided on the set speed the limit gives with the user's offset - the number the card shows - in the
-  planner (NowConfirm.offer, the key card takes) as in push9's card words (hud_model.now_prompt)."""
+  """NowConfirm.offer: the key a press at 'now' may have, and the number. Both go by the set speed the limit gives with the
+  user's offset - the number in the box - not by the limit itself."""
   @staticmethod
-  def _now(ahead: int, limit: int, offset_type: int = 0, offset_value: float = 0.) -> NowConfirm:
+  def _now(ahead: int, limit: int, offset_type: int = 0, offset_value: float = 0., is_metric: bool = True) -> NowConfirm:
     n = NowConfirm()
-    n.update(0., map_ok=True, map_frame=1, ahead_valid=True, ahead_ms=ahead * CV.KPH_TO_MS, ahead_dist=30., nsw_state=2,
-             car_ok=True, v_ego=V, standstill=False, limit=limit, is_metric=True, offset_type=offset_type,
-             offset_value=offset_value)
+    n.update(0., map_ok=True, map_frame=1, ahead_valid=ahead > 0, ahead_ms=ahead * (CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS),
+             ahead_dist=30., nsw_state=2, car_ok=True, v_ego=V, standstill=False, limit=limit, is_metric=is_metric,
+             offset_type=offset_type, offset_value=offset_value)
     return n
 
-  def test_the_offer_and_the_card_words_agree(self):
-    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import confirm_lower, now_prompt
+  def test_the_key_and_the_number(self):
+    nothing = (0, 0, 0)
+    for ahead, limit, set_speed, offset, want in ((50, 60, 60, (), (-1, 50, 50)), (80, 60, 60, (), (1, 80, 80)),
+                                                  (60, 80, 60, (), nothing),        # the set speed is already it
+                                                  (0, 60, 60, (), nothing), (50, 60, 0, (), nothing),   # no limit, no set speed
+                                                  (50, 60, 60, (1, 5.), (-1, 50, 55)),
+                                                  # 100 + 10% is 110: at 110 nothing to press, and from 105 it is '+',
+                                                  # though the limit itself is lower (push9 review)
+                                                  (100, 110, 110, (2, 10.), nothing), (100, 110, 105, (2, 10.), (1, 100, 110)),
+                                                  (100, 110, 120, (2, 10.), (-1, 100, 110))):
+      assert self._now(ahead, limit, *offset).offer(set_speed) == want, (ahead, limit, set_speed, offset)
+    assert self._now(35, 45, is_metric=False).offer(45) == (-1, 35, 35)
 
-    def press_words(lower: bool, target: int) -> str:   # what the card draws from the offer (hud_model.press_words)
-      return f"press {'-' if lower else '+'} to set {target}"
-    for set_kph in (100, 105, 109, 110, 111, 120):
-      for offset_type, offset_value in ((0, 0.), (1, 5.), (2, 10.)):
-        words = now_prompt(100, set_kph, is_metric=True, offset_type=offset_type, offset_value=offset_value)
-        key, lim, target = self._now(100, 110, offset_type, offset_value).offer(set_kph)
-        if not words:
-          assert (key, lim, target) == (0, 0, 0), (set_kph, offset_type)
-          continue
-        assert key == (-1 if confirm_lower(words) else 1) and lim == 100, (set_kph, offset_type, words, key)
-        assert press_words(key < 0, target) == words, (set_kph, offset_type, words, target)
+  def test_every_set_speed_around_it_and_the_armed_key(self):
+    for offset_type, offset_value, target in ((0, 0., 100), (1, 5., 105), (2, 10., 110)):
+      for set_kph in (100, 105, 109, 110, 111, 120):
+        want = (0, 0, 0) if set_kph == target else ((-1 if target < set_kph else 1), 100, target)
+        assert self._now(100, 110, offset_type, offset_value).offer(set_kph) == want, (set_kph, offset_type)
         # armed, either key: the arm's key and its target, whatever the set speed
         for plus in (True, False):
           n = self._now(100, 110, offset_type, offset_value)
@@ -656,7 +662,7 @@ class TestNowPressWithOffset(GraceTestBase):
           assert n.offer(set_kph) == ((1 if plus else -1), 100, target)
 
   def test_already_at_the_target_offers_nothing(self):
-    # 100 + 10% = 110, the set speed already: the card asks for nothing, and no key is offered
+    # 100 + 10% = 110, the set speed already: nothing is asked, and no key is offered
     assert self._now(100, 110, 2, 10.).offer(110) == (0, 0, 0)
     # 105, between the limit and limit + offset: '+' (to 110), not '-'
     assert self._now(100, 110, 2, 10.).offer(105) == (1, 100, 110)
@@ -859,25 +865,3 @@ class TestCardTakes(GraceTestBase):
     r = messaging.log_from_bytes(msg.to_bytes()).carStateSP.speedLimitNow
     assert (r.consumedSeq, r.consumedLimit, r.consumedPlus) == (1, 80, True)
     assert convert_to_capnp(structs.CarStateSP()).as_reader().speedLimitNow.consumedSeq == 0
-
-
-class TestNowPrompt(GraceTestBase):
-  """The card's words at 'now' (hud_model.now_prompt): the key the press takes and the set speed it gives."""
-  def test_the_words(self):
-    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import confirm_lower, now_prompt, prompt_parts
-    assert now_prompt(50, 60, is_metric=True) == "press - to set 50"
-    assert now_prompt(80, 60, is_metric=True) == "press + to set 80"
-    assert now_prompt(60, 60, is_metric=True) == "", "the set speed is already it: nothing to press"
-    assert now_prompt(0, 60, is_metric=True) == "" and now_prompt(50, 0, is_metric=True) == ""
-    # the set speed it gives is the limit with the offset, as the resolver adds it
-    assert now_prompt(50, 60, is_metric=True, offset_type=1, offset_value=5) == "press - to set 55"
-    # the key is the target's way, not the limit's: 100 + 10% is 110, already the set speed - nothing to press; from
-    # 105 it is '+', though the limit itself is lower (push9 review)
-    assert now_prompt(100, 110, is_metric=True, offset_type=2, offset_value=10) == ""
-    assert now_prompt(100, 105, is_metric=True, offset_type=2, offset_value=10) == "press + to set 110"
-    assert now_prompt(100, 120, is_metric=True, offset_type=2, offset_value=10) == "press - to set 110"
-    assert now_prompt(35, 45, is_metric=False) == "press - to set 35"
-    # the card's drawers read the key out of the words, as they do the confirm's
-    t = now_prompt(50, 60, is_metric=True)
-    assert prompt_parts(t) == ("press", "to set 50") and confirm_lower(t) is True
-    assert confirm_lower(now_prompt(80, 60, is_metric=True)) is False

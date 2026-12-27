@@ -146,7 +146,6 @@ ROAD_SERVICES = ("extrinsicsCalibration", "longitudinalPlan")  # road()'s
 
 
 FACE_SERVICES = ("driverMonitoringState", "driverStateV2")
-FLASH_FIELD = hasattr(messaging.new_message("longitudinalPlanSP").longitudinalPlanSP.speedLimit.assist, "flashSpeed")
 
 
 def put(svc, fill, frame=5):
@@ -227,10 +226,7 @@ def scene(v=110 / KPH, limit=110, ahead=0, ahead_dist=0.0, ahead_valid=True, nsw
     if held is not None:
       a.armedLimit, a.armedTarget = held
       a.armedSpeed, a.armSeq = held[1] / KPH, 1
-    if FLASH_FIELD:
-      a.flashSpeed = flash / KPH
-    elif flash:
-      a.armedSpeed = flash / KPH   # what hud_model.flash_speed goes by until the message has flashSpeed
+    a.flashSpeed = flash / KPH
     if curve.get("kph"):
       vis = p.smartCruiseControl.vision
       vis.state, vis.active, vis.vTarget = "entering", True, curve["kph"] / KPH
