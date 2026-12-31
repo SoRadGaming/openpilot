@@ -222,6 +222,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // Elesys Accord unless this is set (longitudinal_planner.elesys_accel_boost_off; read once when the planner is built).
     // Other cars always run upstream's boost. A setting, so BACKUP.
     {"ElesysAccelBoost", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // FORK(HONDA_ACCORD_9G_AU): keep the set speed on a free road (speed_hold.py), the comma 4's Settings > driving 'hold set
+    // speed' and sunnylink Vehicle > Honda. On by default: the owner asked for it, and it never touches a request to slow.
+    // plannerd re-reads it every 3 s. No effect on other cars, in stock ACC mode or with ElesysAccelBoost set.
+    {"ElesysSpeedHold", {PERSISTENT | BACKUP, BOOL, "1"}},
     // FORK(HONDA_ACCORD_9G_AU) sync1207 D3 / S-A7: set once the one-shot that keeps LatControlTorqueV0 on this car has
     // written TorqueControlTune = 0.0 (after upstream's v1 migration), so a later choice in the settings sticks.
     // PERSISTENT so it survives updates and reboots; deliberately not BACKUP: it is this device's record that the step

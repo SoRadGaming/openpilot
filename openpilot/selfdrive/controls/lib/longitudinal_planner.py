@@ -26,6 +26,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.close_follow import CloseFollow
 from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_assist import lead_brake_planner  # FORK(LEAD-BRAKE)
 from openpilot.sunnypilot.selfdrive.controls.lib.stop_gap import StopGap, stop_gap_applies  # FORK(STOP-GAP)
 from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import elesys_follow_time, get_t_follow  # FORK(HONDA_ACCORD_9G_AU)
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_hold import SpeedHold, speed_hold_applies  # FORK(HONDA_ACCORD_9G_AU)
 from opendbc.car.honda.values import HONDA_ELESYS  # FORK(HONDA_ACCORD_9G_AU): the accel boost and radar-only lead gates
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -108,6 +109,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # itself is today's - the same 0.8 m/s entry, never deferred. None on every other car, in stock ACC mode and with
     # HondaDynamicTuningEnabled off (no soft stop), which keeps upstream's plan bit for bit.
     self.stop_gap = StopGap(self.v_ego_stopping, dt) if (self.v_ego_stopping is not None and stop_gap_applies(CP, CP_SP)) else None
+
+    # FORK(HONDA_ACCORD_9G_AU): keep the set speed on a free road (speed_hold.py, the ElesysSpeedHold switch): the model's
+    # request is raised a little there, and never while it asks to slow. None on every other car, in stock ACC mode and
+    # with upstream's boost on, which keeps the plan without it bit for bit.
+    self.speed_hold = SpeedHold(Params(), dt) if self.accel_boost_off and speed_hold_applies(CP, CP_SP) else None
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -231,6 +237,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # from the boosted accel), where the fork's gas override boost ran before sync1207; never while accel_boost_off
     if not self.accel_boost_off:
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+
+    # FORK(HONDA_ACCORD_9G_AU): the set speed on a free road: raises the e2e candidate only, so the MPC's and the cruise
+    # law's still bound it in the min() below; the model's own request on every frame it asks to slow (speed_hold.py)
+    if self.speed_hold is not None:
+      output_a_target_e2e = self.speed_hold.update(sm, output_a_target_e2e, v_cruise, curve_offset, not reset_state)
 
     # FORK(CLOSE-FOLLOW): the lift - the model's e2e accel toward close follow's MPC candidate, never past it or
     # cruise. Live takes it as the e2e candidate; shadow records it for publish() and only logs it (close_follow.py)

@@ -6,16 +6,17 @@ See the LICENSE.md file in the root directory for more details.
 
 FORK(HONDA_ACCORD_9G_AU): what the driving personalities do on the Elesys Accord, for the settings pages (sync1207).
 Upstream's words are not true there: relaxed keeps its own, longer follow time (follow_time.py, D5), and the personality
-accel boost behind "firmer gas" is off (longitudinal_planner.elesys_accel_boost_off, D4). Every other car keeps
-upstream's description. Rewrite this text if ElesysAccelBoost is ever offered.
+accel boost behind "firmer gas" is off (longitudinal_planner.elesys_accel_boost_off, D4). Since 2027-01 the speed hold
+gives the personalities a different top-up on an open road (speed_hold.py, the "hold set speed" switch). Every other car
+keeps upstream's description. Rewrite this text if ElesysAccelBoost is ever offered.
 """
 from opendbc.car.honda.values import HONDA_ELESYS
 from openpilot.system.ui.lib.multilang import tr_noop
 
 ELESYS_PERSONALITY_DESCRIPTION = tr_noop(
   "Standard is recommended.\n" +
-  "Aggressive follows closer, with firmer braking but no firmer gas.\n" +
-  "Relaxed keeps a longer gap than Standard (1.75 s), with the same gas.\n" +
+  "Aggressive follows closer, with firmer braking. Relaxed keeps a longer gap than Standard (1.75 s).\n" +
+  "With 'hold set speed' on, aggressive gives the most gas to hold it and relaxed the least.\n" +
   "Use the steering wheel distance button to change it while driving."
 )
 
