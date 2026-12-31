@@ -251,6 +251,14 @@ class TestWithThePlanner(GraceTestBase):
     assert d.at(8.5).armed == 50 and d.at(9.3).armed == 0, "dropped with it"
     assert {s for t, s, _ in d.told if 9.1 < t < 14.} == {0}
 
+  def test_a_number_that_is_out_of_date_goes_at_once(self, mocker):
+    # asked for 70, and the map says 100 from 9.0 on, which counts at 10: an empty panel in that second, on both
+    d = self.drive(mocker, ((0, 80), (6, 70), (10, 100)), ())
+    said = [(t, it and (it.kind, it.num, it.up)) for t, _, _, it in d.shown]
+    assert {s for t, s in said if 6.2 < t < 9.} == {(ASK, "70", False)} and {s for t, s in said if 9.12 < t < 10.} == {None}
+    assert {s for t, s in said if 10.1 < t < 13.9} == {(ASK, "100", True)}
+    assert {f for t, _, f in d.flashes if 9.12 < t < 10.} == {0} == {x.flash for x in d.between(9.12, 10.)}
+
   @parameterized.expand([(11.0, ASK), (7.0, HELD)], names=["pressed", "kind"])
   def test_it_goes_on_the_frame_the_speed_is_set(self, mocker, pressed, kind):
     # pressed after the sign, and early. The screen has carState's new set speed before the plan that stops asking

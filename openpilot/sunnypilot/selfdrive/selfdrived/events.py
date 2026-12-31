@@ -58,7 +58,10 @@ def speed_limit_pre_active_alert(CP: car.CarParams, CS: car.CarState, sm: messag
 
     alert_1_str = f"Speed Limit Assist: set to {pcm_long_required_max_set_speed_conv} {speed_unit} to engage"
   else:
-    if IS_MICI:
+    # FORK(SPEED-LIMIT): limit-0101 - no text while the map is on another limit already: that number is no longer asked for
+    assist = getattr(sm['longitudinalPlanSP'].speedLimit, 'assist', None)
+    stale = assist is not None and assist.askKey != 0 and assist.askTarget == 0
+    if IS_MICI and not stale:
       # FORK(SPEED-LIMIT): set_speed is km/h (CS.vCruiseCluster); upstream converted it again as if m/s (x3.6), so the
       # text said '-' whenever '+' was needed. The same comparison the confirm itself accepts (speed_limit_assist.py).
       req_plus, req_minus = compare_cluster_target(set_speed * CV.KPH_TO_MS, speed_limit_final_last, metric)

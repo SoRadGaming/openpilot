@@ -304,7 +304,8 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       # FORK(SPEED-LIMIT): limit-1227 - what is being asked right now, before the sign ('now') and after it (the prompt)
       # alike: one press of askKey takes askTarget. The number is the one that press really sets, offset included.
       askKey @13 :Int8;        # the key asked for: +1 '+', -1 '-', 0 nothing is asked (also while a press is held)
-      askTarget @14 :UInt16;   # the set speed that key gives (display units), 0 none
+      askTarget @14 :UInt16;   # the set speed that key gives (display units), 0 none: with askKey set, the question's number
+                               # is out of date (another limit is in its 1 s hold), no box shows and askKey does nothing
 
       # FORK(SPEED-LIMIT): limit-1227 - the dash, and the comma 4's side panel with it: a steady number is the set speed, a
       # flashing one is not set yet

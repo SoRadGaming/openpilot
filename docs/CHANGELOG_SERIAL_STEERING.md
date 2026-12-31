@@ -15,6 +15,29 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — no question for a number the map has already left (branch `limit-0101`, on top of `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+A new limit counts once the map has given it for a second. In that second the question for the old number stayed on the screen
+and on the dash, and a press took it: 40 on a road that was a 50 already, and then the next question to undo it.
+
+* **The box and the flashing go as soon as the map gives another limit.** Up to a second later the new limit is asked for,
+  with its full 6 s.
+* **A press in that second does nothing on the key that was asked for.** It never sets the old number, and it is no step
+  either. You press for a number, and that number has just gone. With your foot on the gas a step with - would even jump *up*
+  to the speed you drive. If you had the key down already as the box went, that press is over too. Press again at the new
+  question.
+* The other key is as in any question: - in a 'press +' question takes 1 off, + in a 'press -' question does nothing.
+* **If the map goes back to the old limit within the second, the old question comes back** for the rest of its 6 s. A press
+  from before does not answer it.
+
+You will see fewer questions that last a moment, and now and then a press that has to be made again. On the 44 recorded drives
+it changes one moment: a question closes 0.95 s earlier, because the map went back to the limit you had set.
+
+`speed_limit_assist.py` (`_question_stale`), `cruise_ext.py` (the same name), `longitudinal_planner.py`,
+`events.py` (no text either); `assist.askTarget` 0 with `askKey` set is the message for it. Tests:
+`test_speed_limit_question.py`: `TestTheStaleQuestion` (10), and one each in `test_hud_bar.py` and
+`test_speed_limit_pre_active_alert.py`.
+
 ## 2027-01-01 — a speed limit that begins as your set speed changes is asked for (branch `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 On a motorway entry a 100 was never offered. You had just taken the 50 with -, and the 100 began in the same twentieth of a

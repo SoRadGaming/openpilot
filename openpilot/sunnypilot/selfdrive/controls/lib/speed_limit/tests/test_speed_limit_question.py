@@ -124,7 +124,7 @@ CASES = (
   Case('a triple press', 80, TO_60, [80, 60], ((11, 11.08, '-'), (11.2, 11.28, '-'), (11.4, 11.48, '-')), seconds=14.),
   Case('a real step 1.5 s after it', 80, TO_60, [80, 60, 59], ((11, 11.1, '-'), (12.6, 12.7, '-')), seconds=14.),
   Case('the other key straight after it', 80, TO_60, [80, 60, 61], ((11, 11.1, '-'), (11.4, 11.5, '+')), seconds=14.),
-  Case('a new limit inside that second takes a press', 80, ((0, 80), (10, 60), (11, 50)), [80, 60, 50],
+  Case('a limit the map leaves again at once takes no press, the next one does', 80, ((0, 80), (10, 60), (11, 50)), [80, 50],
        ((10.2, 10.3, '-'), (11.15, 11.25, '-')), seconds=14.),
   Case('the number changes while the finger is down', 80, ((0, 80), (10, 70), (14, 60)), [80], ((13.95, 14.05, '-'),), seconds=22.),
   Case('... and one more press takes it', 80, ((0, 80), (10, 70), (14, 60)), [80, 60],
@@ -217,10 +217,15 @@ def press_behind(d: Signs, t: float, key: str) -> tuple[float, float, str] | Non
   return next((p for p in reversed(presses) if 0 < tick - round(p[1] * 100) <= 16), None)
 
 
+def stale(x) -> bool:
+  """A question whose number is out of date: the map is on another limit, which counts within the second."""
+  return x.ask[0] != 0 and x.ask[1] == 0
+
+
 def check_the_set_speed(d: Signs) -> None:
   """What may never happen, on every drive: the set speed moves only for a press or where it goes up by itself, once for
   a short press, never while a press is held for the sign, never up in a 'press -' question - and never by itself after a
-  - that did not move it."""
+  - that did not move it. While the map is on another limit already, the question's own key moves nothing."""
   used: dict = {}
   changed_at = 0.             # when the set speed last changed, or cruise came on
   for before, x in itertools.pairwise(d.log):
@@ -244,6 +249,7 @@ def check_the_set_speed(d: Signs) -> None:
       continue
     p = press_behind(d, x.t, '+' if up else '-')
     assert p is not None, f"{where}: no press that way"
+    assert not (stale(before) and stale(x)) or (x.ask[0] == 1 and not up), f"{where}: the question was out of date"
     used[p] = used.get(p, 0) + 1
     assert used[p] == 1 or p[1] - p[0] > 0.5, f"{where}: a second change for the short press {p}"
 
@@ -429,7 +435,8 @@ class TestTheBox(ChainBase):
 
   def test_a_second_limit_starts_its_own_6(self, mocker):
     d = self.drive(mocker, 80, ((0, 80), (10, 70), (14, 60)), 22.)
-    assert self.asked(d, 10.01, 13.99) == {(-1, 70)} and self.asked(d, 14.01, 19.99) == {(-1, 60)}
+    assert self.asked(d, 10.01, 13.) == {(-1, 70)} and self.asked(d, 14.01, 19.99) == {(-1, 60)}
+    assert self.asked(d, 13.1, 13.99) == {(-1, 0)}, "the map says 60 from 13: the 70 is out of date (TestTheStaleQuestion)"
     assert self.asked(d, 20.06, 22.) == {(0, 0)}
 
   def test_not_where_the_set_speed_goes_up_by_itself(self, mocker):
@@ -547,19 +554,20 @@ class TestTheAnnouncedNumber(ChainBase):
 
 
 class TestAPressAsTheNextLimitBegins(ChainBase):
-  """The set speed changes on the very frame of the planner on which the next limit begins, or is still on its way back from
-  card (a slow plan). The next limit was never asked for then, or the set speed went on to it by itself."""
+  """The set speed changes on the very frame of the planner on which the next limit begins. That limit was never asked for
+  then."""
   @parameterized.expand([(80, 70, 100, '-', 1), (100, 60, 50, '-', 3), (60, 80, 70, '+', 1), (80, 70, 100, '-', 6), (110, 70, 90, '-', 6)],
-                        names=["first", "taken", "then", "key", "plan_lag"])
-  def test_an_answer(self, mocker, first, taken, then, key, plan_lag):
+                        names=["first", "late", "then", "key", "plan_lag"])
+  def test_an_answer_comes_too_late(self, mocker, first, late, then, key, plan_lag):
+    """For the one before it, that is (TestTheStaleQuestion): the next one is asked for with nothing taken."""
     class NoCar(Signs):
       CAR_CONTROLLER = False
-    ask = (1 if then > taken else -1, then)
-    for i in range(11):      # let go any later, it is too late for the first one
+    ask = (1 if then > first else -1, then)
+    for i in range(0, 12, 2):
       up = 4.84 + 0.01 * i
-      d = NoCar(mocker, first, ((0, first), (3, taken), (5, then)), keys=((4.5, up, key),), plan_lag=plan_lag,
+      d = NoCar(mocker, first, ((0, first), (3, late), (5, then)), keys=((4.5, up, key),), plan_lag=plan_lag,
                 v_kph=((0, first), (1, 70))).run(12.)
-      assert d.set_speeds() == [first, taken], f"let go at {up:.2f}"
+      assert d.set_speeds() == [first], f"let go at {up:.2f}"
       assert {x.ask for x in d.between(5.2, 10.9)} == {ask}, f"let go at {up:.2f}"
       assert {x.flash for x in d.between(5.2, 10.9)} == {then} and d.log[-1].ask == (0, 0), f"let go at {up:.2f}: 6 s, once"
       check_the_set_speed(d)
@@ -585,6 +593,109 @@ class TestAPressAsTheNextLimitBegins(ChainBase):
       d = NoCar(mocker, 80, ((0, 80), (5, 81)), keys=((up - 0.1, up, '+'),)).run(7.)
       assert d.set_speeds() == [80, 81] and {x.ask for x in d.log} == {(0, 0)}, f"let go at {up:.2f}"
       assert d.log[-1].state == AssistState.active, f"let go at {up:.2f}"
+
+
+class TestTheStaleQuestion(ChainBase):
+  """While the map is on another limit already (its 1 s before it counts), the open question asks for a number that is out of
+  date: no box, no flash, and no press takes it. The new limit is asked for as that second ends, for its full 6 s."""
+  LIMITS = ((0, 80), (10, 70), (14, 100))      # the map says 100 from 13.0
+
+  class NoCar(Signs):
+    CAR_CONTROLLER = False
+
+  class Back(NoCar):
+    """The map is back on the old limit `back` s later, before the other one has counted."""
+    back = 0.5
+
+    def map_message(self, t: float):
+      if round(t * 100) == round((13. + self.back) * 100):
+        return 70., 0., 0.
+      return super().map_message(t) if t < 13.5 else None
+
+  def test_no_box_and_a_steady_dash_and_then_the_new_one(self, mocker):
+    d = self.drive(mocker, 80, self.LIMITS, 22.)
+    assert {x.ask for x in d.between(10.1, 13.)} == {(-1, 70)} and {x.flash for x in d.between(10.1, 13.)} == {70}
+    second = d.between(13.15, 13.98)
+    assert {x.ask for x in second} == {(-1, 0)} and {x.flash for x in second} == {0}
+    assert {x.dash for x in d.between(13.3, 13.98)} == {80}, "the set speed, steady"
+    assert {x.state for x in second} == {AssistState.preActive}, "it only does not show: no new sound"
+    assert {x.ask for x in d.between(14.01, 19.99)} == {(1, 100)} and {x.flash for x in d.between(14.1, 19.9)} == {100}
+    assert d.at(20.2).ask == (0, 0) and d.set_speeds() == [80]
+    check_the_dash(d)
+
+  @parameterized.expand([(1, False), (3, True), (6, False)], names=["plan_lag", "gas"])
+  def test_its_key_does_nothing(self, mocker, plan_lag, gas):
+    """Not the old number, not a step, and under the gas no jump to the speed driven."""
+    class Gas(TestTheStaleQuestion.NoCar):
+      def gas(self, t: float) -> bool:
+        return gas and t > 4.
+    for down, hold in itertools.product((4.7, 5.1, 5.4, 5.7, 5.9), (0.1, 0.3, 0.6, 1.2)):
+      for start, old, new, key in ((80, 70, 100, '-'), (60, 70, 50, '+'), (80, 70, 60, '-')):
+        d = Gas(mocker, start, ((0, start), (3, old), (6, new)), keys=((down, down + hold, key),), plan_lag=plan_lag,
+                v_kph=((0, start), (4, 95))).run(7.5)
+        assert d.set_speeds() == [start] or (d.set_speeds() == [start, old] and down + hold < 5.02), \
+          f"{key} from {down:.2f} for {hold:.1f} s: {d.set_speeds()}"
+        assert d.log[-1].ask[1] == new, f"{key} from {down:.2f} for {hold:.1f} s: and the next one is asked for"
+        check_the_set_speed(d)
+
+  def test_the_same_in_the_sixth_second(self, mocker):
+    limits = ((0, 80), (3, 70), (9, 100))      # the map says 100 from 8.0, the 5 s prompt is over
+    for down, hold in itertools.product((7.7, 8.1, 8.3, 8.6, 8.8), (0.1, 0.3, 0.6, 1.2)):
+      d = self.NoCar(mocker, 80, limits, keys=((down, down + hold, '-'),), plan_lag=2).run(10.5)
+      assert d.set_speeds() == [80] or (d.set_speeds() == [80, 70] and down + hold < 8.12), f"from {down:.2f} for {hold:.1f} s"
+      assert {x.ask for x in d.between(8.2, 8.98)} <= {(-1, 0), (0, 0)} and d.log[-1].ask[1] == 100
+
+  def test_a_long_press_from_before_it_is_over(self, mocker):
+    """A - held down from the 'press + 80' into the second in which the 40 is out of date does not walk on when the 80 is
+    asked for again."""
+    for lag in (1, 4):
+      d = self.NoCar(mocker, 65, ((0, 65), (3, 80), (6, 40), (7, 80)), keys=((4.9, 8.5, '-'),), plan_lag=lag).run(9.)
+      assert d.set_speeds() == [65, 60, 55] and d.at(6.5).ask == (-1, 0) and d.at(7.5).ask == (1, 80), lag
+
+  def test_the_other_key_is_as_in_the_question(self, mocker):
+    # '+' in a 'press -' one: dead. '-' in a 'press +' one: 1 off, and under the gas not up either
+    for hold in (0.1, 0.9):
+      d = self.NoCar(mocker, 80, self.LIMITS, keys=((13.05, 13.05 + hold, '+'),)).run(15.)
+      assert d.set_speeds() == [80], hold
+    limits = ((0, 60), (10, 80), (14, 70))
+    assert self.NoCar(mocker, 60, limits, keys=((13.3, 13.4, '-'),)).run(15.).set_speeds() == [60, 59]
+
+  def test_the_map_goes_back(self, mocker):
+    """Within the second: the old question shows again for what is left of its 6 s. A press made before that is no answer."""
+    d = self.Back(mocker, 80, self.LIMITS).run(18.)
+    assert {x.ask for x in d.between(13.15, 13.5)} == {(-1, 0)} and {x.ask for x in d.between(13.6, 15.98)} == {(-1, 70)}
+    assert {x.flash for x in d.between(13.65, 15.98)} == {70} and {x.flash for x in d.between(16.1, 18.)} == {0}, "6 s in all"
+    assert {x.limit for x in d.between(10.1, 18.)} == {70}, "the 100 never counted"
+    for key, want in (((12.9, 13.3, '-'), [80]), ((12.9, 13.7, '-'), [80]), ((13.2, 13.3, '-'), [80]), ((13.3, 13.7, '-'), [80]),
+                      ((13.2, 14.6, '-'), [80]), ((13.8, 13.9, '-'), [80, 70])):
+      for lag in (1, 4):
+        d = self.Back(mocker, 80, self.LIMITS, keys=(key,), plan_lag=lag).run(15.5)
+        assert d.set_speeds() == want, f"{key} {lag}"
+
+  def test_the_map_goes_back_in_the_sixth_second(self, mocker):
+    class Late(TestTheStaleQuestion.NoCar):
+      def map_message(self, t: float):
+        m = {15.: (100., 0., 0.), 15.4: (70., 0., 0.)}.get(round(t, 2))
+        return m or (super().map_message(t) if t < 15. else None)
+    for key, want in (((14.8, 15.2, '-'), [80]), ((14.8, 15.7, '-'), [80]), ((15.2, 15.3, '-'), [80]), ((15.6, 15.7, '-'), [80, 70])):
+      for lag in (1, 4):
+        d = Late(mocker, 80, ((0, 80), (10, 70)), keys=(key,), plan_lag=lag).run(17.)
+        assert d.set_speeds() == want, f"{key} {lag}"
+        assert d.at(15.3).ask == (-1, 0) and (d.at(15.58).ask == (-1, 70) or want != [80])
+
+  def test_cruise_on_while_the_map_changes(self, mocker):
+    """The first question opens unseen. The one that shows is then the first since cruise came on: the dash stays quiet."""
+    d = Signs(mocker, 105, ((0, 60), (6, 80)), engage_at=5.1, v_kph=((0, 105), (5.2, 90))).run(13.)
+    assert {x.ask for x in d.between(5.2, 6.)} == {(0, 0), (-1, 0)} and {x.ask for x in d.between(6.02, 11.9)} == {(-1, 80)}
+    assert d.at(7.).quiet == sla_module.QUIET_FIRST and all(x.flash == 0 for x in d.log)
+    # or for a moment too short to see it
+    shown = set()
+    for i in range(12):
+      d = self.NoCar(mocker, 105, ((0, 60), (6, 80)), engage_at=4.3 + 0.02 * i, v_kph=((0, 105), (4.9, 90))).run(8.)
+      seen = sum(x.ask == (-1, 60) for x in d.log)
+      shown.add(seen)
+      assert d.at(7.).ask == (-1, 80) and d.at(7.).quiet == (sla_module.QUIET_FIRST if seen <= 5 else sla_module.QUIET_NO), seen
+    assert {0, 5, 10} <= shown, shown
 
 
 class TestAnyDrive(ChainBase):
@@ -649,7 +760,7 @@ class TestTheDash(ChainBase):
     assert self.flashes(d) == [] and {x.dash for x in d.between(0.2, 12.)} == {80}
 
   @parameterized.expand([
-    ('a second limit', 80, ((0, 80), (10, 70), (14, 60)), (), (), [(70, 10., 14.), (60, 14., 20.)], {}),
+    ('a second limit', 80, ((0, 80), (10, 70), (14, 60)), (), (), [(70, 10., 13.), (60, 14., 20.)], {}),
     ('an early press', 80, TO_60, ((7, 7.1, '-'),), NOW_60, [(60, 7.2, 10.)], {}),
     ('cancelled: not again for this limit', 80, TO_60, ((7, 7.1, '-'), (8, 8.1, '+')), NOW_60, [(60, 7.2, 8.1)], {}),
     ('cancelled and pressed again', 80, TO_60, ((7, 7.1, '-'), (8, 8.1, '+'), (8.8, 8.9, '-')), NOW_60,
@@ -661,7 +772,7 @@ class TestTheDash(ChainBase):
     ('cancelled, and another limit comes', 60, ((0, 60), (10, 80)), ((7, 7.1, '-'), (8.8, 9., '+')), ((6, 9, 50),),
      [(50, 7.2, 8.9), (80, 10., 16.)], {}),
     ('cancelled, another limit in between, and then it begins: not that one', 70, ((0, 70), (10, 60), (13, 50)),
-     ((7, 7.1, '-'), (8, 8.1, '+')), ((6, 9, 50),), [(50, 7.2, 8.1), (60, 10., 13.)], {}),
+     ((7, 7.1, '-'), (8, 8.1, '+')), ((6, 9, 50),), [(50, 7.2, 8.1), (60, 10., 12.)], {}),
     ('... the one in between was taken early', 70, ((0, 70), (15, 60), (18, 50)),
      ((5, 5.1, '-'), (6, 6.1, '+'), (12.5, 12.6, '-')), ((4, 7, 50), (12, 14, 60)), [(50, 5.2, 6.1), (60, 12.7, 15.)], {}),
     ('... and the one in between was cancelled too', 70, ((0, 70), (15, 60), (18, 50)),

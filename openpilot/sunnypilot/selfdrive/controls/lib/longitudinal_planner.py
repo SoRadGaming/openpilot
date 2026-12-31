@@ -101,7 +101,7 @@ class LongitudinalPlannerSP:
     has_speed_limit = limit.speed_limit_valid or limit.speed_limit_last_valid
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, limit.speed_limit,
                     limit.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp,
-                    map_limit_frozen=self.resolver.map_limit_frozen)  # FORK(SPEED-LIMIT)
+                    map_limit_frozen=self.resolver.map_limit_frozen, limit_waits=limit.holding)  # FORK(SPEED-LIMIT)
 
     targets = {
       LongitudinalPlanSource.cruise: (v_cruise, a_ego),

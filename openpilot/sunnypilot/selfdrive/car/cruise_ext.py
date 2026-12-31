@@ -199,6 +199,10 @@ class VCruiseHelperSP:
     if armed or now_key == 0:               # the plan holds the press, or no longer offers its key: then it never will
       self._report_frame = -1000
     self._sla_metric = bool(is_metric)
+    if self._question_stale:                # limit-0101: a press made for the old number is over
+      for p in self._presses.values():
+        if p.saw != 0:
+          p.spent, p.asked = True, False
 
   @property
   def update_speed_limit_final_last_changed(self) -> bool:
@@ -209,6 +213,12 @@ class VCruiseHelperSP:
   def _question_open(self) -> bool:
     """The box asks for the limit in force (all 6 s of it), not for a coming one: the planner offers no nowKey then."""
     return self._ask_key != 0 and self._now_key == 0
+
+  @property
+  def _question_stale(self) -> bool:
+    """limit-0101: ... but the map is on another limit already, which counts within a second. No box shows, and the key it
+    asked for does nothing: not the old number, not a step (under the gas a '-' would jump up to the speed driven)."""
+    return self._question_open and self._ask_target == 0
 
   def _held_key(self) -> int:
     """The key of the press the planner holds for the coming limit (+1, -1), 0: none. Card's own report counts until a
@@ -238,6 +248,7 @@ class VCruiseHelperSP:
       p.question = self._question_open
       if key == self._ask_key:
         p.saw = self._ask_target
+        p.spent = self._question_stale
       else:
         p.wrong = p.question              # before the sign the other key is an ordinary one
     elif key == self._now_key:
@@ -287,7 +298,7 @@ class VCruiseHelperSP:
       return True
 
     if in_prompt and asked:
-      p.spent = p.saw != self._ask_target
+      p.spent = p.saw != self._ask_target or self._question_stale
       p.asked = not p.spent
       if p.asked:
         self._took_frame = self._sla_frame

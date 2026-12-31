@@ -16,6 +16,7 @@ leave the PCM-long text alone.
 from types import SimpleNamespace
 
 from opendbc.car.structs import car
+import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.constants import CV
 from openpilot.common.test import OpenpilotTestCase
@@ -124,6 +125,25 @@ class TestSpeedLimitPreActiveText(OpenpilotTestCase):
     finally:
       ev.IS_MICI = saved
     assert a.alert_text_1 == PLUS
+
+  def test_no_text_for_a_number_that_is_out_of_date(self):
+    # limit-0101: the map is on another limit, the question goes on unseen (askKey without askTarget). The same alert and
+    # sound, so nothing chimes again; nothing is drawn
+    cp = SimpleNamespace(openpilotLongitudinalControl=True, pcmCruise=False)
+    alerts = []
+    saved, ev.IS_MICI = ev.IS_MICI, True
+    try:
+      for target in (80, 0):
+        plan = messaging.new_message('longitudinalPlanSP').longitudinalPlanSP
+        plan.speedLimit.resolver.speedLimitFinalLast = kph(80)
+        plan.speedLimit.assist.askKey, plan.speedLimit.assist.askTarget = 1, target
+        plans = {'longitudinalPlanSP': plan}
+        alerts.append(ev.speed_limit_pre_active_alert(cp, SimpleNamespace(vCruiseCluster=50.0), plans, True, 0, None))  # ty: ignore[invalid-argument-type]
+    finally:
+      ev.IS_MICI = saved
+    asked, stale = alerts
+    assert (asked.alert_text_1, asked.alert_size) == (PLUS, ev.AlertSize.small)
+    assert (stale.alert_text_1, stale.alert_size) == ("", ev.AlertSize.none) and stale.audible_alert == asked.audible_alert
 
   def test_the_pcm_long_text_is_unchanged(self):
     t = text(50, kph(80), pcm=True)

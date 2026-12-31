@@ -2219,6 +2219,14 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
     of that press moves nothing, however long and even if the limit begins under it.
   - *In a 'press -' question* + does nothing for all 6 s, and a + begun in them never raises the set speed later. - in a
     'press +' question is 1 km/h off, as before. Before the sign, in the 'now' box, the other key is an ordinary step.
+  - *While the change hold holds another limit back* (limit-0101, 2027-01-01, `_question_stale` in planner and card) the open
+    question's number is out of date, and a press took it all the same: 40 at 0.04 s after the map's 50. The planner now sends
+    `askKey` with `askTarget` 0: no box, no flash, no alert text. The asked key does nothing until the new limit's own 6 s
+    begin, a press of it that is down already included: not the old number, not a step (a - with the gas down would go *up* to
+    vEgo). The other key is as in the question. If the map goes back within the hold, the question shows again for the rest of
+    its 6 s, and a press from before does not answer it. A question that opens inside the hold, or shows on one plan only
+    before it, has not been seen: the next one still counts as the first since cruise came on (`flashQuiet` 1). A limit that the map gives in one message only shows for
+    one plan (50 ms) before it closes.
   - *After a press has set a limit* the same key does nothing for 1 s, unless a new question asks for it. No 'now' offer
     for the next limit in that second either. Card starts the second when it writes the limit (`cruise_ext._limit_set`): for a
     press held since 'now', or one let go for the question within the last 0.2 s (`speed_limit_key_up`: a long press ends up

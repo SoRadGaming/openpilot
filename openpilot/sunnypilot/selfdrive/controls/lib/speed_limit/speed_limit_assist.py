@@ -147,7 +147,8 @@ class SpeedLimitAssist:
     self.now_offer = (0, 0, 0)                      # (key, limit, target): published as assist nowKey/nowLimit/nowTarget
     self._now_offer_arm: int | None = None          # ... the arm (arm_seq) it was the key of; None: the window's own
     # FORK(SPEED-LIMIT): limit-1227 - what is being asked: (key +1/-1, the set speed it gives, display units), (0, 0)
-    # nothing. Published as assist askKey/askTarget, for the screen's box and for card
+    # nothing. Published as assist askKey/askTarget, for the screen's box and for card. limit-0101: (key, 0) - a question
+    # whose number is out of date (_question_stale)
     self.ask = (0, 0)
     self._ask_prev = (0, 0)       # ... the plan's before that one
     self._ask_t = 0.              # ... and when it was asked (PLAN_LATE)
@@ -157,6 +158,7 @@ class SpeedLimitAssist:
     self._minus_saw = 0
     self._plus_release_saw = 0
     self._minus_release_saw = 0
+    self._limit_waits = False     # limit-0101: another limit is in its 1 s change hold (change_hold.py)
     self._quiet_until = 0.        # no new 'now' offer before this (LIMIT_SET_QUIET)
     # ... a key has been pressed that moved nothing since the set speed last became the limit (_key_down, _no_raise)
     self._touched = False
@@ -421,6 +423,14 @@ class SpeedLimitAssist:
     return self.state == SpeedLimitAssistState.preActive or \
       (self.state == SpeedLimitAssistState.inactive and self._confirm_grace_open and time.monotonic() < self._grace_deadline)
 
+  @property
+  def _question_stale(self) -> bool:
+    """FORK(SPEED-LIMIT): limit-0101. The map is on another limit already, which counts once it has held for 1 s
+    (change_hold.py): the open question asks for a number that is out of date. It runs on unseen: no box, no flash, and a key
+    let go now does not take that number. The new limit then gets its own 6 s. If the map goes back within the second, the
+    question shows again for what is left of it."""
+    return self._limit_waits and self.question_open
+
   def _limit_taken(self, pressed: bool = True) -> None:
     """FORK(SPEED-LIMIT): limit-1227. A limit that was asked for is the set speed now: a moment of quiet. `pressed`: a press
     took it, not a set speed that was that limit already."""
@@ -580,15 +590,16 @@ class SpeedLimitAssist:
     """FORK(SPEED-LIMIT): limit-1227. (key, set speed) being asked for this frame: the question's own while it is open,
     else the 'now' offer while no press is held - but not where the set speed goes up to that limit by itself (active,
     both 80 km/h or more: apply_confirm_speed_threshold; no key since it last matched: _no_raise): nothing to press there.
-    card still takes a '+' for it (nowKey stays), so it is no step to 81. (0, 0): nothing is asked. A PCM car's prompt
-    asks for a set speed, not a key."""
+    card still takes a '+' for it (nowKey stays), so it is no step to 81. (0, 0): nothing is asked. (key, 0): the question's
+    number is out of date (_question_stale); card then lets that key do nothing. A PCM car's prompt asks for a set speed, not
+    a key."""
     if self.pcm_op_long:
       return 0, 0
     if self.question_open:
       target = self.question_target
       if target <= 0 or target == self.v_cruise_cluster_conv:
         return 0, 0
-      return (1 if target > self.v_cruise_cluster_conv else -1), target
+      return (1 if target > self.v_cruise_cluster_conv else -1), 0 if self._limit_waits else target
     key, _, target = self.now_offer
     by_itself = key > 0 and self.state == SpeedLimitAssistState.active and not self._no_raise and \
       min(self.v_cruise_cluster_conv, target) >= CONFIRM_SPEED_THRESHOLD[self.is_metric]
@@ -608,7 +619,9 @@ class SpeedLimitAssist:
         QUIET_FAR_ABOVE if self.v_ego - self._speed_limit_final_last > FAR_ABOVE * CV.KPH_TO_MS else \
         QUIET_CANCELLED if raw in self._cancelled and time.monotonic() - self._cancelled[raw] < CANCEL_KEEP else QUIET_NO
     self._flash_limit = limit
-    if limit > 0 or self.state == SpeedLimitAssistState.active:
+    # limit-0101: a question nobody has seen (on one plan at most, _number_asked) has not dealt with one: the next is still the
+    # first
+    if (limit > 0 and self.ask[1] > 0 and self.ask == self._ask_prev) or self.state == SpeedLimitAssistState.active:
       self._first_limit = False
     if limit == 0:
       self.flash_quiet = QUIET_NO
@@ -742,9 +755,11 @@ class SpeedLimitAssist:
 
   def update(self, long_enabled: bool, long_override: bool, v_ego: float, a_ego: float, v_cruise_cluster: float, speed_limit: float,
              speed_limit_final_last: float, has_speed_limit: bool, distance: float, events_sp: EventsSP,
-             map_limit_frozen: bool = False) -> None:  # FORK(SPEED-LIMIT): SpeedLimitResolver.map_limit_frozen
+             map_limit_frozen: bool = False, limit_waits: bool = False) -> None:
+    # FORK(SPEED-LIMIT): SpeedLimitResolver.map_limit_frozen; limit-0101: SpeedLimitChangeHold.holding
     self.long_enabled = long_enabled
-    self._map_limit_frozen = map_limit_frozen  # FORK(SPEED-LIMIT)
+    self._map_limit_frozen = map_limit_frozen
+    self._limit_waits = limit_waits
     self.v_ego = v_ego
     self.a_ego = a_ego
 
@@ -778,6 +793,8 @@ class SpeedLimitAssist:
     self.now_offer = self.now_confirm.offer(self.v_cruise_cluster_conv) if offer_ok else (0, 0, 0)
     self._now_offer_arm = self.now_confirm.arm_seq if self.now_offer[0] and self.now_confirm.armed else None
     self._ask_prev, self.ask, self._ask_t = self.ask, self._asked(), time.monotonic()  # FORK(SPEED-LIMIT): limit-1227
+    if self._question_stale:  # limit-0101: no press made up to now is an answer any more, also should the map go back
+      self._plus_saw = self._minus_saw = self._plus_release_saw = self._minus_release_saw = 0
     self._update_flash()
 
     # Update change tracking variables
