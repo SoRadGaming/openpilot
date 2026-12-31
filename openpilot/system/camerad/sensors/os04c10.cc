@@ -54,7 +54,9 @@ OS04C10::OS04C10() {
   dc_gain_on_grey = 0.9;
   dc_gain_off_grey = 1.0;
   exposure_time_min = 2;
-  exposure_time_max = 2352;
+  // FORK: commaai/openpilot#39809's exposure limit without its frame length (2360 lines stay). 0x08f8: a write cut in two by
+  // the frame's end reads 0x08ff at most; up to 2352 (0x0930) it could read 0x09ff, longer than the 50 ms FSIN period
+  exposure_time_max = 2296;
   analog_gain_min_idx = 0x0;
   analog_gain_rec_idx = 0x0;  // 1x
   analog_gain_max_idx = 0x28;

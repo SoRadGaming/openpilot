@@ -258,4 +258,8 @@ real panel, CPU load on core 6, and the real car's closed loop: the gap behind a
   for many minutes, as push20 could. Never seen on this car. Stop, switch the ignition off and on, and send the route. The
   fix is upstream's open commaai/openpilot pull request 39732 (two lines).
   (The one that shows for 2 s when a camera picture is lost is another fault, fixed on 2027-01-01: the changelog.)
+* camerad is slower since the sync: `processingTime` goes up to about 41 ms, where it was about 30 at most. The next exposure is
+  then often sent just as the camera starts its next picture. radard and plannerd are on core 6 with camerad since 1.0 (D14
+  above). AGNOS is new too, and the logs do not say which of the two it is. The 2.4 % shorter exposure (2027-01-01) stops the
+  late pictures if that is their cause. The full fix is to send it earlier, or in one piece.
 * From before the sync: the late red-light stop ([RED-LIGHT-STOPS-2026-11.md](RED-LIGHT-STOPS-2026-11.md)).

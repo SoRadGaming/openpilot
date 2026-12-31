@@ -34,6 +34,23 @@ result as not to be used. locationd did not use it, which is right, and reported
 * **A bad message still never reaches the filter**, and the start of a drive is as before.
 * A camera that keeps losing pictures still shows: "Driving Model Lagging" comes at about three in a few seconds, as before.
 
+### The camera: the longest exposure is 2.4 % shorter
+
+What is above is the alarm. This is for the late picture itself. **It is the likely cause, not a proven one.**
+
+* At night the exposure nearly fills the time between two pictures. A new exposure is sent to the camera in two parts, and since
+  the openpilot 1.0 update it often goes out just as the camera starts its next picture. If the start falls between the two
+  parts, the camera takes half of the old number and half of the new one. That can be longer than the 0.05 s it has, and the
+  camera misses its turn.
+* **With 2296 lines at most, and not 2352, no mix of two exposures is that long.** It is the exposure limit of upstream's open
+  commaai/openpilot#39809. Its shorter frame is left out: that part is for the first picture after the camera starts, and
+  upstream has not looked at the picture quality in the dark with it.
+* You should see nothing of it. In the dark the gain makes up for the 2.4 %, but for the very darkest pictures. The cabin camera
+  has the same limit.
+* A mix can still make one picture too bright or too dark, as before.
+
+If 'frames out of sync' is still in the logs of a night drive with this, the cause is another one.
+
 ### Checked
 
 * The three newest drives through the real locationd and calibrationd, old and new, rebuilt from the small logs: the five
@@ -41,9 +58,12 @@ result as not to be used. locationd did not use it, which is right, and reported
   is rebuilt from the alarm's own start and end, and agrees with 17,764 of the 17,767 samples that were kept.
 * One minute of a full log with one bad message put in, on each of calibrationd's five moments: never an alarm with the new.
   Upstream's change alone still gives one on one of the five. Three bad messages in a row: the alarm, 0.1 s after the first.
+* The camera's own driver code, built on the PC: over all 5.3 million pairs of exposures the longest mix is 2303 lines of 2360.
+  With the old limit it was 2559. **The camera itself was not tried: camerad only runs on the comma.**
 
-`test_msg_validity.py` (10 tests). Not taken: upstream's pull request 39732, a fault that stays on for minutes after a sensor
-problem. It is another path, and it plays no part here (`docs/fork/UPSTREAM-2026-12.md`, "Left open").
+`test_msg_validity.py` (10 tests), `test_os04c10_exposure.py` (1). Not taken: upstream's pull request 39732, a fault that
+stays on for minutes after a sensor problem. It is another path, and it plays no part here
+(`docs/fork/UPSTREAM-2026-12.md`, "Left open").
 
 ## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
