@@ -154,8 +154,10 @@ class GraceTestBase(OpenpilotTestCase):
     mocker.patch.object(sla_module, "time", SimpleNamespace(monotonic=lambda: rig.now))
 
   def rig(self, mocker, set_kph=60., limit_kph=80., **kw) -> Rig:
+    first = kw.pop('first', True)     # the first limit since cruise came on
     rig = Rig(set_kph, limit_kph, **kw)
     self.setup_clock(mocker, rig)
+    rig.sla._first_limit = first
     rig.until_timeout()
     assert rig.sla.state == AssistState.inactive
     assert rig.timeout_frame is not None
@@ -200,10 +202,12 @@ class TestConfirmGrace(GraceTestBase):
     rig.press(MINUS, at)
     assert rig.sla.state == AssistState.inactive
     assert rig.set_speeds[-1] == 59., "an ordinary step down, as after any timeout"
-    rig = self.rig(mocker, 80., 60.)        # asked '-'
-    rig.press(PLUS, at)
-    assert rig.sla.state == AssistState.inactive
-    assert rig.set_speeds[-1] == 80., "limit-1227: '-' is still asked for in this second, so '+' does nothing, as in the 5 s"
+    for first, want in ((False, 80.), (True, 81.)):
+      rig = self.rig(mocker, 80., 60., first=first)        # asked '-'
+      rig.press(PLUS, at)
+      assert rig.sla.state == AssistState.inactive
+      assert rig.set_speeds[-1] == want, "limit-1227: '-' is still asked for in this second, so '+' does nothing, as in the 5 s." + \
+        " limit-0101: a step for the first limit since cruise came on"
 
   def test_plus_after_the_grace_is_a_step_up_again(self, mocker):
     rig = self.rig(mocker, 80., 60.)

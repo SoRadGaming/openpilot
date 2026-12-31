@@ -224,8 +224,9 @@ def stale(x) -> bool:
 
 def check_the_set_speed(d: Signs) -> None:
   """What may never happen, on every drive: the set speed moves only for a press or where it goes up by itself, once for
-  a short press, never while a press is held for the sign, never up in a 'press -' question - and never by itself after a
-  - that did not move it. While the map is on another limit already, the question's own key moves nothing."""
+  a short press, never while a press is held for the sign, never up in a 'press -' question (but for the two quiet ones in
+  which + steps) - and never by itself after a - that did not move it. While the map is on another limit already, the
+  question's own key moves nothing."""
   used: dict = {}
   changed_at = 0.             # when the set speed last changed, or cruise came on
   for before, x in itertools.pairwise(d.log):
@@ -239,8 +240,9 @@ def check_the_set_speed(d: Signs) -> None:
     if before.armed or x.t < before.t:
       assert x.limit != before.limit and x.set_kph == x.limit, f"{where}: moved while a press was held for the sign"
       continue
+    plus_steps = before.ask[0] == -1 and before.now_key == 0 and before.quiet in sla_module.QUIET_PLUS_STEPS
     if before.ask[0] == -1 and before.now_key == 0:
-      assert not up, f"{where}: up in a 'press -' question"
+      assert not up or plus_steps, f"{where}: up in a 'press -' question"
     if up and x.limit != before.limit and x.set_kph == x.limit and min(x.set_kph, before.set_kph) >= 80:
       # by itself. The planner cannot know of a key that goes down once its plan is on the way
       late = (d.plan_lag + 1) * 0.01
@@ -249,7 +251,7 @@ def check_the_set_speed(d: Signs) -> None:
       continue
     p = press_behind(d, x.t, '+' if up else '-')
     assert p is not None, f"{where}: no press that way"
-    assert not (stale(before) and stale(x)) or (x.ask[0] == 1 and not up), f"{where}: the question was out of date"
+    assert not (stale(before) and stale(x)) or (x.ask[0] == 1 and not up) or (plus_steps and up), f"{where}: the question was out of date"
     used[p] = used.get(p, 0) + 1
     assert used[p] == 1 or p[1] - p[0] > 0.5, f"{where}: a second change for the short press {p}"
 
@@ -696,6 +698,94 @@ class TestTheStaleQuestion(ChainBase):
       shown.add(seen)
       assert d.at(7.).ask == (-1, 80) and d.at(7.).quiet == (sla_module.QUIET_FIRST if seen <= 5 else sla_module.QUIET_NO), seen
     assert {0, 5, 10} <= shown, shown
+
+
+class TestPlusInAQuietQuestion(ChainBase):
+  """In a 'press -' question that is quiet because cruise has just come on, or because he drives far above the limit, + is
+  an ordinary step and ends the question. In every other 'press -' question it stays dead."""
+  class NoCar(Signs):
+    CAR_CONTROLLER = False
+
+  @classmethod
+  def cruise_on(cls, mocker, keys, limits=((0, 60),), seconds: float = 14., plan_lag: int = 1, **kw) -> Signs:
+    """Cruise on at 5 s with 105 set in a 60: the question is open from 5.6 to 11.6."""
+    return cls.NoCar(mocker, 105, limits, keys=keys, engage_at=5., plan_lag=plan_lag, **kw).run(seconds)
+
+  @parameterized.expand([(1,), (6,)], names=["plan_lag"])
+  def test_cruise_just_on(self, mocker, plan_lag):
+    for down in (5.8, 8., 10.4, 10.9, 11.4):         # from the first moment to the sixth second
+      d = self.cruise_on(mocker, ((down, down + 0.1, '+'),), plan_lag=plan_lag)
+      assert d.set_speeds() == [None, 105, 106], down
+      assert {x.ask for x in d.between(5.75, down + 0.1)} == {(-1, 60)}
+      assert {x.ask for x in d.between(down + 0.25, 14.)} == {(0, 0)}, f"{down}: over, and not asked again"
+      assert {x.dash for x in d.between(5.2, down + 0.1)} == {105} and {x.dash for x in d.between(down + 0.15, 14.)} == {106}
+      check_the_set_speed(d)
+      check_the_dash(d)
+
+  def test_far_above_the_limit(self, mocker):
+    for down in (10.3, 13., 15.5):
+      d = self.NoCar(mocker, 90, ((0, 90), (10, 50)), keys=((down, down + 0.1, '+'),), v_kph=AT_88['v_kph']).run(17.)
+      assert d.set_speeds() == [90, 91] and {x.ask for x in d.between(down + 0.25, 17.)} == {(0, 0)}, down
+      assert {x.quiet for x in d.between(10.1, down)} == {sla_module.QUIET_FAR_ABOVE}
+      check_the_set_speed(d)
+
+  def test_a_long_one_and_two_short_ones(self, mocker):
+    for limits in ((0, 60),), ((0, 0),):                   # as without a question
+      assert self.cruise_on(mocker, ((7., 8.2, '+'),), limits).set_speeds() == [None, 105, 110, 115]
+    assert self.cruise_on(mocker, ((7., 7.1, '+'), (7.25, 7.35, '+'))).set_speeds() == [None, 105, 106, 107]
+
+  def test_minus_after_it_is_a_step(self, mocker):
+    d = self.cruise_on(mocker, ((7., 7.1, '+'), (8., 8.1, '-')))
+    assert d.set_speeds() == [None, 105, 106, 105] and d.log[-1].ask == (0, 0)
+
+  def test_the_next_limit_is_a_question_like_any_other(self, mocker):
+    """Asked for and flashing, with a dead +."""
+    d = self.cruise_on(mocker, ((6., 6.1, '+'), (11., 11.1, '+'), (12., 12.1, '-')), ((0, 60), (10, 90)), 14.)
+    assert {x.ask for x in d.between(10.1, 12.)} == {(-1, 90)} and {x.flash for x in d.between(10.1, 12.)} == {90}
+    assert d.set_speeds() == [None, 105, 106, 90]
+    check_the_set_speed(d)
+
+  def test_a_plus_that_went_down_before_the_box(self, mocker):
+    """An ordinary step. He had not seen the question, so it stays."""
+    for up in (10.01, 10.05, 10.3):
+      d = self.NoCar(mocker, 90, ((0, 90), (10, 50)), keys=((9.9, up, '+'),), v_kph=AT_88['v_kph']).run(17.)
+      assert d.set_speeds() == [90, 91] and {x.ask for x in d.between(10.1, 15.9)} == {(-1, 50)}, up
+
+  def test_dead_where_it_was_dead(self, mocker):
+    # the dash flashes the number
+    for key in ((11., 11.1, '+'), (11., 12.6, '+'), (15.5, 15.6, '+')):
+      d = self.NoCar(mocker, 80, TO_60, keys=(key,)).run(17.)
+      assert d.set_speeds() == [80] and {x.ask for x in d.between(10.1, 15.9)} == {(-1, 60)}, key
+    # quiet, but because he cancelled this very limit
+    d = self.NoCar(mocker, 80, TO_60, ahead=NOW_60, keys=((7, 7.1, '-'), (8, 8.1, '+'), (11, 11.1, '+'))).run(13.)
+    assert d.set_speeds() == [80] and d.at(12.).quiet == sla_module.QUIET_CANCELLED and d.at(12.).ask == (-1, 60)
+    # quiet, but only because the flash is switched off
+    self.params.put_bool("SpeedLimitDashFlash", False, block=True)
+    d = self.NoCar(mocker, 80, TO_60, keys=((11., 11.1, '+'),)).run(13.)
+    assert d.set_speeds() == [80] and d.at(12.).quiet == sla_module.QUIET_OFF and d.at(12.).ask == (-1, 60)
+    assert self.cruise_on(mocker, ((7., 7.1, '+'),)).set_speeds() == [None, 105, 106], "and with it off the quiet ones step too"
+
+  def test_a_press_from_one_question_into_the_other(self, mocker):
+    # down in a flashing 80, up in the quiet 50 after it: dead. Down in the quiet 50, up in the flashing 80 after it: dead as well
+    v_kph = ((0, 100), (1, 85))
+    for hold in (0.3, 0.45, 1.4):
+      d = self.NoCar(mocker, 100, ((0, 100), (5, 80), (9, 50)), keys=((8.8, 8.8 + hold, '+'),), v_kph=v_kph).run(12.)
+      assert d.set_speeds() == [100] and d.at(11.).ask == (-1, 50) and d.at(11.).quiet == sla_module.QUIET_FAR_ABOVE, hold
+    for hold in (0.3, 0.45):
+      d = self.NoCar(mocker, 100, ((0, 100), (5, 50), (9, 80)), keys=((8.8, 8.8 + hold, '+'),), v_kph=v_kph).run(12.)
+      assert d.set_speeds() == [100] and d.at(11.).ask == (-1, 80) and d.at(11.).flash in (80, 0), hold
+      assert d.at(11.).quiet == sla_module.QUIET_NO
+
+  def test_while_the_map_is_on_another_limit_already(self, mocker):
+    """No box shows: + is a step all the same, and the next limit is asked for."""
+    for down in (8.2, 8.7):
+      d = self.cruise_on(mocker, ((down, down + 0.1, '+'),), ((0, 60), (9, 80)), 13.)
+      assert d.set_speeds() == [None, 105, 106] and {x.ask for x in d.between(9.1, 13.)} == {(-1, 80)}, down
+      check_the_set_speed(d)
+
+  def test_a_question_for_plus_is_as_before(self, mocker):
+    d = self.NoCar(mocker, 60, ((0, 80),), keys=((7., 7.1, '+'),), engage_at=5.).run(9.)
+    assert d.set_speeds() == [None, 60, 80] and d.at(6.5).quiet == sla_module.QUIET_FIRST
 
 
 class TestAnyDrive(ChainBase):

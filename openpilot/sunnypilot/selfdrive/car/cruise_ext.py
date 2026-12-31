@@ -15,7 +15,8 @@ from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.helpers import get_minimum_set_speed
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.now_confirm import set_speed_shown  # FORK(SPEED-LIMIT)
-from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import ACTIVE_STATES as SLA_ACTIVE_STATES
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import ACTIVE_STATES as SLA_ACTIVE_STATES, \
+  QUIET_PLUS_STEPS  # FORK(SPEED-LIMIT): limit-0101
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.helpers import compare_cluster_target
 
 ButtonType = car.CarState.ButtonEvent.Type
@@ -111,6 +112,7 @@ class VCruiseHelperSP:
     self._now_target = 0                          # the set speed nowLimit gives
     self._ask_key = 0                             # the key in the box, before and after the sign ...
     self._ask_target = 0                          # ... and its number
+    self._quiet = 0                               # why the dash does not flash an open question (flashQuiet)
     self._armed = 0                               # the limit the planner holds a press for ...
     self._armed_before = 0                        # ... on the card frame before
     self._presses: dict = {}                      # the last KeyPress of each button
@@ -190,11 +192,11 @@ class VCruiseHelperSP:
     # FORK(SPEED-LIMIT): sla-flash - the key the planner offers as a 'now' arm, with every SLA guard applied; limit-1227 -
     # what it asks for and what it holds (a plan without the fields - a test's stand-in - has none of it)
     assist = LP_SP.speedLimit.assist
-    now_key, now_limit, now_target, ask_key, ask_target, armed = \
+    now_key, now_limit, now_target, ask_key, ask_target, armed, quiet = \
       (int(getattr(assist, f, 0) or 0) if plan_alive else 0 for f in
-       ('nowKey', 'nowLimit', 'nowTarget', 'askKey', 'askTarget', 'armedLimit'))
+       ('nowKey', 'nowLimit', 'nowTarget', 'askKey', 'askTarget', 'armedLimit', 'flashQuiet'))
     self._now_key, self._now_limit, self._now_target = now_key, now_limit, now_target
-    self._ask_key, self._ask_target = ask_key, ask_target
+    self._ask_key, self._ask_target, self._quiet = ask_key, ask_target, quiet
     self._armed_before, self._armed = self._armed, armed
     if armed or now_key == 0:               # the plan holds the press, or no longer offers its key: then it never will
       self._report_frame = -1000
@@ -219,6 +221,13 @@ class VCruiseHelperSP:
     """limit-0101: ... but the map is on another limit already, which counts within a second. No box shows, and the key it
     asked for does nothing: not the old number, not a step (under the gas a '-' would jump up to the speed driven)."""
     return self._question_open and self._ask_target == 0
+
+  @property
+  def _plus_steps(self) -> bool:
+    """limit-0101: a 'press -' question that is quiet because cruise came on a moment ago, or because he drives far above the
+    limit. '+' is an ordinary step in it and ends it (SpeedLimitAssist._plus_in_quiet_question). In every other one it is
+    dead: the dash flashes a lower number there, and up is never the answer to that."""
+    return self._question_open and self._ask_key < 0 and self._quiet in QUIET_PLUS_STEPS
 
   def _held_key(self) -> int:
     """The key of the press the planner holds for the coming limit (+1, -1), 0: none. Card's own report counts until a
@@ -250,7 +259,7 @@ class VCruiseHelperSP:
         p.saw = self._ask_target
         p.spent = self._question_stale
       else:
-        p.wrong = p.question              # before the sign the other key is an ordinary one
+        p.wrong = p.question and not self._plus_steps   # before the sign the other key is an ordinary one
     elif key == self._now_key:
       p.saw = self._now_target            # the set speed goes up by itself at the sign; an early '+' is held all the same
 
@@ -365,12 +374,14 @@ class VCruiseHelperSP:
     confirms (the planner takes only the asked-for button), so the prompt stays until the right press or its timeout.
     The asked-for press is update_speed_limit_assist_pre_active_confirmed()'s, as upstream. Non-PCM cruise only: that
     prompt's flow (PCM long asks for a set speed instead). limit-1227: for all 6 s the box is up, and for the whole of a
-    press that began (or ran) inside them, however long it is held."""
+    press that began (or ran) inside them, however long it is held. limit-0101: not a '+' where _plus_steps."""
     if self.CP.pcmCruise or self.v_cruise_kph <= v_cruise_kph_prev:
       return False
     p = self._presses.get(button_type)
     if p is not None and p.wrong:
       return True
+    if button_type == ButtonType.accelCruise and self._plus_steps:
+      return False
     if SpeedLimitAssistState.preActive not in (self.sla_state, self.prev_sla_state) and not self._question_open:
       return False
     wrong_way = (button_type == ButtonType.decelCruise and self.req_plus) or \

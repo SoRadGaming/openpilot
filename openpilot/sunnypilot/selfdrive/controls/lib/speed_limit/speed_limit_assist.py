@@ -72,6 +72,8 @@ QUIET_FIRST = 1         # the first limit since cruise came on: the dash must sh
 QUIET_FAR_ABOVE = 2     # driving more than FAR_ABOVE over it as it begins: the speed the car really holds matters more
 QUIET_CANCELLED = 3     # he cancelled this same limit within CANCEL_KEEP
 QUIET_OFF = 4           # SpeedLimitDashFlash off
+# limit-0101: in a 'press -' question that is quiet for one of these, '+' is an ordinary step and ends it (card reads flashQuiet)
+QUIET_PLUS_STEPS = (QUIET_FIRST, QUIET_FAR_ABOVE)
 FAR_ABOVE = 25.         # km/h
 CANCEL_KEEP = 15.       # secs
 
@@ -158,6 +160,9 @@ class SpeedLimitAssist:
     self._minus_saw = 0
     self._plus_release_saw = 0
     self._minus_release_saw = 0
+    # limit-0101: the number asked for on '-' when '+' last went down (0: none), and when the set speed last went up
+    self._plus_beside = 0
+    self._raised_at = 0.
     self._limit_waits = False     # limit-0101: another limit is in its 1 s change hold (change_hold.py)
     self._quiet_until = 0.        # no new 'now' offer before this (LIMIT_SET_QUIET)
     # ... a key has been pressed that moved nothing since the set speed last became the limit (_key_down, _no_raise)
@@ -261,6 +266,7 @@ class SpeedLimitAssist:
         self._key_down(True)
       self._plus_hold = max(self._plus_hold, now + CRUISE_BUTTON_CONFIRM_HOLD)
       self._plus_release_saw = self._plus_saw if self._plus_down is not None else self._number_asked(1)
+      self._plus_beside = self._plus_beside if self._plus_down is not None else self._number_asked(-1)
       self._plus_release_down = self._plus_down if self._plus_down is not None else now
       self._plus_down = None
       self._now_presses.append(True)   # FORK(SPEED-LIMIT): push9
@@ -275,6 +281,7 @@ class SpeedLimitAssist:
     if plus_held and self._plus_down is None:
       self._plus_down = now
       self._plus_saw = self._number_asked(1)
+      self._plus_beside = self._number_asked(-1)
       self._key_down(True)
     elif not plus_held:
       self._plus_down = None
@@ -430,6 +437,14 @@ class SpeedLimitAssist:
     let go now does not take that number. The new limit then gets its own 6 s. If the map goes back within the second, the
     question shows again for what is left of it."""
     return self._limit_waits and self.question_open
+
+  @property
+  def _plus_in_quiet_question(self) -> bool:
+    """FORK(SPEED-LIMIT): limit-0101. '+' has just raised the set speed in a 'press -' question that is quiet because cruise
+    came on, or because he drives far above the limit (cruise_ext._plus_steps): that is his answer, and the question is over.
+    Only for a '+' that went down with this number in the box: one from just before it is a step, and he has not seen it."""
+    return self.flash_quiet in QUIET_PLUS_STEPS and self._plus_beside == self.question_target and \
+      time.monotonic() - self._raised_at < CARD_LATE
 
   def _limit_taken(self, pressed: bool = True) -> None:
     """FORK(SPEED-LIMIT): limit-1227. A limit that was asked for is the set speed now: a moment of quiet. `pressed`: a press
@@ -635,6 +650,8 @@ class SpeedLimitAssist:
     self.pre_active_timer = max(0, self.pre_active_timer - 1)
     # FORK(SPEED-LIMIT): push9 - a press during 'now' arms its limit; the limit coming into force takes it
     self.now_confirmed = False
+    if self.v_cruise_cluster_conv > self.prev_v_cruise_cluster_conv:  # FORK(SPEED-LIMIT): limit-0101
+      self._raised_at = time.monotonic()
     self._now_confirm_presses()
     if not (self.long_enabled and self.enabled):
       self.now_confirm.disarm(END_OFF)
@@ -674,6 +691,8 @@ class SpeedLimitAssist:
           # FORK(SPEED-LIMIT): limit-1227 - another limit begins inside the prompt: it gets its own 5 s
           elif self._new_limit:
             self.pre_active_timer = int(PRE_ACTIVE_GUARD_PERIOD[self.pcm_op_long] / DT_MDL)
+          elif self._plus_in_quiet_question:  # FORK(SPEED-LIMIT): limit-0101 - without the second after it
+            self.state = SpeedLimitAssistState.inactive
           elif self.pre_active_timer <= 0:
             # Timeout - session ended
             self.state = SpeedLimitAssistState.inactive
@@ -698,6 +717,8 @@ class SpeedLimitAssist:
             elif self.v_cruise_cluster_changed:
               self._touched = False
             self.state = SpeedLimitAssistState.active
+          elif self.question_open and self._plus_in_quiet_question:  # FORK(SPEED-LIMIT): limit-0101 - in the sixth second
+            self._grace_deadline = 0.
 
     # DISABLED
     elif self.state == SpeedLimitAssistState.disabled:

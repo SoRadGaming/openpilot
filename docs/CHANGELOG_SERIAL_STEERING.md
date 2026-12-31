@@ -15,6 +15,26 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — + works in a question the dash is quiet about (branch `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+You switched cruise on with + in a 50 and pressed + again, twice, for more. Nothing happened: the box said 'press - 50', and in
+a 'press -' question + does nothing for 6 s.
+
+* **In two of these questions + is now an ordinary step, and it ends the question**: when it is the first limit since cruise
+  came on, and when you drive more than 25 km/h above the new limit as it begins. These are the ones in which the dash stays on
+  your set speed. The steps are as always, short and long.
+* **The question is then answered.** The box goes and does not come back for this limit. The next limit is asked for as usual.
+* A + whose key went down before the box was there is a step as well. The box stays then: you had not seen it.
+* **In every other 'press -' question + does nothing, as before.** There the dash flashes the lower number, and a + must not take
+  you up. That also holds for a limit you cancelled a moment ago, and with the flashing switched off.
+* What counts is the speed you drive, not the speed you have set: at 60 with 110 set, a new 60 flashes, and + is dead.
+
+On the 44 recorded drives five moments change, all of them a + just after cruise was switched on: it is a step now. In one of
+them the - that came next is a step too (106 to 105), where it took the 100 before: the + had ended the question.
+
+`cruise_ext.py` (`_plus_steps`), `speed_limit_assist.py` (`QUIET_PLUS_STEPS`, `_plus_in_quiet_question`).
+`test_speed_limit_question.py`: `TestPlusInAQuietQuestion` (11 tests).
+
 ## 2027-01-01 — no question for a number the map has already left (branch `limit-0101`, on top of `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 A new limit counts once the map has given it for a second. In that second the question for the old number stayed on the screen
