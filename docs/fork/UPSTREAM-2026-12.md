@@ -254,9 +254,9 @@ real panel, CPU load on core 6, and the real car's closed loop: the gap behind a
 * Whether to try upstream's model-and-radar lead on this car later. It is one condition in the planner (`mpc_radar_only`). It
   braked gentler in some firm stops, and nobody has seen what the new driving model predicts for the car ahead.
 * sunnylink's text for the personalities describes upstream's gaps, not this car's.
-* "locationd Temporary Error" that stays on: after a sensor fault longer than about a second, openpilot can refuse to engage
-  for many minutes, as push20 could. Never seen on this car. Stop, switch the ignition off and on, and send the route. The
-  fix is upstream's open commaai/openpilot pull request 39732 (two lines).
+* (Fixed on 2027-01-01, branch `small-0101`.) "locationd Temporary Error" that stays on: after a sensor fault longer than about
+  a second, openpilot could refuse to engage for many minutes, as push20 could. Never seen on this car. The fix is upstream's
+  open commaai/openpilot pull request 39732 (two lines).
   (The one that shows for 2 s when a camera picture is lost is another fault, fixed on 2027-01-01: the changelog.)
 * camerad is slower since the sync: `processingTime` goes up to about 41 ms, where it was about 30 at most. The next exposure is
   then often sent just as the camera starts its next picture. radard and plannerd are on core 6 with camerad since 1.0 (D14
