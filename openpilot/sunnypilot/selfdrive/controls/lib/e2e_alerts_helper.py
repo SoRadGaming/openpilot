@@ -6,6 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 
 from openpilot.cereal import messaging, custom
+from opendbc.car.structs import car
 
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
@@ -16,6 +17,11 @@ from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 GREEN_LIGHT_X_THRESHOLD = 30
 LEAD_DEPART_DIST_THRESHOLD = 1.0
 TRIGGER_TIMER_THRESHOLD = 0.3
+
+# FORK(UPSTREAM-FIX): sunnypilot pull request 2135, no chime while parked, reversing or in neutral. The pull request asks for
+# D or the car's DRIVABLE_GEARS, which on a Honda leaves L out; here every forward gear counts (D, S, L and the others).
+GearShifter = car.CarState.GearShifter
+NOT_FORWARD_GEARS = (GearShifter.unknown, GearShifter.park, GearShifter.reverse, GearShifter.neutral)
 
 
 class E2EStates:
@@ -72,7 +78,8 @@ class E2EAlertsHelper:
       self.last_moving_frame = self.frame
     recent_moving = self.last_moving_frame == -1 or (self.frame - self.last_moving_frame) * DT_MDL < 2.0
 
-    self.allowed = not moving and not CS.gasPressed and not CC.enabled and not recent_moving
+    in_forward_gear = CS.gearShifter not in NOT_FORWARD_GEARS  # FORK(UPSTREAM-FIX)
+    self.allowed = in_forward_gear and not moving and not CS.gasPressed and not CC.enabled and not recent_moving
 
     # Green Light Alert
     green_light_trigger = False
