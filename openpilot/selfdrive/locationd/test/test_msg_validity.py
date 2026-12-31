@@ -28,8 +28,9 @@ def row(*valid: bool, service='cameraOdometry') -> list[dict[str, bool]]:
   return cycles
 
 
-def run_main(process, cycles, handled=HandleLogResult.SUCCESS):
-  """Returns what the process sent, as (cycle, message), and the cycles whose cameraOdometry the filter was given."""
+def run_main(process, cycles, handled=lambda cycle: HandleLogResult.SUCCESS):
+  """Returns what the process sent, as (cycle, message), and the cycles whose cameraOdometry the filter was given.
+  handled: what the filter answers to the cameraOdometry of a cycle."""
   now, sent, filtered = -1, [], []
 
   def message(service, valid=True):
@@ -54,7 +55,7 @@ def run_main(process, cycles, handled=HandleLogResult.SUCCESS):
     def handle_log(self, t, which, msg):
       if which == 'cameraOdometry':
         filtered.append(now)
-        return handled
+        return handled(now)
       return HandleLogResult.SUCCESS
 
     def get_msg(self, sensors_valid, inputs_valid, filter_initialized):
@@ -128,9 +129,21 @@ class TestLocationdMsgValidity(OpenpilotTestCase):
   def test_failed_observations_still_drop_the_inputs(self):
     # the other half of inputsOK, its limit and its timing untouched: the tenth failed observation in a row
     first = run_main(locationd, row(*[True] * SETTLED))[1][0]
-    ok = inputs_ok(row(*[True] * SETTLED), handled=HandleLogResult.TIMING_INVALID)
+    ok = inputs_ok(row(*[True] * SETTLED), handled=lambda cycle: HandleLogResult.TIMING_INVALID)
     self.assertEqual(ok.index(False, CALIBRATION_CYCLE), first + 9)
     self.assertNotIn(True, ok[first + 9:])
+
+  def test_a_long_fault_clears_ten_seconds_after_its_end(self):
+    # commaai/openpilot#39732: the count of rejected observations had no upper end, so a minute of them took 15 minutes to clear
+    for bad_s in (0.5, 5, 60):
+      end = SETTLED + round(bad_s / DT)
+      ok = inputs_ok(row(*[True] * (end + round(15 / DT))),
+                     handled=lambda cycle, end=end: HandleLogResult.TIMING_INVALID if SETTLED <= cycle < end else HandleLogResult.SUCCESS)
+      # the fault shows with its tenth observation, as before, and for as long as it lasts
+      self.assertEqual(ok.index(False, CALIBRATION_CYCLE), SETTLED + 9)
+      self.assertNotIn(True, ok[SETTLED + 9:end])
+      self.assertIn(True, ok[end:], bad_s)
+      self.assertAlmostEqual((ok.index(True, end) - end) * DT, 10, delta=0.2)
 
 
 class TestCalibrationdMsgValidity(OpenpilotTestCase):
