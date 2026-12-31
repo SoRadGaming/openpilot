@@ -298,6 +298,13 @@ class SpeedLimitAssist:
     has been pressed since it last matched the limit, or a '-' is down (it may have stepped onto the limit)."""
     return self._touched or self._minus_down is not None
 
+  @property
+  def _set_speed_moving(self) -> bool:
+    """FORK(SPEED-LIMIT): active, but the set speed is not at rest on the limit that was in force: a key has moved it on this
+    very frame, or card has not yet written the limit a press has just taken. A higher one that begins now is asked for: by
+    itself, that one press would change the set speed twice (80 to 70, and on to 100)."""
+    return self.v_cruise_cluster_changed or self.prev_target_set_speed_conv not in (0, self.v_cruise_cluster_conv)
+
   def _number_asked(self, key: int) -> int:
     """FORK(SPEED-LIMIT): limit-1227. The number asked for on `key` when a press seen just now went down, 0: none. This
     process sees a key up to 50 ms late, so the number must have been on the last two plans: then it was on the screen,
@@ -628,11 +635,13 @@ class SpeedLimitAssist:
       else:
         # ACTIVE
         if self.state == SpeedLimitAssistState.active:
-          if self.v_cruise_cluster_changed:
+          # FORK(SPEED-LIMIT): not on the frame a limit begins: it is the only one that shows it, and the limit was then never
+          # asked for (50 taken with a press as the 100 began). Unless the set speed is that limit already
+          if self.v_cruise_cluster_changed and (not self.speed_limit_changed or self.target_set_speed_confirmed):
             self.state = SpeedLimitAssistState.inactive
 
           # FORK(SPEED-LIMIT): limit-1227 - a higher limit after a key that moved nothing: the prompt as well (_no_raise)
-          elif self.speed_limit_changed and (self.apply_confirm_speed_threshold or self._no_raise):
+          elif self.speed_limit_changed and (self.apply_confirm_speed_threshold or self._no_raise or self._set_speed_moving):
             # FORK(SPEED-LIMIT): push9 - confirmed by a press during 'now': stays active, and card writes the new limit
             # (cruise_ext: the final limit changed while active). Otherwise the prompt, as before.
             if not self._now_confirm_take():

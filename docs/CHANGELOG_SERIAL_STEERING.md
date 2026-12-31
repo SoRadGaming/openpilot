@@ -15,6 +15,20 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — a speed limit that begins as your set speed changes is asked for (branch `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+On a motorway entry a 100 was never offered. You had just taken the 50 with -, and the 100 began in the same twentieth of a
+second in which openpilot saw your set speed change.
+
+* **Openpilot now asks for a limit also when your set speed changes at that very moment**: the box, the flashing dash and its
+  full 6 s. It does not matter whether your press took the limit before or was an ordinary step.
+* **It never goes up by itself there.** On a slow message the set speed could go from your 70 straight on to a 100 that began
+  just behind it: one press, two changes. Now the 100 is asked for.
+* If your step lands on the new limit itself, there is nothing to ask, as before.
+
+`speed_limit_assist.py` (`_set_speed_moving`); `test_speed_limit_question.py`: `TestAPressAsTheNextLimitBegins` (9 tests).
+The states beside it (the question itself, the second after it, no question, cruise just on) had no such gap.
+
 ## 2027-01-01 — no red alarm for one lost camera picture (branch `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 "TAKE CONTROL IMMEDIATELY / locationd Temporary Error" came five times in two night drives, 2 s each time. openpilot kept
@@ -30,7 +44,7 @@ result as not to be used. locationd did not use it, which is right, and reported
   bad messages in turn show after 0.4 s at most. This is upstream's open pull request commaai/openpilot#39701.
 * **The same rule in calibrationd, which upstream's change does not have.** calibrationd sends four times a second and passed the
   bad mark on. If the lost picture fell on that moment (one in five), its message stayed bad for 0.25 s, and the alarm came
-  with upstream's change too, with "paramsd Temporary Error" possible beside it.
+  with upstream's change too: "Communication Issue Between Processes" first, and "locationd Temporary Error" 0.1 s later.
 * **A bad message still never reaches the filter**, and the start of a drive is as before.
 * A camera that keeps losing pictures still shows: "Driving Model Lagging" comes at about three in a few seconds, as before.
 

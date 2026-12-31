@@ -2237,6 +2237,11 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
     moved it, which makes SLA inactive. A key that only cancels, or is swallowed in the quiet second, does not. So any '-'
     pressed since then, a '-' still down, a '+' in the quiet second and every cancelled press make a higher limit a
     question. It ends when a press takes a limit, when the set speed is stepped onto the limit, and when cruise goes off.
+  - *Nor while the set speed is moving* (2027-01-01, `_set_speed_moving`). The planner sees a limit begin on one frame only,
+    and SLA active used to go inactive on it if the set speed changed there too: the new limit was never asked for (50 taken
+    on a motorway entry as the 100 began). It is asked for now. So is a higher one that begins while card's answer to the
+    press before it is still on its way: SLA is active on the old limit, the set speed not there yet, and it went on to the
+    new one by itself.
 - **The cluster asks as well (limit-1227, 2026-12-27; the flash itself HONDA_ELESYS only, as below).** One rule: a steady
   dash number is the set speed; a flashing one is not set yet, and one press takes it. While the question for the limit in
   force is open (6 s at most, each limit its own) the cluster flashes the number it asks for, by the same path and rhythm as

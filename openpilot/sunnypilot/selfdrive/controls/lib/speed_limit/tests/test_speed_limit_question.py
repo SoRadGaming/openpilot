@@ -546,6 +546,47 @@ class TestTheAnnouncedNumber(ChainBase):
     assert out[40] == 60
 
 
+class TestAPressAsTheNextLimitBegins(ChainBase):
+  """The set speed changes on the very frame of the planner on which the next limit begins, or is still on its way back from
+  card (a slow plan). The next limit was never asked for then, or the set speed went on to it by itself."""
+  @parameterized.expand([(80, 70, 100, '-', 1), (100, 60, 50, '-', 3), (60, 80, 70, '+', 1), (80, 70, 100, '-', 6), (110, 70, 90, '-', 6)],
+                        names=["first", "taken", "then", "key", "plan_lag"])
+  def test_an_answer(self, mocker, first, taken, then, key, plan_lag):
+    class NoCar(Signs):
+      CAR_CONTROLLER = False
+    ask = (1 if then > taken else -1, then)
+    for i in range(11):      # let go any later, it is too late for the first one
+      up = 4.84 + 0.01 * i
+      d = NoCar(mocker, first, ((0, first), (3, taken), (5, then)), keys=((4.5, up, key),), plan_lag=plan_lag,
+                v_kph=((0, first), (1, 70))).run(12.)
+      assert d.set_speeds() == [first, taken], f"let go at {up:.2f}"
+      assert {x.ask for x in d.between(5.2, 10.9)} == {ask}, f"let go at {up:.2f}"
+      assert {x.flash for x in d.between(5.2, 10.9)} == {then} and d.log[-1].ask == (0, 0), f"let go at {up:.2f}: 6 s, once"
+      check_the_set_speed(d)
+      check_the_dash(d)
+
+  @parameterized.expand([(80, 100, '+', 81), (80, 100, '-', 79), (80, 60, '+', 81)], names=["first", "then", "key", "step"])
+  def test_a_step(self, mocker, first, then, key, step):
+    class NoCar(Signs):
+      CAR_CONTROLLER = False
+    ask = (1 if then > first else -1, then)
+    for i in range(10):
+      up = 4.88 + 0.01 * i
+      d = NoCar(mocker, first, ((0, first), (5, then)), keys=((up - 0.1, up, key), (6., 6.1, '+' if ask[0] > 0 else '-'))).run(6.6)
+      assert d.at(5.9).set_kph == step and d.at(5.9).ask == ask, f"let go at {up:.2f}: {d.set_speeds()}"
+      assert d.set_speeds() == [first, step, then], f"let go at {up:.2f}: {d.set_speeds()}"
+
+  def test_a_step_onto_the_limit_that_begins(self, mocker):
+    """Nothing left to ask for."""
+    class NoCar(Signs):
+      CAR_CONTROLLER = False
+    for i in range(10):
+      up = 4.88 + 0.01 * i
+      d = NoCar(mocker, 80, ((0, 80), (5, 81)), keys=((up - 0.1, up, '+'),)).run(7.)
+      assert d.set_speeds() == [80, 81] and {x.ask for x in d.log} == {(0, 0)}, f"let go at {up:.2f}"
+      assert d.log[-1].state == AssistState.active, f"let go at {up:.2f}"
+
+
 class TestAnyDrive(ChainBase):
   """Made-up drives nobody thought of: keys at any moment, limits and announcements of any kind."""
   @parameterized.expand([(i,) for i in range(92, 100)], names=["seed"])     # 94, 96 and 97 found a fault
