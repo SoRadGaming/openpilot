@@ -192,8 +192,8 @@ fused; a held lead would not, because it publishes `modelProb` 0.
 On the comma 4 the lead marks come from the camera while the model is what limits the plan, and from radarState otherwise
 (upstream's new drawing code). A car only the radar sees then has no mark for that time. It is display only.
 
-With Smart Cruise Control Vision **off**, upstream's own curve slow-down takes over. Vision has been off in this car since
-December 2026, so upstream's is at work: only in sharp bends, below 50 km/h in the recordings.
+With Smart Cruise Control Vision **off**, upstream's own curve slow-down takes over. In this car Vision was on in
+the drives up to 2026-11-17 and is off in those from 2026-12-26, so upstream's is at work: only in sharp bends, below 50 km/h in the recordings.
 
 **The replays used the old model's outputs.** Where Scarab, or the new version of WMI V12, wants to stop or slow is not known,
 nor which leads it reports to radard.

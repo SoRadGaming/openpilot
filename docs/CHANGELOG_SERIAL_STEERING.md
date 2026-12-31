@@ -15,6 +15,19 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+`speedhold-0101` and `small-0101` joined on what the car installs since 2027-01-01 (534cfc484). The code is the sum of the two.
+One thing is new when they are together:
+
+* **At a drop of 30 km/h, such as 110 to 80, the dash stays quiet more often.** It does not flash a new number when you drive more
+  than 25 km/h above it, and the car now really drives 109 to 110 there and not 105. Simulated for 110 to 80 and 90 to 60: quiet
+  in 39 of 60 cases, 20 of 60 without the hold. The box on the comma asks as before, for the same key and number, and + is an
+  ordinary step in these questions. Drops of 10 and 20 km/h are as before.
+
+Slowing after a - begins at most 0.10 s later than without the hold (1,362 drops). With 'hold set speed' off the plan is exactly
+that of 534cfc484 (168,519 plans from recorded drives, 176,640 simulated).
+
 ## 2027-01-01 — five small fixes from open pull requests (branch `small-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 None of the five faults has been found in this car's logs. The code had them all, and each fix has a test that fails without it.
@@ -154,9 +167,8 @@ If 'frames out of sync' is still in the logs of a night drive with this, the cau
 * The camera's own driver code, built on the PC: over all 5.3 million pairs of exposures the longest mix is 2303 lines of 2360.
   With the old limit it was 2559. **The camera itself was not tried: camerad only runs on the comma.**
 
-`test_msg_validity.py` (10 tests), `test_os04c10_exposure.py` (1). Not taken: upstream's pull request 39732, a fault that
-stays on for minutes after a sensor problem. It is another path, and it plays no part here
-(`docs/fork/UPSTREAM-2026-12.md`, "Left open").
+`test_msg_validity.py` (10 tests), `test_os04c10_exposure.py` (1). Upstream's pull request 39732, a fault that stays on for minutes
+after a sensor problem, is another path and played no part here. `small-0101` has it now (above).
 
 ## 2027-01-01 — the car keeps the set speed on an open road (branch `speedhold-0101`, from `next-1227` 8e393acd6; not pushed, not driven; opendbc, panda and the boards unchanged)
 
