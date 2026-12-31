@@ -530,8 +530,12 @@ openpilot gives a little more gas when the road is open and the car is under the
 back to the set speed. At 60 it helps too, but the car will still ease off now and then: the driving model does that where no
 stop follows, and the start of a real red-light stop looks the same, so this leaves both alone.
 
-The braking is the same as before. **hold set speed** on the comma 4 (Settings → driving) or **Hold the Set Speed** in the
-sunnylink app (Vehicle → Honda) turns it off, also while driving.
+Braking begins at the same moment as before. But the car can arrive at a light at up to the set speed and no longer a few km/h
+under it, so the same stop can be a little firmer. Behind a car further ahead than about 2 seconds it now closes up to about 2
+seconds. More than 15 km/h under the set speed it does nothing.
+
+**hold set speed** on the comma 4 (Settings → driving) or **Hold the Set Speed** in the sunnylink app (Vehicle → Honda) turns it
+off, also while driving.
 
 ---
 

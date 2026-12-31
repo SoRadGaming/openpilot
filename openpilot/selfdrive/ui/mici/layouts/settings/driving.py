@@ -64,7 +64,8 @@ class DrivingLayoutMici(NavScroller):
     # while driving.
     self._speed_hold_toggle = BigParamControl("hold set speed", "ElesysSpeedHold",
                                               description="On an open road above 50 km/h, a little more gas while the car is under the set speed.\n" +
-                                                          "Never while openpilot asks to slow down, and never past the set speed.")
+                                                          "Never while openpilot asks to slow down, and never past the set speed.\n" +
+                                                          "Behind a car more than about 2 seconds ahead, it closes up to about 2 seconds.")
     self._one_bar = False        # FORK(CLOSE-FOLLOW): sync1207 D10, the 1-bar mode in effect as last seen
     self._one_bar_next = 0.0     # FORK(CLOSE-FOLLOW): when the offroad page next reads it from params
     self._initial_cruise_speed = InitialCruiseSpeedButton()

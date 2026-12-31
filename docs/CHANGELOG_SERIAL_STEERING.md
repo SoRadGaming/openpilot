@@ -26,11 +26,20 @@ tiny bit of slowing (about -0.025 m/s²) whether the car is 1 or 9 km/h too slow
 ### What you will notice
 
 * **On the motorway the car goes back to the set speed and stays there.** In replays of your drives the average shortfall on
-  an open motorway goes from 4.7 to 1.5 km/h.
-* **At 60 it is better, but not solved.** The average shortfall goes from 4.4 to 2.6 km/h. The rest stays on purpose, see below.
+  an open motorway goes from 4.5 to 1.5 km/h. The worst stretch, 98 s set to 110, ends at 109 instead of 100.
+* **At 60 it is about a third better, not solved.** On 25 open stretches set to 50 to 90 the average shortfall goes from 4.8 to 3.2
+  km/h, and 14 of them still end more than 4 km/h under, against 17 today. The rest stays on purpose, see below.
 * **It is gentle.** It waits 2 s and comes in over about a second. How much depends on your personality: up to 0.30 m/s² on
   aggressive, 0.15 on standard, 0.10 on relaxed. It never asks for more than the set speed allows.
-* **Braking is the same as today.** The moment the model asks to slow by 0.10 m/s² or more, the plan is exactly today's.
+* **Braking begins at the same moment as today.** When the model asks to slow by 0.10 m/s² or more, the plan is exactly today's. The
+  same, to a tenth of a second, when you lower the set speed under the car's speed, or when openpilot slows the car because you
+  do not respond.
+* **You can reach a light or a turn-off faster than since openpilot 1.0, at up to the set speed.** Until now the car had often lost
+  a few km/h on the way there. So the same light can need firmer braking. Over all recordings with their real set speeds most are the
+  same. Of 57 lights and signs one in ten is about 3 km/h faster or more, the worst 9 (53 before, 62 now, set to 63: 2.3 m/s² of
+  braking needed instead of 1.7). The worst turn-off is 4.5 faster, the worst bend 6, the worst behind a car 7.
+* **Behind a car further ahead than about 2 seconds, the car now closes up to about 2 seconds.** Where the gap is 2.3 to 3 s today, it
+  goes from 2.7 to 2.1 s on average. Closer than that nothing changes.
 * **A switch:** 'hold set speed' on the comma 4 (Settings > driving), 'Hold the Set Speed' in sunnylink (Vehicle > Honda). **On by
   default**, because it is what you asked for and it is out of the way when the car has to slow. It works while driving, within 3 s.
 
@@ -38,11 +47,9 @@ tiny bit of slowing (about -0.025 m/s²) whether the car is 1 or 9 km/h too slow
 
 * **At 60 the car will still ease off sometimes for no reason you can see.** The driving model does that where no stop follows, and
   the start of a real red-light stop looks just the same. So the rule keeps out of both.
-* **It arrives at a light a little faster, because the car is no longer slowly losing speed before it.** Over 33 real slow-downs
-  of the last four drives: most the same, 1.3 km/h faster at the 90 % mark, 4.8 km/h in the worst case (73 km/h then, 78 with
-  the rule, set to 80).
-* Below 50 km/h, with a car less than about 2 s ahead, in bends, with a turn signal on, and more than 25 km/h under the set
-  speed nothing changes.
+* **It does not pull the car up from far under the set speed.** From 10 km/h under it fades out, from 15 it does nothing: then the car
+  is usually slow for a reason. (As first built this was 15 to 25, and the car reached some turn-offs up to 15 km/h faster.)
+* Below 50 km/h, with a car less than about 1.8 s ahead, in bends and with a turn signal on nothing changes either.
 
 ### Checked
 
@@ -51,9 +58,13 @@ signs, 247 bends and turns, 309 for a car or a queue; another 181 have no full r
 strengths from 0.10 to 1.0 m/s², and none brakes weaker by more than 0.001 m/s². Upstream's own accel boost (`ElesysAccelBoost`)
 was tried the same way and failed: it made 22 of the 40 slow-downs on openpilot 1.0 begin later, by up to 7 s. It stays off.
 
-A replay is not a drive. Only the last four drives, about 16 minutes of them usable, have the driving model you use now.
+An independent check replayed it all with its own tools: 25 hours of older drives and the last four, plan by plan. That is where the
+lower band (10 to 15 km/h), the figures for lights and turn-offs and the note about the car ahead come from.
 
-`speed_hold.py`, `test_speed_hold.py` (20 tests). The figures are in `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
+A replay is not a drive. In it the driving model does not notice that the car is faster, and only the last four drives have the model
+you use now. First try the open motorway, then lights at 60, foot ready.
+
+`speed_hold.py`, `test_speed_hold.py` (23 tests). The figures are in `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
 
 ## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not pushed, not driven; opendbc, panda and the boards unchanged)
 

@@ -2097,9 +2097,15 @@ car ahead can be overruled.
 * At a model request of -0.10 m/s² or lower the plan is the model's own on that same frame, and the rule stays out for 2 s.
 * It fades out before that as the smoothed request falls from -0.04 to -0.09, the model's path slows (its speed in 10 s from 99
   to 94 % of now, or its average to 0.5 m/s under now), a car is ahead by radar or camera (from 2.3 to 1.8 s, or closing by 2 to
-  3 m/s), the path bends (1.2 to 1.8 m/s² sideways within 6 s) or the car is 15 to 25 km/h under the set speed; and with a turn
+  3 m/s), the path bends (1.2 to 1.8 m/s² sideways within 6 s) or the car is 10 to 15 km/h under the set speed; and with a turn
   signal on. In full from 57 km/h, nothing below 50.
+* With the car more than 1 km/h over the set speed (`OVER_SET`: it has just been lowered, or openpilot slows the car because the
+  driver does not respond) it is out at once as well. Slowing then begins as without the rule, within 0.1 s (0.25 s without this).
 * In at 0.25 m/s³, out at 1.5 m/s³.
+
+*Why 10 to 15 and not 15 to 25*, as it was first built: on a road where the car runs at 60 to 65 with 80 set, it pushed the car to
+71 to 80, right up to a turn-off or a light. On the current driving model the narrower band changed one stretch of 11 s in 27
+minutes (set 100, 92 to 91 km/h). What it costs: a car that settles more than 15 km/h under the set speed is not brought back.
 
 **Why not upstream's boost.** `AccelBoost` is gated on the model's path running ahead of the car, which it still does while the
 model begins to ease for a red light. On the logged state it made the plan pass -0.10 later in 22 of the 40 slow-downs on
@@ -2113,7 +2119,7 @@ act). Slow-downs from 45 km/h and up that lose 12 km/h or more: 1,228 found, 181
 |---|---|---|---|
 | lights and signs | 263 | 0 | 0.0005 m/s² |
 | bends and turns | 247 | 0 | 0.0003 |
-| car ahead | 225 | 0 | 0.0011 |
+| car ahead | 225 | 0 | 0.0010 |
 | queue | 84 | 0 | 0.0001 |
 | the rest | 228 | 0 | 0.0001 |
 
@@ -2121,10 +2127,11 @@ act). Slow-downs from 45 km/h and up that lose 12 km/h or more: 1,228 found, 181
 curve, so they are interpolated; the older ones have every frame but an older model.
 
 *Coming in and going out.* Letting go at -0.10 is a step by design: braking on time comes first. The rule still gave something at
-that moment 92 times in the 1,047; the extra step was over 0.05 m/s² in 41, over 0.1 in 16, 0.28 at most. Today's plan alone makes
+that moment 74 times in the 1,047; the extra step was over 0.05 m/s² in 32, over 0.1 in 10, 0.28 at most. Today's plan alone makes
 steps of more than 0.28 in 210 of the same recordings.
 
-*Closed loop* (the four drives on 1.0, the car's speed following the plan plus the logged tracking error), open road only:
+*Closed loop* (the four drives on 1.0, the car's speed following the plan plus the logged tracking error), open road only. The
+driving model's requests stay the logged ones here; the real one would see the higher speed and may ask for something else:
 
 | | today: more than 2 km/h under | average shortfall | with the rule: more than 2 km/h under | average shortfall |
 |---|---|---|---|---|
@@ -2134,21 +2141,43 @@ steps of more than 0.28 in 210 of the same recordings.
 
 The plan above the set speed is never more than +0.02 m/s². The car's own error took it up to 1.1 km/h over for a few seconds.
 
-*Speed when the braking begins*, at the 33 slow-downs of those drives with the real set speed: the same in the median, +1.3 km/h at
-90 %, +4.8 at worst (73 to 78 km/h, set 80, a light: 1.58 m/s² of braking needed instead of 1.30). The car simply no longer
-arrives slowed down.
+A second replay, written on its own by the reviewer, counts every stretch of 12 s or more with nothing ahead: set 100 to 110 (4
+stretches, 3.8 min) 4.5 to 1.5 km/h under on average, the longest (98 s, set 110) ending at 108.9 instead of 100.1. Set 50 to 90
+(25 stretches, 10.7 min) 4.8 to 3.2, and 14 of the 25 still end more than 4 km/h under, against 17 without the rule.
+
+*Speed where the slowing begins*, over all recordings with the real set speeds: 779 minutes on older driving models and 27 on the
+current one, every slow-down from 45 km/h and up with a plan of -0.5 m/s² or lower. The car simply no longer arrives slowed down:
+
+| | slow-downs | median | 90 % | worst | most braking needed, without and with, m/s² |
+|---|---|---|---|---|---|
+| lights and signs | 57 | 0.0 km/h | +2.9 | +9.2 (53 to 62, set 63) | 1.65, 2.27 |
+| queue | 16 | 0.0 | +0.1 | +0.8 | 1.73, 1.73 |
+| turn-offs (turn signal on) | 51 | 0.0 | +1.8 | +4.5 (69 to 73) | 1.38, 1.52 |
+| bends and the rest | 87 | 0.0 | +1.0 | +6.1 (71 to 77, set 80) | 1.66, 1.86 |
+| car ahead | 133 | 0.0 | +0.1 | +7.2 (83 to 90, set 90) | 1.29, 1.33 |
+| the set speed just lowered | 24 | +0.3 | +3.3 | +10.9 (69 to 80, as it goes from 80 to 60) | 1.02, 1.12 |
+| all, on the current model | 22 | +0.4 | +4.8 | +5.7 (53 to 59, set 60, a car ahead) | 1.43, 1.80 |
+
+With the band at 15 to 25 km/h the worst was +15.2 (61 to 76, set 80), and 13 of the 368 on older models were more than 5 km/h faster;
+now 5 are.
+
+*Behind a car.* The fade from 2.3 to 1.8 s means that the car closes up to a car further ahead than about 2 seconds, to about 2
+seconds. On the current model, where the gap is 2.3 to 3 s without the rule: 2.7 to 2.1 s on average, 14 m closer in the median. Gaps
+under 1.8 s stay the same on average: the follow distance itself is the personality's, as before.
 
 **What is left at 60.** The rule is out for 67 % of the time that the car is more than 1 km/h under the set speed at 50-70. There the model
 often asks for a little slowing, or draws a slowing path, where no stop follows. The first seconds of a real red-light stop look
 the same in both, and nothing found in these recordings tells the two apart early enough.
 
-**Drive check.** On an open motorway the set speed should come back within about 10 s of falling 2 km/h short. At lights the
-stops should feel as before. If one does not: switch it off, it works while driving, and say which light.
+**Drive check.** First an open motorway: the set speed should come back within about 10 s of falling 2 km/h short. Then lights at
+60, foot ready: the car can now arrive at up to the set speed and no longer a few km/h slower, so the same light can need firmer
+braking. If a stop feels late: switch it off, it works while driving, and say which light.
 
-Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (20, through the real `LongitudinalPlanner`): 60 and 110
+Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (23, through the real `LongitudinalPlanner`): 60 and 110
 held where the plan without the rule decays, the strengths, never past the set-speed law, the plan bit-identical on every frame
-the model asks to slow (a slow fall, a step, a wobble), the 2 s, each sign of something ahead, no step in or out, the switch,
-other cars, stock ACC mode, never with the boost, never raising. 22 single faults put into the rule on purpose each fail at least one.
+the model asks to slow (a slow fall, a step, a wobble), the 2 s, each sign of something ahead, the fade from 10 to 15 km/h under and
+nothing at 16, a lower set speed and an unresponsive driver, no step in or out, the switch, other cars, stock ACC mode, never with
+the boost, never raising. 26 single faults put into the rule on purpose each fail at least one.
 
 ---
 
@@ -2411,7 +2440,7 @@ Adds `HondaDynamicTuningEnabled`, `HondaDynBrakeGain`, the three `HondaDynModeSe
 | `opendbc/sunnypilot/car/honda/test_dynamic_tuning_integration.py` | opendbc | **standalone script**, or unittest discovery through its `TestDynamicTuningIntegration` wrapper | the real `CarController`, frame by frame: [1] toggle off matches stock, [2] toggle on, [3] gas and brake never together, [4] the standstill hold is not scaled by the learned gain, [5] a disengage unwinds the brake gain, [6] the interceptor owns the gas at every speed (decodes `PCM_GAS`), [9] fuel and odometer, [16] the gas law v1/v2 through `CarController` with the brake command identical under both, [17] `update()` never raises on odd inputs and 0x1FA goes out every even frame, [17b] a NaN `vEgo` in the brake block, [18] `CRUISE_OVERRIDE` on every `BRAKE_COMMAND`, brake 0 when `longActive` drops and at most one nonzero `BRAKE_COMMAND` after a pedal edge, [19] the soft final stop through `CarController` (only lowers, the hold byte for byte, the gate, the learners untouched, never raises). Sections 7, 8, 10-15 and 14b are area B |
 | `openpilot/selfdrive/controls/tests/test_stopping_debounce.py` | sunnypilot | `python tools/test_runner.py <file>` (17 tests) | 10.1 |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_reentry_ramp.py` | sunnypilot | runner (27 tests, round 8; 20 before its review) | 10.8: the ramp's window, rate, start, exceptions (FCW, crash, the MPC's plan and trajectory, the plan, a hard-braking lead), the gas gate (an engagement is upstream's), speed gate and log line; this car only, op long only, not in stock ACC mode; the real planner and MPC through an override and a lift-off |
-| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (20 tests) | 10.9: the set speed held at 60 and 110, the plan bit-identical while the model asks to slow, the switch |
+| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (23 tests) | 10.9: the set speed held at 60 and 110, the plan bit-identical while the model asks to slow, the fade 10 to 15 km/h under, a lower set speed, the switch |
 | `openpilot/selfdrive/controls/tests/test_elesys_pid_floor.py` | sunnypilot | runner (6 tests, round 8; 4 before its review) | 7.12: the real `LongControl` with the -3.2 floor: the windup stops at the floor, the same full brake, a quicker release, bit-identical above the floor; on a climb the floor follows the pitch and the brake stays as full as with -4.0; the controlsd hunk pinned |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py` | sunnypilot | runner (9 tests) | 10.2 |
 | `openpilot/selfdrive/car/tests/test_car_control_sp_seam.py` | sunnypilot | runner (1 test) | 10.5 |

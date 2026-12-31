@@ -41,7 +41,7 @@ class _SM(dict):
 
 
 def build_sm(v=105 * KPH, v_set=110.0, wish=DECAY, engaged=True, personality=Personality.aggressive, lead=None, two=None,
-             blinker=False, end=1.0, ahead=None, lat=0.0, path=None) -> _SM:
+             blinker=False, end=1.0, ahead=None, lat=0.0, path=None, force_decel=False) -> _SM:
   """v m/s, v_set km/h. The model's path runs evenly from v to v * end in 10 s, or its 10 s average to v + ahead.
   lead, two: (dRel, vRel). lat: the path's sideways acceleration in 3 s, m/s^2."""
   services = {}
@@ -59,6 +59,7 @@ def build_sm(v=105 * KPH, v_set=110.0, wish=DECAY, engaged=True, personality=Per
   services['carState'] = cs.carState.as_reader()
   ctl = messaging.new_message('controlsState')
   ctl.controlsState.longControlState = LongCtrlState.pid if engaged else LongCtrlState.off
+  ctl.controlsState.forceDecel = force_decel
   services['controlsState'] = ctl.controlsState.as_reader()
   ss = messaging.new_message('selfdriveState')
   ss.selfdriveState.enabled, ss.selfdriveState.personality = engaged, personality
@@ -226,12 +227,37 @@ class TestBrakingIsUntouched(_Case):
       "a car 1.7 s ahead": {"lead": (1.7 * v, 0.0)},
       "a second car": {"two": (1.7 * v, 0.0)},
       "a slower car far ahead": {"lead": (110.0, -3.5)},
-      "far under the set speed": {"v_set": 126.0},
+      "16 km/h under the set speed": {"v_set": 116.0},
       "below 50 km/h": {"v": 49 * KPH, "v_set": 55.0},
     }.items():
       with self.subTest(name):
         kw = dict({"v": v}, **kw)
         self.assertEqual(plan(planner(True), **kw), plan(without(), **kw))
+
+  def test_it_fades_out_from_10_to_15_under_the_set_speed(self):
+    for under, part in ((9.5, 1.0), (12.5, 0.5), (15.0, 0.0), (22.0, 0.0)):
+      with self.subTest(under=under):
+        pl = planner()
+        plan(pl, v=100 * KPH, v_set=100.0 + under)
+        assert pl.speed_hold is not None
+        self.assertAlmostEqual(pl.speed_hold.lift, part * (0.30 - DECAY), places=3)
+
+  def test_a_lower_set_speed_takes_it_out_at_once(self):
+    # the set speed under the car's, or a driver who does not respond: the plan without the rule, one plan (0.05 s) later at most
+    for name, kw in (("a lower set speed", {"v_set": 80.0}), ("a little lower", {"v_set": 98.5}), ("no response", {"force_decel": True})):
+      with self.subTest(name):
+        a, b = self._pair([dict({"v": 100 * KPH}, **kw)] * 40)
+        self.assertAlmostEqual(a[0], DECAY, places=6)
+        self.assertLess((a[1:] - b[:-1]).max(), 0.01)       # (the law's slew follows the speed, a hair apart)
+        self.assertLess(b[-1], -0.1)
+
+  def test_a_wobble_over_the_set_speed_does_not_restart_the_wait(self):
+    pl = planner()
+    plan(pl, 6.0, v=100 * KPH)
+    plan(pl, 0.5, first=False, v=110.5 * KPH)
+    self.assertGreater(plan(pl, 1.0, first=False, v=100 * KPH)[-1], 0.15)
+    plan(pl, 0.5, first=False, v=111.5 * KPH)
+    self.assertAlmostEqual(plan(pl, 1.0, first=False, v=100 * KPH)[-1], DECAY, places=6)
 
   def test_a_car_well_ahead_at_our_speed_does_not(self):
     v = 100 * KPH

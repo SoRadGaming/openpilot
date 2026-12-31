@@ -18,8 +18,10 @@ gentle easing before a red light can look like the needless decay. So the rule a
     under now;
   * a car is ahead, by radar or camera: from 2.3 to 1.8 s of headway, or closing by 2 to 3 m/s;
   * the path bends (1.2 to 1.8 m/s^2 sideways within 6 s), upstream's curve easing works, or a turn signal is on;
-  * the car is 15 to 25 km/h under the set speed. That far down it is slow for a reason (a ramp, roadworks).
-It comes in over about a second (HOLD_RISE), after HOLD_WAIT with none of those.
+  * the car is 10 to 15 km/h under the set speed. Further down than that it is slow for a reason (a ramp, roadworks, a
+    road that suits less), and pushing there took it to turn-offs and lights much faster.
+It comes in over about a second (HOLD_RISE), after HOLD_WAIT with none of those. When the set speed is lowered under the
+car's speed (OVER_SET), or openpilot slows the car because the driver does not respond, it is gone on that same frame too.
 
 WHAT IT CANNOT DO. At 50 to 70 km/h it is out for two thirds of the time that the car is more than 1 km/h under the set
 speed: there the model often eases where no stop follows just as it does before a red light, and the two cannot be told
@@ -51,10 +53,11 @@ HOLD_RISE = 0.25         # m/s^3, coming in
 HOLD_FALL = 1.5          # m/s^3, fading out; at MODEL_SLOWING it is gone at once
 HOLD_WAIT = 2.0          # s with nothing in the way before it comes in
 MODEL_SLOWING = -0.10    # m/s^2: at this wish or below, the model's request is passed on untouched
+OVER_SET = 1 * CV.KPH_TO_MS   # the same with the car this far over the set speed; holding a speed wobbles by less
 
 # (nothing, all): how much of the rule is left between the two
 SPEED_BP = (50 * CV.KPH_TO_MS, 57 * CV.KPH_TO_MS)
-MISSING_BP = (25 * CV.KPH_TO_MS, 15 * CV.KPH_TO_MS)
+MISSING_BP = (15 * CV.KPH_TO_MS, 10 * CV.KPH_TO_MS)
 WISH_BP = (-0.09, -0.04)      # m/s^2, the smoothed wish or the wish now + WISH_SLACK, whichever is lower
 PLAN_AHEAD_BP = (-0.5, 0.0)   # m/s, the path's mean speed over 10 s against the speed now
 PLAN_END_BP = (0.94, 0.99)    # the path's speed in 10 s / the speed now
@@ -112,7 +115,8 @@ class SpeedHold:
       return a_model
     try:
       room, a_smooth = self._room(sm, a_model, v_cruise, curve_offset)
-      a_hold = min(HOLD_ACCEL[sm['selfdriveState'].personality.raw], HOLD_GAIN * max(0.0, v_cruise - sm['carState'].vEgo))
+      missing = v_cruise - sm['carState'].vEgo
+      a_hold = min(HOLD_ACCEL[sm['selfdriveState'].personality.raw], HOLD_GAIN * max(0.0, missing))
     except Exception:  # never raise in plannerd: a message without the numbers leaves the model's request alone
       if not self._logged:
         cloudlog.exception("speed hold: a plan without it")
@@ -120,7 +124,7 @@ class SpeedHold:
       self.reset()
       return a_model
 
-    if a_model <= MODEL_SLOWING:
+    if a_model <= MODEL_SLOWING or missing < -OVER_SET:
       self.lift = self.clear_s = 0.0
       return a_model
     self.clear_s = self.clear_s + self.dt if room > 0.0 else 0.0
