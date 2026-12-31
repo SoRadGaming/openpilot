@@ -15,6 +15,36 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — no red alarm for one lost camera picture (branch `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+"TAKE CONTROL IMMEDIATELY / locationd Temporary Error" came five times in two night drives, 2 s each time. openpilot kept
+steering through all five, and nothing was wrong with the car or with where openpilot thought it was.
+
+**What happened.** The wide camera was one picture (0.05 s) late. The driving model then skips one picture and marks its next
+result as not to be used. locationd did not use it, which is right, and reported a fault for that one result, which is not.
+0.05 s was enough for the red alarm.
+
+### What changes
+
+* **One or two bad messages in a row are no longer a fault. Three are.** A real fault shows 0.1 s later than before. Good and
+  bad messages in turn show after 0.4 s at most. This is upstream's open pull request commaai/openpilot#39701.
+* **The same rule in calibrationd, which upstream's change does not have.** calibrationd sends four times a second and passed the
+  bad mark on. If the lost picture fell on that moment (one in five), its message stayed bad for 0.25 s, and the alarm came
+  with upstream's change too, with "paramsd Temporary Error" possible beside it.
+* **A bad message still never reaches the filter**, and the start of a drive is as before.
+* A camera that keeps losing pictures still shows: "Driving Model Lagging" comes at about three in a few seconds, as before.
+
+### Checked
+
+* The three newest drives through the real locationd and calibrationd, old and new, rebuilt from the small logs: the five
+  alarms with the old, none with the new, everything else the same. The small logs keep only a part of the messages. The rest
+  is rebuilt from the alarm's own start and end, and agrees with 17,764 of the 17,767 samples that were kept.
+* One minute of a full log with one bad message put in, on each of calibrationd's five moments: never an alarm with the new.
+  Upstream's change alone still gives one on one of the five. Three bad messages in a row: the alarm, 0.1 s after the first.
+
+`test_msg_validity.py` (10 tests). Not taken: upstream's pull request 39732, a fault that stays on for minutes after a sensor
+problem. It is another path, and it plays no part here (`docs/fork/UPSTREAM-2026-12.md`, "Left open").
+
 ## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 Three pieces of work, now together: the black panel (`bar-1227`, the next entry), the speed-limit question behind it - the

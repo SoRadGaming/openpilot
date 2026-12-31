@@ -6,6 +6,17 @@ from functools import cache
 from openpilot.cereal import log
 from openpilot.common.transformations.orientation import rot_from_euler, euler_from_rot
 
+# FORK: commaai/openpilot#39701, for locationd and calibrationd: one or two cameraOdometry cycles (20 Hz) with an invalid
+# subscribed message are not a fault, three in a row are (100 ms after the first)
+MSG_INVALID_LIMIT = 3.0
+MSG_INVALID_RECOVERY = 0.5  # given back per good cycle: less than the step up, so bad and good in turn still trip (400 ms)
+
+
+def update_msg_invalid(msg_invalid: float, all_valid: bool) -> float:
+  if not all_valid:
+    return min(msg_invalid + 1.0, MSG_INVALID_LIMIT)
+  return max(msg_invalid - MSG_INVALID_RECOVERY, 0.0)
+
 
 @cache
 def fft_next_good_size(n: int) -> int:

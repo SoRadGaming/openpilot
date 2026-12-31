@@ -257,4 +257,5 @@ real panel, CPU load on core 6, and the real car's closed loop: the gap behind a
 * "locationd Temporary Error" that stays on: after a sensor fault longer than about a second, openpilot can refuse to engage
   for many minutes, as push20 could. Never seen on this car. Stop, switch the ignition off and on, and send the route. The
   fix is upstream's open commaai/openpilot pull request 39732 (two lines).
+  (The one that shows for 2 s when a camera picture is lost is another fault, fixed on 2027-01-01: the changelog.)
 * From before the sync: the late red-light stop ([RED-LIGHT-STOPS-2026-11.md](RED-LIGHT-STOPS-2026-11.md)).

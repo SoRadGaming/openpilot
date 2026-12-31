@@ -20,6 +20,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.transformations.orientation import rot_from_euler, euler_from_rot
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.locationd.helpers import MSG_INVALID_LIMIT, update_msg_invalid
 
 MIN_SPEED_FILTER = 15 * CV.MPH_TO_MS
 MAX_VEL_ANGLE_STD = np.radians(0.25)
@@ -282,6 +283,7 @@ def main() -> NoReturn:
 
   calibrator = Calibrator(param_put=True)
   calibrator.not_car = CP.notCar
+  msg_invalid = MSG_INVALID_LIMIT
 
   while 1:
     timeout = 0 if sm.frame == -1 else 100
@@ -299,9 +301,13 @@ def main() -> NoReturn:
       if DEBUG and new_rpy is not None:
         print('got new rpy', new_rpy)
 
+      # FORK(UPSTREAM-FIX): not in #39701. One in five dropped camera frames falls on a cycle that sends, and that one
+      # invalid cameraOdometry made the calibration invalid for its next 250 ms, for everyone who reads it
+      msg_invalid = update_msg_invalid(msg_invalid, sm.all_valid())
+
     # 4Hz driven by cameraOdometry
     if sm.frame % 5 == 0:
-      calibrator.send_data(pm, sm.all_checks())
+      calibrator.send_data(pm, sm.all_alive() and sm.all_freq_ok() and msg_invalid < MSG_INVALID_LIMIT)
 
 
 if __name__ == "__main__":
