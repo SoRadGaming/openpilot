@@ -19,6 +19,8 @@ One tick is 10 ms: card, selfdrived, controlsd and the car run every tick, plann
 others `plan_lag` ticks after it was sent.
 """
 from dataclasses import dataclass
+import itertools
+import math
 from types import SimpleNamespace
 from typing import Any, Self
 from unittest import mock
@@ -48,6 +50,7 @@ ButtonType = car.CarState.ButtonEvent.Type
 AssistState = custom.LongitudinalPlanSP.SpeedLimit.AssistState
 KEYS = {'+': ButtonType.accelCruise, '-': ButtonType.decelCruise}
 PLANNER_TICKS = 5       # plannerd's 20 Hz
+PLAN_DEAD_TICKS = 50    # SubMaster: no plan for ten of its periods, and it is dead until the next one comes
 HOLD_LEAD_S = 1.0       # a map message this long before a limit counts: the change hold takes it on its 20th frame
 DASH_BLANK = 255        # CRUISE_SPEED with nothing shown
 
@@ -134,6 +137,8 @@ class Chain:
     self.log: list[Tick] = []
     self.planner: _Planner | None = None
     self.plan_dead_from: float | None = None        # plannerd stops here: its last plan stays, alive goes False
+    self.plan_back_at = math.inf                    # ... and goes on here
+    self.plannerd_stuck = False                     # ... its whole loop stops, not only the driving model it waits for
     clock = SimpleNamespace(monotonic=lambda: self.t0 + self.tick * DT_CTRL, time=lambda: 0.)
     for mod in (planner_mod, sla_mod, resolver_mod):
       mocker.patch.object(mod, 'time', clock)
@@ -222,11 +227,14 @@ class Chain:
     self.plan_sm.recv_frame['liveMapDataSP'] += 1
     self.plan_sm.logMonoTime['liveMapDataSP'] = int((self.t0 + self.t) * 1e9)
 
+  def _plan_stopped(self) -> bool:
+    return self.plan_dead_from is not None and self.plan_dead_from <= self.t < self.plan_back_at
+
   def _one(self) -> None:
     t = self.t
     self._map()
-    plan = next(p for f, _, p in reversed(self._plans) if f + self.plan_lag <= self.tick)
-    alive = self.plan_dead_from is None or t < self.plan_dead_from + 0.5
+    sent, plan = next((f, p) for f, _, p in reversed(self._plans) if f + self.plan_lag <= self.tick)
+    alive = self.tick - sent - self.plan_lag < PLAN_DEAD_TICKS
 
     # card, then what selfdrived makes of the buttons
     c = self.card
@@ -282,11 +290,13 @@ class Chain:
         self.updated = {'modelV2': True}
 
       def update(self, *_a) -> None:
-        for _ in range(PLANNER_TICKS):
+        for i in itertools.count():
+          if i >= PLANNER_TICKS and not (drive.plannerd_stuck and drive._plan_stopped()):
+            break
           if drive.tick >= end:
             raise Done
           drive._one()
-        self.updated['modelV2'] = drive.plan_dead_from is None or drive.t < drive.plan_dead_from
+        self.updated['modelV2'] = not drive._plan_stopped()
 
       def __getattr__(self, name):
         return getattr(drive.plan_sm, name)

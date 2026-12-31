@@ -2210,6 +2210,11 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
     Asked for on that key: it takes that number, on its release or its first 0.5 s step, as before; if the number has
     changed or gone by then, it does nothing. The planner, which sees keys up to 50 ms late, takes a press only for the
     number that was on its last two plans when the key went down, so the two never disagree.
+  - *When the plans stop for a moment* (the driving model or plannerd silent, cruise still on): 0.5 s after the last plan card
+    takes a key for an ordinary one. The planner, once it is back, does not take that press for the answer as well: after
+    `PLAN_LATE` (0.3 s) without a plan nothing counts as asked until the plan after the next one. It used to: 90, 89, 60 for
+    one -, in the question's last second or just before the sign. Inside the prompt's 5 s it does take it: there card moves
+    nothing on the asked key, with a plan or without.
   - *While a press is held for the sign*: the same key does nothing; the other one cancels as it goes down, and the whole
     of that press moves nothing, however long and even if the limit begins under it.
   - *In a 'press -' question* + does nothing for all 6 s, and a + begun in them never raises the set speed later. - in a

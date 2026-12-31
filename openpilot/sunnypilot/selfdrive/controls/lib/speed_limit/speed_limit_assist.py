@@ -62,6 +62,9 @@ PRE_ACTIVE_CONFIRM_GRACE = 1.0  # secs
 # FORK(SPEED-LIMIT): limit-1227 - after a press has set a limit, this long no new 'press + (or -)' for the next one
 LIMIT_SET_QUIET = 1.0  # secs
 CARD_LATE = 0.2        # secs. card sets the limit, and starts the same second, this much later at most
+# FORK(SPEED-LIMIT): 0.5 s after the last plan came, card takes a key for an ordinary one. After this long without a plan
+# nothing counts as asked here either (update_buttons). Shorter than card's 0.5 s by more than a plan takes to get there
+PLAN_LATE = 0.3        # secs
 # FORK(SPEED-LIMIT): limit-1227 - the dash number: steady is the set speed, flashing is not set yet and one press takes it.
 # It flashes the limit being asked for while the question is open, except (assist.flashQuiet; the comma asks all the same):
 QUIET_NO = 0
@@ -147,6 +150,7 @@ class SpeedLimitAssist:
     # nothing. Published as assist askKey/askTarget, for the screen's box and for card
     self.ask = (0, 0)
     self._ask_prev = (0, 0)       # ... the plan's before that one
+    self._ask_t = 0.              # ... and when it was asked (PLAN_LATE)
     # ... the number each key's press went down on (0: the box did not ask for that key), for the press being held and
     # for the last one released: a press confirms that number or nothing
     self._plus_saw = 0
@@ -240,6 +244,11 @@ class SpeedLimitAssist:
     # FORK(SPEED-LIMIT): `pressed` (selfdriveStateSP.buttonsPressed) dates each press by when it went down, which is
     # what the confirm grace measures. A press too short for the 20 Hz poll to see held is dated by its release.
     now = time.monotonic()
+    # FORK(SPEED-LIMIT): the plans stopped for a moment (the driving model, or this process). A key that goes down then has
+    # moved the set speed in card by a step: it is no answer as well, or one press would change it twice. Not in the
+    # prompt's 5 s: there card moves nothing on its key, also without a plan, and leaves the press to this planner
+    if now - self._ask_t > PLAN_LATE and self.state != SpeedLimitAssistState.preActive:
+      self.ask = (0, 0)
     plus_held = any((pressed >> b) & 1 for b in CRUISE_BUTTONS_PLUS)
     minus_held = any((pressed >> b) & 1 for b in CRUISE_BUTTONS_MINUS)
     released = self._release_toggle_prev ^ release_toggle
@@ -759,7 +768,7 @@ class SpeedLimitAssist:
       offer_ok = False
     self.now_offer = self.now_confirm.offer(self.v_cruise_cluster_conv) if offer_ok else (0, 0, 0)
     self._now_offer_arm = self.now_confirm.arm_seq if self.now_offer[0] and self.now_confirm.armed else None
-    self._ask_prev, self.ask = self.ask, self._asked()  # FORK(SPEED-LIMIT): limit-1227
+    self._ask_prev, self.ask, self._ask_t = self.ask, self._asked(), time.monotonic()  # FORK(SPEED-LIMIT): limit-1227
     self._update_flash()
 
     # Update change tracking variables

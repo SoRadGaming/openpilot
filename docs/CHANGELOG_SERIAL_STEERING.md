@@ -40,6 +40,16 @@ And five small corrections from the last look-over of the screen, drawing and te
 
 `test_hud_bar.py` has a test for each of the first four, `test_hud_cluster.py` for the text.
 
+And one in the buttons, found by driving 65 made-up hours with random faults:
+
+* **One press never changes the set speed twice, also when the planner has just been silent.** If the planner stops for more
+  than half a second and you press in just that moment, the press is an ordinary step: 90 to 89. When the planner came back in
+  the last second of the question, or right at the sign, it took the same press as the answer too: 90, 89, 60. Now it stays
+  the one step. A question that is still open stays open, and the next press takes it. (Such a stop shows the red 'Communication
+  Issue' warning, and cruise goes off after 3 s of it.)
+
+`test_speed_limit_question.py`: `TestAPlanThatStops`.
+
 ## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first two parts of `limit-1227`; not pushed, not driven; boards unchanged)
 
 The drawing part of the speed-limit question below, as in the picture you were shown. Drawing only: no sound, alert, button,

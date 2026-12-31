@@ -700,6 +700,57 @@ class TestTheDash(ChainBase):
       check_the_dash(self.drive(mocker, c.set_kph, c.limits, c.seconds, keys=c.keys, ahead=c.ahead, **c.kw))
 
 
+class TestAPlanThatStops(ChainBase):
+  """The driving model is silent for a moment, or plannerd is stuck, and then it goes on. Cruise stays on (selfdrived lets go
+  after 3 s). 0.5 s after the last plan card takes a key for an ordinary one: a step of 1. The planner, back again, must not
+  take the same press for the answer. `stuck`: it sees nothing of the keys until it is back."""
+  @staticmethod
+  def stopped(mocker, set_kph, limits, back: float, stuck: bool, seconds: float, **kw) -> Signs:
+    class NoCar(Signs):
+      CAR_CONTROLLER = False
+    d = NoCar(mocker, set_kph, limits, **kw)
+    d.plan_dead_from, d.plan_back_at, d.plannerd_stuck = back - 0.6, back, stuck
+    return d.run(seconds)
+
+  @parameterized.expand([(False,), (True,)], names=["stuck"])
+  def test_one_change_for_one_press_in_the_sixth_second(self, mocker, stuck):
+    for key, limits in (('-', ((0, 90), (2, 60))), ('+', ((0, 50), (2, 70)))):
+      start, limit = limits[0][1], limits[1][1]
+      steps = 0
+      for back in (7.6, 7.95):          # the question is there from 2 to 8
+        for before in (0.08, 0.04, 0.):
+          for hold in (0.06, 0.3):
+            down = back - before
+            d = self.stopped(mocker, start, limits, back, stuck, 9., keys=((down, down + hold, key),))
+            step = start + (1 if key == '+' else -1)
+            assert d.set_speeds() in ([start], [start, step], [start, limit]), \
+              f"{key} down at {down:.2f}, back at {back:.2f}, held {hold:.2f} s: {d.set_speeds()}"
+            steps += d.set_speeds() == [start, step]
+      assert steps, "none of them was an ordinary key"
+
+  @parameterized.expand([(False,), (True,)], names=["stuck"])
+  def test_one_change_for_one_press_just_before_the_sign(self, mocker, stuck):
+    """The step is made without a plan, and the limit comes into force within half a second of it."""
+    for key, start, limits in (('-', 85, ((0, 90), (8, 60))), ('+', 45, ((0, 50), (8, 70)))):
+      sign, limit = 1 if key == '+' else -1, limits[1][1]
+      for down in (8.11, 8.12, 8.13):
+        d = self.stopped(mocker, start, limits, 8.2, stuck, 9.5, keys=((down, down + 0.06, key),), ahead=((3, 7, limit),))
+        assert d.set_speeds() == [start, start + sign], f"{key} down at {down:.2f}: {d.set_speeds()}"
+        assert d.at(9.4).ask == (sign, limit), "and the limit is asked for as ever"
+
+  @parameterized.expand([(False,), (True,)], names=["stuck"])
+  def test_an_answer_is_not_lost(self, mocker, stuck):
+    """In the prompt's 5 s card moves nothing on its key, with a plan or without, and the planner takes the press as soon as it
+    is back. In the sixth second card sets the limit itself, if the box was there when the key went down."""
+    limits = ((0, 90), (2, 60))
+    for down in (4.55, 4.7, 4.85, 4.95, 5.):
+      d = self.stopped(mocker, 90, limits, 5., stuck, 6., keys=((down, down + 0.1, '-'),))
+      assert d.set_speeds() == [90, 60], f"down at {down:.2f}"
+    for down in (7.22, 7.4, 7.6):
+      d = self.stopped(mocker, 90, limits, 7.8, stuck, 9., keys=((down, down + 0.1, '-'),))
+      assert d.set_speeds() == [90, 60], f"down at {down:.2f}"
+
+
 class TestImperial(ChainBase):
   def test_the_same_in_miles(self, mocker):
     self.params.put_bool("IsMetric", False, block=True)
