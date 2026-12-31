@@ -137,7 +137,7 @@ of them. The radar-only lead is the owner's own choice (2026-12-23).
 | # | what | on this car | other cars |
 |---|---|---|---|
 | D3 | Steering controller. Upstream moves every car to v1. | V0 kept. A one-time step writes `TorqueControlTune = 0.0` and sets `ElesysTorqueV0Kept`; a later choice in the settings sticks. | upstream |
-| D4 | Accel boost by personality (always on upstream) | off: `ElesysAccelBoost`, default 0, no settings row | upstream |
+| D4 | Accel boost by personality (always on upstream) | off: `ElesysAccelBoost`, default 0, no settings row. Since 2027-01-01 `ElesysSpeedHold` holds the set speed instead: replayed, the boost delayed 22 of 40 slow-downs, the speed hold none (CAR doc 10.9) | upstream |
 | D5 | Relaxed following time, 1.45 s upstream (the same as standard) | 1.75 s (`follow_time.py`) | upstream |
 | D6 | `startupCruiseCanceled` | silent in stock ACC mode and while a diagnostic tool or the bus-off fallback keeps the car stock | upstream |
 | D7 | A push overrides the road edge | the fork's hard block stays | upstream |

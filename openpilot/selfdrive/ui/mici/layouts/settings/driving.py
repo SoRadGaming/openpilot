@@ -59,6 +59,12 @@ class DrivingLayoutMici(NavScroller):
     # only (_update_toggles). Also in sunnylink Vehicle > Honda. Read within a fraction of a second (selfdrived every
     # 0.1 s, plannerd on the plan the 1-bar mode comes on), so it may change while driving.
     self._close_follow_toggle = BigParamControl("close follow at 1 bar", "CloseFollow")
+    # FORK(HONDA_ACCORD_9G_AU): keep the set speed on a free road (speed_hold.py), on by default. The Elesys Accord with
+    # openpilot longitudinal only, also in sunnylink Vehicle > Honda. plannerd re-reads it every 3 s, so it may change
+    # while driving.
+    self._speed_hold_toggle = BigParamControl("hold set speed", "ElesysSpeedHold",
+                                              description="On an open road above 50 km/h, a little more gas while the car is under the set speed.\n" +
+                                                          "Never while openpilot asks to slow down, and never past the set speed.")
     self._one_bar = False        # FORK(CLOSE-FOLLOW): sync1207 D10, the 1-bar mode in effect as last seen
     self._one_bar_next = 0.0     # FORK(CLOSE-FOLLOW): when the offroad page next reads it from params
     self._initial_cruise_speed = InitialCruiseSpeedButton()
@@ -82,6 +88,7 @@ class DrivingLayoutMici(NavScroller):
     self._scroller.add_widgets([
       self._personality_toggle,
       self._close_follow_toggle,  # FORK(CLOSE-FOLLOW)
+      self._speed_hold_toggle,  # FORK(HONDA_ACCORD_9G_AU)
       self._initial_cruise_speed,
       always_on_dm_toggle,
       ldw_toggle,
@@ -93,6 +100,7 @@ class DrivingLayoutMici(NavScroller):
     # Toggle lists
     self._refresh_toggles = (
       ("CloseFollow", self._close_follow_toggle),  # FORK(CLOSE-FOLLOW)
+      ("ElesysSpeedHold", self._speed_hold_toggle),  # FORK(HONDA_ACCORD_9G_AU)
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("HudRadarDots", radar_dots_toggle),  # FORK(HUD)
@@ -146,9 +154,11 @@ class DrivingLayoutMici(NavScroller):
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)
 
-    # FORK(CLOSE-FOLLOW): only where close follow runs - the Elesys Accord with openpilot longitudinal (not stock ACC)
-    self._close_follow_toggle.set_visible(ui_state.CP is not None and ui_state.CP.carFingerprint in HONDA_ELESYS and
-                                          ui_state.has_longitudinal_control)
+    # FORK(CLOSE-FOLLOW): only where close follow and the speed hold run - the Elesys Accord with openpilot longitudinal
+    # (not stock ACC)
+    elesys_long = ui_state.CP is not None and ui_state.CP.carFingerprint in HONDA_ELESYS and ui_state.has_longitudinal_control
+    self._close_follow_toggle.set_visible(elesys_long)
+    self._speed_hold_toggle.set_visible(elesys_long)
 
     # Refresh toggles from params to mirror external changes
     for key, item in self._refresh_toggles:

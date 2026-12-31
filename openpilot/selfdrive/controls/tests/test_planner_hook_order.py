@@ -3,11 +3,12 @@
 push20's red-light and queue-stop path runs through the fork's hooks in LongitudinalPlanner.update() in one order:
 lead brake's projection before the plan's MPC solve (after set_cur_state, so its snapshot is the solve's warm start),
 close follow's own MPC after it, then the MPC candidate, upstream's curve offset, the e2e candidate, e2e_stop (the red
-light's stop flag), the cruise candidate, upstream's accel boost (only with ElesysAccelBoost set, D4), close follow's
-lift, the min() of the three candidates, close follow's finish, lead brake's comparison, the re-entry ramp, stop_gap
-and last the plan's shouldStop. TestHookOrderStatic reads it from the source; TestHookOrderDriven records it from the
-real planner on this car with every hook built, and checks the accel boost is never called with the param off and that
-upstream's curve offset is sunnypilot's NoCurveSpeed while Smart Cruise Control vision is on (this car's setting).
+light's stop flag), the cruise candidate, upstream's accel boost (only with ElesysAccelBoost set, D4) or else the
+speed hold (speed_hold.py, 2027-01), close follow's lift, the min() of the three candidates, close follow's finish,
+lead brake's comparison, the re-entry ramp, stop_gap and last the plan's shouldStop. TestHookOrderStatic reads it from
+the source; TestHookOrderDriven records it from the real planner on this car with every hook built, and checks the
+accel boost is never called with the param off and that upstream's curve offset is sunnypilot's NoCurveSpeed while
+Smart Cruise Control vision is on (this car's setting).
 """
 import ast
 import inspect
@@ -39,6 +40,7 @@ ORDER = [
   ('e2e_stop.update', 'self.e2e_stop.update'),
   ('cruise candidate', 'get_cruise_accel'),
   ('accel_boost.update', 'self.accel_boost.update'),
+  ('speed_hold.update', 'self.speed_hold.update'),
   ('close_follow.update_lift', 'self.close_follow.update_lift'),
   ('min', 'min(candidates'),
   ('close_follow.finish', 'self.close_follow.finish'),
@@ -85,7 +87,7 @@ class TestHookOrderStatic(OpenpilotTestCase):
     before_mpc = names.index('self.lead_brake.before_mpc')
     self.assertTrue(all(i < before_mpc for i, n in enumerate(names) if n == 'self.mpc.set_cur_state'))
     # one plan MPC solve, one e2e_stop, one boost call
-    for name in ('self.mpc.update', 'self.e2e_stop.update', 'self.accel_boost.update', 'self.accel_boost.reset'):
+    for name in ('self.mpc.update', 'self.e2e_stop.update', 'self.accel_boost.update', 'self.accel_boost.reset', 'self.speed_hold.update'):
       self.assertEqual(names.count(name), 1, name)
 
   def test_is_e2e_is_set_true_before_close_follow(self):
@@ -102,6 +104,14 @@ class TestHookOrderStatic(OpenpilotTestCase):
     for name in ('self.accel_boost.update', 'self.accel_boost.reset'):
       call = next(c[3] for c in _calls(tree) if c[2] == name)
       self.assertTrue(_guarded_by(tree, call, 'not self.accel_boost_off'), name)
+
+  def test_the_speed_hold_raises_the_e2e_candidate_only(self):
+    # its answer goes nowhere but into the e2e candidate, so the MPC's and the cruise law's still bound the plan
+    tree = _update_tree()
+    call = next(c[3] for c in _calls(tree) if c[2] == 'self.speed_hold.update')
+    self.assertTrue(_guarded_by(tree, call, 'self.speed_hold is not None'))
+    assign = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign) and n.value is call)
+    self.assertEqual([ast.unparse(t) for t in assign.targets], ['output_a_target_e2e'])
 
   def test_the_plan_mpc_gets_the_cars_follow_time_and_every_should_stop_the_cars_stopping_speed(self):
     calls = _calls(_update_tree())
@@ -214,6 +224,9 @@ class TestHookOrderDriven(OpenpilotTestCase):
     names = {id(pl.mpc): 'mpc', id(pl.lead_brake): 'lead_brake', id(pl.close_follow): 'close_follow',
              id(pl.e2e_stop): 'e2e_stop', id(pl.reentry_ramp): 'reentry_ramp', id(pl.stop_gap): 'stop_gap',
              id(pl.accel_boost): 'accel_boost'}
+    if pl.speed_hold is not None:   # not built with the boost
+      hooks.append((pl.speed_hold, 'update'))
+      names[id(pl.speed_hold)] = 'speed_hold'
     for obj, attr in hooks:
       label = attr if obj is pl.mpc and attr in ('set_weights', 'set_cur_state') else f'{names[id(obj)]}.{attr}'
       patches.append(mock.patch.object(obj, attr, spy(label, getattr(obj, attr))))
@@ -232,7 +245,7 @@ class TestHookOrderDriven(OpenpilotTestCase):
 
   def test_every_hook_is_built_on_this_car(self):
     pl = planner()
-    for hook in ('lead_brake', 'close_follow', 'e2e_stop', 'reentry_ramp', 'stop_gap'):
+    for hook in ('lead_brake', 'close_follow', 'e2e_stop', 'reentry_ramp', 'stop_gap', 'speed_hold'):
       self.assertIsNotNone(getattr(pl, hook), hook)
     self.assertTrue(pl.accel_boost_off)
 
@@ -250,7 +263,7 @@ class TestHookOrderDriven(OpenpilotTestCase):
   def test_with_the_param_set_the_boost_runs_between_cruise_and_the_lift(self):
     pl = planner(boost=True)
     frames = self._drive(pl, 5)
-    want = [label for label, _ in ORDER if label not in ('min', 'output_should_stop')]
+    want = [label for label, _ in ORDER if label not in ('min', 'output_should_stop', 'speed_hold.update')]
     self.assertEqual(frames[-1], want)
     self.assertTrue('accel_boost.reset' in frames[0])
 

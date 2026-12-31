@@ -15,6 +15,46 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — the car keeps the set speed on an open road (branch `speedhold-0101`, from `next-1227` 8e393acd6; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+You said it: the speed slowly decays on the motorway, and even more at 60. Your logs show it. On an empty, level motorway, set
+to 110, the car went from 110 to 101 km/h in 99 s.
+
+**Why.** On openpilot 1.0 the set speed is only a ceiling. The driving model decides the gas, and on an open road it asks for a
+tiny bit of slowing (about -0.025 m/s²) whether the car is 1 or 9 km/h too slow. Nothing pulls it back up.
+
+### What you will notice
+
+* **On the motorway the car goes back to the set speed and stays there.** In replays of your drives the average shortfall on
+  an open motorway goes from 4.7 to 1.5 km/h.
+* **At 60 it is better, but not solved.** The average shortfall goes from 4.4 to 2.6 km/h. The rest stays on purpose, see below.
+* **It is gentle.** It waits 2 s and comes in over about a second. How much depends on your personality: up to 0.30 m/s² on
+  aggressive, 0.15 on standard, 0.10 on relaxed. It never asks for more than the set speed allows.
+* **Braking is the same as today.** The moment the model asks to slow by 0.10 m/s² or more, the plan is exactly today's.
+* **A switch:** 'hold set speed' on the comma 4 (Settings > driving), 'Hold the Set Speed' in sunnylink (Vehicle > Honda). **On by
+  default**, because it is what you asked for and it is out of the way when the car has to slow. It works while driving, within 3 s.
+
+### What it does not do
+
+* **At 60 the car will still ease off sometimes for no reason you can see.** The driving model does that where no stop follows, and
+  the start of a real red-light stop looks just the same. So the rule keeps out of both.
+* **It arrives at a light a little faster, because the car is no longer slowly losing speed before it.** Over 33 real slow-downs
+  of the last four drives: most the same, 1.3 km/h faster at the 90 % mark, 4.8 km/h in the worst case (73 km/h then, 78 with
+  the rule, set to 80).
+* Below 50 km/h, with a car less than about 2 s ahead, in bends, with a turn signal on, and more than 25 km/h under the set
+  speed nothing changes.
+
+### Checked
+
+The car's own planner, with the switch off and on, over 1,047 recorded slow-downs from 45 km/h and up (263 at lights and
+signs, 247 bends and turns, 309 for a car or a queue; another 181 have no full recording). Not one starts to brake later, at any of six
+strengths from 0.10 to 1.0 m/s², and none brakes weaker by more than 0.001 m/s². Upstream's own accel boost (`ElesysAccelBoost`)
+was tried the same way and failed: it made 22 of the 40 slow-downs on openpilot 1.0 begin later, by up to 7 s. It stays off.
+
+A replay is not a drive. Only the last four drives, about 16 minutes of them usable, have the driving model you use now.
+
+`speed_hold.py`, `test_speed_hold.py` (20 tests). The figures are in `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
+
 ## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 Three pieces of work, now together: the black panel (`bar-1227`, the next entry), the speed-limit question behind it - the

@@ -2078,6 +2078,78 @@ lift-off: at most 1.5 m/s^3 for 1.5 s here and nowhere else, every frame outside
 close ahead, an engagement, a lead braking at -2.5 and an MPC trajectory under -2.0 all getting upstream's plan). Each
 of the review fixes, broken on its own (8 ways), fails at least one test, and on round 8 as first built 12 of them fail.
 
+### 10.9 Keeping the set speed on an open road (`speed_hold.py`, 2027-01-01)
+
+`openpilot/sunnypilot/selfdrive/controls/lib/speed_hold.py` (new), one call in `LongitudinalPlanner.update()`, after upstream's
+accel boost and before close follow's lift. `FORK(HONDA_ACCORD_9G_AU)`. `None` on every other car, in stock ACC mode and with
+`ElesysAccelBoost` set, which keeps the plan without it bit for bit. Setting: `ElesysSpeedHold`, on by default, read every 3 s.
+
+**Why.** The plan is the lowest of three requests: the MPC's for the car ahead, the set-speed law's (1 m/s² per m/s, up to 2) and
+the driving model's. Before 1.0 the model's was only among them in experimental mode; now it always is. On an open road the
+model asks for about -0.025 m/s² whether the car is 1 or 9 km/h under the set speed, so the lowest is always the model's and
+the speed decays: 110 to 101 km/h in 99 s on an empty, level motorway.
+
+**What.** The model's request, and only that one, is raised to `HOLD_GAIN` (0.5) x the missing speed, at most `HOLD_ACCEL`:
+0.30 m/s² aggressive, 0.15 standard, 0.10 relaxed. The first two are the size of upstream's accel boost; relaxed gets a little,
+because at 0 the car would keep decaying. The `min()` with the other two requests comes after it, so neither the set speed nor a
+car ahead can be overruled.
+
+* At a model request of -0.10 m/s² or lower the plan is the model's own on that same frame, and the rule stays out for 2 s.
+* It fades out before that as the smoothed request falls from -0.04 to -0.09, the model's path slows (its speed in 10 s from 99
+  to 94 % of now, or its average to 0.5 m/s under now), a car is ahead by radar or camera (from 2.3 to 1.8 s, or closing by 2 to
+  3 m/s), the path bends (1.2 to 1.8 m/s² sideways within 6 s) or the car is 15 to 25 km/h under the set speed; and with a turn
+  signal on. In full from 57 km/h, nothing below 50.
+* In at 0.25 m/s³, out at 1.5 m/s³.
+
+**Why not upstream's boost.** `AccelBoost` is gated on the model's path running ahead of the car, which it still does while the
+model begins to ease for a red light. On the logged state it made the plan pass -0.10 later in 22 of the 40 slow-downs on
+openpilot 1.0 (median 0.4 s, worst 7.4 s) and 252 of 981 older ones (worst 8.2 s), with up to 0.57 m/s² less braking after that.
+
+**Replayed: the car's own planner over every recorded slow-down**, switch off against on, 20 plans a second, on the logged speed,
+radar and model output (aggressive, and the set speed raised to 8 km/h over the car's so that the rule always has a reason to
+act). Slow-downs from 45 km/h and up that lose 12 km/h or more: 1,228 found, 181 without a full recording, 1,047 replayed.
+
+| | slow-downs | later at -0.10, -0.15, -0.20, -0.30, -0.50 or -1.0 m/s² | weaker while today's plan slows by 0.10 or more, at most |
+|---|---|---|---|
+| lights and signs | 263 | 0 | 0.0005 m/s² |
+| bends and turns | 247 | 0 | 0.0003 |
+| car ahead | 225 | 0 | 0.0011 |
+| queue | 84 | 0 | 0.0001 |
+| the rest | 228 | 0 | 0.0001 |
+
+40 of them are on openpilot 1.0's driving model. The recordings of those four drives hold two plans a second and the path as a fitted
+curve, so they are interpolated; the older ones have every frame but an older model.
+
+*Coming in and going out.* Letting go at -0.10 is a step by design: braking on time comes first. The rule still gave something at
+that moment 92 times in the 1,047; the extra step was over 0.05 m/s² in 41, over 0.1 in 16, 0.28 at most. Today's plan alone makes
+steps of more than 0.28 in 210 of the same recordings.
+
+*Closed loop* (the four drives on 1.0, the car's speed following the plan plus the logged tracking error), open road only:
+
+| | today: more than 2 km/h under | average shortfall | with the rule: more than 2 km/h under | average shortfall |
+|---|---|---|---|---|
+| 50-70 km/h (6.8 min) | 77 % | 4.4 km/h | 48 % (standard 58, relaxed 61) | 2.6 (3.1, 3.4) |
+| 70-90 km/h (0.8 min) | 89 % | 4.7 | 62 % (72, 89) | 2.4 (2.8, 3.3) |
+| 90-115 km/h (3.1 min) | 88 % | 4.7 | 33 % (39, 38) | 1.5 (1.7, 1.6) |
+
+The plan above the set speed is never more than +0.02 m/s². The car's own error took it up to 1.1 km/h over for a few seconds.
+
+*Speed when the braking begins*, at the 33 slow-downs of those drives with the real set speed: the same in the median, +1.3 km/h at
+90 %, +4.8 at worst (73 to 78 km/h, set 80, a light: 1.58 m/s² of braking needed instead of 1.30). The car simply no longer
+arrives slowed down.
+
+**What is left at 60.** The rule is out for 67 % of the time that the car is more than 1 km/h under the set speed at 50-70. There the model
+often asks for a little slowing, or draws a slowing path, where no stop follows. The first seconds of a real red-light stop look
+the same in both, and nothing found in these recordings tells the two apart early enough.
+
+**Drive check.** On an open motorway the set speed should come back within about 10 s of falling 2 km/h short. At lights the
+stops should feel as before. If one does not: switch it off, it works while driving, and say which light.
+
+Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (20, through the real `LongitudinalPlanner`): 60 and 110
+held where the plan without the rule decays, the strengths, never past the set-speed law, the plan bit-identical on every frame
+the model asks to slow (a slow fall, a step, a wobble), the 2 s, each sign of something ahead, no step in or out, the switch,
+other cars, stock ACC mode, never with the boost, never raising. 22 single faults put into the rule on purpose each fail at least one.
+
 ---
 
 ## 11. UI, sunnylink and statsd
@@ -2095,6 +2167,7 @@ There are two settings. `HondaDynamicTuningEnabled` can be reached from three pl
 | `HondaElesysStockAcc` | `PERSISTENT` (deliberately not `BACKUP`) | BOOL | `0` |
 | `HondaElesysStockAccSaved` | `PERSISTENT` | JSON | - |
 | `HondaElesysPumpC1b` | `PERSISTENT`, `BACKUP` | BOOL | `1` |
+| `ElesysSpeedHold` (10.9) | `PERSISTENT`, `BACKUP` | BOOL | `1` |
 
 `HondaDynPedalGain0`-`5` and `HondaDynWindFactor` were removed in 2026-10 with their learners, `HondaElesysPumpV6` (rule C1) on 2026-10-06, and `HondaElesysBrakeLawV2` (brake law v2) on 2026-10-09: `HondaElesysPumpC1b` is a new key so that C1b starts on even where C1 had been switched off (7.2). The learned values are not `BACKUP`. They change every 60 s and belong to one car, and a restored backup could bring back a tune learned on different hardware. The type must stay FLOAT: statsd depends on it to send numeric fields, and `_ParamWriter` counts write errors if a key is missing. The `EpsLkas*` keys in the same hunk belong to area A.
 
@@ -2118,6 +2191,7 @@ went. The param is unchanged and is set from the Honda panel below, the mici pag
 
 The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither page above can be reached on it (sunnypilot `d8863e59e`).
 
+- `openpilot/selfdrive/ui/mici/layouts/settings/driving.py` (2027-01-01): "hold set speed" (`ElesysSpeedHold`, 10.9) after "close follow at 1 bar", shown on this car with openpilot longitudinal only. Also in sunnylink Vehicle > Honda, "Hold the Set Speed".
 - `openpilot/selfdrive/ui/sunnypilot/mici/layouts/vehicle.py` (new): `VehicleLayoutMici(NavScroller)`, with `HondaLearnedInfo`, the toggle as a `BigParamControl`, and reset behind `BigConfirmationDialog`. `car_brand()` gets the brand from `CarPlatformBundle` first and `CP.brand` second, cached on a 1 s tick. `HondaLearnedInfo` shows two pairs: `gas law` with `v2 next drive   brake x1.02` (the gas-law setting the car reads at the next ignition, and the brake value as a gain; the value scrolls in the 340 px card), and `D / ECON / S` with the engaged minutes (`412 / 1.4 / 1.3 min`, which fits). On a car the gas law does not apply to (`gas_law_applies()` above) the first pair is `brake` with `x1.02`. Rendered headless; they used to be the six pedal gains, which could not move, and the brake offset with the aero factor.
 - `openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py`: a `vehicle` `SettingsBigButton` (icon `icon_vehicle.png`) inserted with `items.insert(2, vehicle_btn)`, right after upstream's models row (index 3 before the 2026-09 merge, when sunnylink came first). It is visible when `car_brand() in ("", "honda")`, so a fingerprint that has not resolved yet never hides it. The `gateway` button at index 3 in the same hunk belongs to area A. `VehicleLayoutMici` is built without `back_callback`, following upstream `099143ad9`; `NavWidget` pops itself on swipe-down.
 
@@ -2337,6 +2411,7 @@ Adds `HondaDynamicTuningEnabled`, `HondaDynBrakeGain`, the three `HondaDynModeSe
 | `opendbc/sunnypilot/car/honda/test_dynamic_tuning_integration.py` | opendbc | **standalone script**, or unittest discovery through its `TestDynamicTuningIntegration` wrapper | the real `CarController`, frame by frame: [1] toggle off matches stock, [2] toggle on, [3] gas and brake never together, [4] the standstill hold is not scaled by the learned gain, [5] a disengage unwinds the brake gain, [6] the interceptor owns the gas at every speed (decodes `PCM_GAS`), [9] fuel and odometer, [16] the gas law v1/v2 through `CarController` with the brake command identical under both, [17] `update()` never raises on odd inputs and 0x1FA goes out every even frame, [17b] a NaN `vEgo` in the brake block, [18] `CRUISE_OVERRIDE` on every `BRAKE_COMMAND`, brake 0 when `longActive` drops and at most one nonzero `BRAKE_COMMAND` after a pedal edge, [19] the soft final stop through `CarController` (only lowers, the hold byte for byte, the gate, the learners untouched, never raises). Sections 7, 8, 10-15 and 14b are area B |
 | `openpilot/selfdrive/controls/tests/test_stopping_debounce.py` | sunnypilot | `python tools/test_runner.py <file>` (17 tests) | 10.1 |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_reentry_ramp.py` | sunnypilot | runner (27 tests, round 8; 20 before its review) | 10.8: the ramp's window, rate, start, exceptions (FCW, crash, the MPC's plan and trajectory, the plan, a hard-braking lead), the gas gate (an engagement is upstream's), speed gate and log line; this car only, op long only, not in stock ACC mode; the real planner and MPC through an override and a lift-off |
+| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (20 tests) | 10.9: the set speed held at 60 and 110, the plan bit-identical while the model asks to slow, the switch |
 | `openpilot/selfdrive/controls/tests/test_elesys_pid_floor.py` | sunnypilot | runner (6 tests, round 8; 4 before its review) | 7.12: the real `LongControl` with the -3.2 floor: the windup stops at the floor, the same full brake, a quicker release, bit-identical above the floor; on a climb the floor follows the pitch and the brake stays as full as with -4.0; the controlsd hunk pinned |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py` | sunnypilot | runner (9 tests) | 10.2 |
 | `openpilot/selfdrive/car/tests/test_car_control_sp_seam.py` | sunnypilot | runner (1 test) | 10.5 |

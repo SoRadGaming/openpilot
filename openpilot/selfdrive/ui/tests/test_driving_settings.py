@@ -4,12 +4,13 @@ toggles.py before upstream renamed the page (ef9a8d4a6, sync1207):
 
   close follow   the "close follow at 1 bar" switch (CloseFollow), shown on the Elesys Accord with openpilot
                  longitudinal only
+  speed hold     the "hold set speed" switch (ElesysSpeedHold), next to it and shown on the same car
   radar dots     the "radar dots" switch (HudRadarDots), on every car
   distance bars  the "car and distance bars" switch (HudDistanceBars), next to it: the black side panel's, off by default
   a pick leaves  a personality picked here clears CloseFollowOneBar, on the toggle's own Params handle, before the
                  toggle writes the personality (distance_bars.py "ONLY THE BUTTON ENTERS IT")
   description    the personality's long-press description is the Elesys Accord's own there (personality_text.py: relaxed
-                 has a longer gap, no personality has firmer gas), upstream's on every other car
+                 has a longer gap, the gas follows the speed hold), upstream's on every other car
   D10            bar 1 - aggressive with the 1-bar mode in effect - reads "close follow" under the personality, as the
                  dash (one bar) and the driving-personality popup show it
 
@@ -161,7 +162,8 @@ def cp(fingerprint=ELESYS, brand="honda", op_long=True):
 
 ui_state.CP = cp()
 ui_state.CP_SP = custom.CarParamsSP.new_message().as_reader()
-P.v.update({"CloseFollow": True, "CloseFollowOneBar": True, "LongitudinalPersonality": 0, "HudRadarDots": True})
+P.v.update({"CloseFollow": True, "CloseFollowOneBar": True, "LongitudinalPersonality": 0, "HudRadarDots": True,
+            "ElesysSpeedHold": True})
 out = {}
 
 page = driving.DrivingLayoutMici()
@@ -176,7 +178,8 @@ def frame():
 
 def view():
   t = page._personality_toggle
-  return {"value": t.value, "shown": t._sub_label.text, "close_follow": bool(page._close_follow_toggle.is_visible)}
+  return {"value": t.value, "shown": t._sub_label.text, "close_follow": bool(page._close_follow_toggle.is_visible),
+          "speed_hold": bool(page._speed_hold_toggle.is_visible)}
 
 
 for _ in range(3):
@@ -191,6 +194,12 @@ P.log.clear()
 out["bars"] = {"checked": bool(bars._checked), "visible": bool(bars.is_visible), "text": bars.text}
 bars._handle_mouse_release(MousePos(10, 10))
 out["bars"]["tap"] = [list(P.log), bool(bars._checked)]
+P.log.clear()
+
+hold = items[names.index("ElesysSpeedHold")]
+out["hold"] = {"text": hold.text, "checked": bool(hold._checked)}
+hold._handle_mouse_release(MousePos(10, 10))
+out["hold"]["tap"] = [list(P.log), bool(hold._checked)]
 P.log.clear()
 
 # the switch off: no 1-bar mode, bar 2 is aggressive again
@@ -292,7 +301,7 @@ class TestTheDrivingPage(unittest.TestCase):
 
   def test_the_fork_switches_are_on_the_page(self):
     p = self.r["page"]
-    assert p["items"][:2] == ["LongitudinalPersonality", "CloseFollow"], p["items"]
+    assert p["items"][:3] == ["LongitudinalPersonality", "CloseFollow", "ElesysSpeedHold"], p["items"]
     assert p["items"][-3:] == ["HudRadarDots", "HudDistanceBars", "OpenpilotEnabledToggle"], p["items"]
     assert p["radar_checked"] and p["radar_visible"], "radar dots: refreshed from params, on every car"
     assert p["close_follow_checked"] and p["close_follow"], "close follow: shown on the Elesys Accord with op long"
@@ -302,10 +311,17 @@ class TestTheDrivingPage(unittest.TestCase):
     assert b["text"] == "car and distance bars" and b["visible"] and not b["checked"], f"no value stored: off {b}"
     assert b["tap"] == [[["put_bool", "HudDistanceBars", True]], True], b
 
-  def test_close_follow_only_where_it_runs(self):
-    assert self.r["other_car"]["close_follow"] is False
-    assert self.r["stock_long"]["close_follow"] is False
-    assert self.r["elesys_again"]["close_follow"] is True
+  def test_the_speed_hold_switch(self):
+    h = self.r["hold"]
+    assert h["text"] == "hold set speed" and h["checked"], f"refreshed from params {h}"
+    assert h["tap"] == [[["put_bool", "ElesysSpeedHold", False]], False], h
+
+  def test_close_follow_and_the_speed_hold_only_where_they_run(self):
+    for key in ("close_follow", "speed_hold"):
+      assert self.r["page"][key] is True, key
+      assert self.r["other_car"][key] is False, key
+      assert self.r["stock_long"][key] is False, key
+      assert self.r["elesys_again"][key] is True, key
 
   def test_bar_1_reads_close_follow(self):
     assert self.r["page"]["value"] == "aggressive" and self.r["page"]["shown"] == "close follow"
@@ -328,7 +344,7 @@ class TestTheDrivingPage(unittest.TestCase):
     d = self.r["description"]
     assert d["elesys"][0] == d["other"][0] == "driving personality", d
     here, other = d["elesys"][1], d["other"][1]
-    assert "Relaxed keeps a longer gap than Standard" in here and "no firmer gas" in here, here
+    assert "Relaxed keeps a longer gap than Standard" in here and "aggressive gives the most gas to hold it and relaxed the least" in here, here
     assert "same distance as Standard" not in here and "firmer gas and braking" not in here, here
     # upstream's words, and no CarParams yet is upstream's too: if they change, read personality_text.py's again
     assert "Aggressive follows closer, with firmer gas and braking." in other, other
@@ -342,6 +358,8 @@ class TestTheDrivingPage(unittest.TestCase):
     P = log.LongitudinalPersonality
     assert elesys_follow_time(_cp()) and elesys_accel_boost_off(_cp()), "the default: a longer relaxed gap, no boost"
     assert get_t_follow(P.relaxed, True) > get_t_follow(P.standard, True) > get_t_follow(P.aggressive, True)
+    from openpilot.sunnypilot.selfdrive.controls.lib.speed_hold import HOLD_ACCEL
+    assert HOLD_ACCEL[P.relaxed] < HOLD_ACCEL[P.standard] < HOLD_ACCEL[P.aggressive]
 
   def test_onroad_follows_selfdrived(self):
     assert self.r["onroad_one_bar"]["shown"] == "close follow"
