@@ -467,6 +467,28 @@ class TestDeleterThread(DeleterCase):
     assert [e.kwargs["segment"] for e in events] == [self.seg_format.format(0), self.seg_format.format(1)]
     assert events[0].kwargs["mb"] > 0 and events[0].kwargs["free_pct"] == 9.2
 
+  def test_a_bookmark_made_after_a_pass_is_kept_once_parked(self):
+    """FORK(UPSTREAM-FIX): sunnypilot pull request 2225, under this fork's policy. A pass below the floor while driving
+    reads the segment being recorded; the driver bookmarks it after that; the parked clean-up must leave it and the two
+    before it."""
+    self.set_onroad(True)
+    self.free_pct, self.free_step = 9.6, 0.5  # one segment brings it back over 10 %, all six not to 20 %
+    segs = [self.segment(self.seg_format.format(i)) for i in range(6)]
+    for seg in segs:
+      (seg / "rlog.zst").touch()
+    lock = segs[-1] / "rlog.lock"
+    lock.touch()
+
+    def hook(n: int, t: float) -> None:
+      if n == 1:
+        os.setxattr(str(segs[-1]), deleter.PRESERVE_ATTR_NAME, deleter.PRESERVE_ATTR_VALUE)  # loggerd's, not this process's
+      if len(self.remaining()) == 5 and lock.exists():
+        lock.unlink()
+        self.set_onroad(False)
+
+    self.run_thread(12, hook)
+    assert [s.exists() for s in segs] == [False] * 3 + [True] * 3
+
   def test_an_emergency_is_not_paced(self):
     self.params.put_bool("IsOffroad", False, block=True)
     self.free_pct, self.free_step = 7.4, 2.

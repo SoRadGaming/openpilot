@@ -50,6 +50,10 @@ driving.
 (bookmarked) segments and the two before each, and the `boot` / `crash` folders last - with `shutil.rmtree`, checks
 again 0.1 s later, and otherwise sleeps 30 s. It never asks whether the car is driving.
 
+It also remembered "no bookmark" for a segment it looked at while that segment was still recorded, and did not see a
+bookmark set after that until the comma restarted. Since 2027-01-01 it remembers the answer only once the segment is closed
+(sunnypilot pull request 2225, `_segment_closed()`; `test_a_bookmark_made_after_a_pass_is_kept_once_parked`).
+
 This device has sat at that floor since 19 July. A one-minute segment is 118-121 MB, so at the floor it deletes
 about one a minute of driving: **1,453 deletes while driving over the 115 local drives since 19 July** (43 an hour;
 16 on 15d's 15.7 minutes). /data is mounted `discard` (every storage report), so each delete's freed blocks go to the

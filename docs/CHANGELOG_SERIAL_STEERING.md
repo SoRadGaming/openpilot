@@ -15,7 +15,43 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
-## 2027-01-01 — + works in a question the dash is quiet about (branch `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — five small fixes from open pull requests (branch `small-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+None of the five faults has been found in this car's logs. The code had them all, and each fix has a test that fails without it.
+
+### What changes
+
+* **A saved driving personality this version does not know no longer leaves you without a screen.** All settings pages are built as
+  the screen starts, so one bad number was enough. The page now shows the nearest one, which is the one the car drives with, and
+  the saved number stays as it is. (sunnypilot pull request 2180, by nitrobass24. It shows the default there.)
+* **The chimes for a green light and for the car in front driving off come only in D, S and L.** Not in P, R or N. If you
+  stop, put it in P and the road is open when you go back to D, the chime comes then. (sunnypilot pull request 2135, by TechArts.
+  Its own rule would leave out L on a Honda.)
+* **A bookmark made while the comma is short of room is kept.** The clean-up looked at the minute being recorded, saw no
+  bookmark and never looked again, so one you set just after that could be deleted later, with the two minutes before it.
+  (sunnypilot pull request 2225, by JaredReabow.)
+* **The uploader no longer stops for a file that has just been deleted.** It happened only with an empty or a too large file. A
+  stopped uploader is not started again, and openpilot then says "Process Not Running" and will not engage until the comma
+  restarts. (sunnypilot pull request 2238, by JaredReabow.)
+* **"locationd Temporary Error" is gone 10 s after a longer fault.** The count of bad pictures or sensor values had no upper end: by
+  its own formula a camera fault of 5 s took over 7 minutes to clear, and one of a minute over 15. A fault that lasts still shows
+  for as long as it lasts, and as early as before. (commaai/openpilot#39732, by FrogAi.) `camfix-1231` had changed the other
+  count, the one for messages marked as bad.
+
+### Checked
+
+* All the settings that the comma 4's pages read, each saved with values that make no sense, about 450 in all: only the
+  driving personality took the screen down, and now it does not. Three saved items are not numbers and still would if the file
+  itself were damaged: the car's saved data, the entry for the driving model in use, and the car chosen by hand (that one only
+  when the settings menu is opened).
+* This car's lever through its own decoding: P, R and N give no chime, D and S do. Its gearbox message has no known code for L.
+* 82 drives, 1,418 minutes: 40 chimes, 30 in D and 10 in S, none in P, R or N. So you should notice no change.
+* The bookmark also through the fork's own clean-up rules (`deleter_policy.py`), driving and then parked.
+
+`test_settings_unknown_values.py` (2), `test_e2e_alerts_helper.py` (3), `test_upload_marker.py` (1), and one or two more in
+`test_uploader.py`, `test_deleter.py`, `test_deleter_policy.py`, `test_msg_validity.py` and `test_locationd_scenarios.py`.
+
+## 2027-01-01 — + works in a question the dash is quiet about (branch `limit-0101`; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 You switched cruise on with + in a 50 and pressed + again, twice, for more. Nothing happened: the box said 'press - 50', and in
 a 'press -' question + does nothing for 6 s.
@@ -35,7 +71,7 @@ them the - that came next is a step too (106 to 105), where it took the 100 befo
 `cruise_ext.py` (`_plus_steps`), `speed_limit_assist.py` (`QUIET_PLUS_STEPS`, `_plus_in_quiet_question`).
 `test_speed_limit_question.py`: `TestPlusInAQuietQuestion` (11 tests).
 
-## 2027-01-01 — no question for a number the map has already left (branch `limit-0101`, on top of `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — no question for a number the map has already left (branch `limit-0101`, on top of `camfix-1231`; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 A new limit counts once the map has given it for a second. In that second the question for the old number stayed on the screen
 and on the dash, and a press took it: 40 on a road that was a 50 already, and then the next question to undo it.
@@ -58,7 +94,7 @@ it changes one moment: a question closes 0.95 s earlier, because the map went ba
 `test_speed_limit_question.py`: `TestTheStaleQuestion` (10), and one each in `test_hud_bar.py` and
 `test_speed_limit_pre_active_alert.py`.
 
-## 2027-01-01 — a speed limit that begins as your set speed changes is asked for (branch `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — a speed limit that begins as your set speed changes is asked for (branch `camfix-1231`; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 On a motorway entry a 100 was never offered. You had just taken the 50 with -, and the 100 began in the same twentieth of a
 second in which openpilot saw your set speed change.
@@ -72,7 +108,7 @@ second in which openpilot saw your set speed change.
 `speed_limit_assist.py` (`_set_speed_moving`); `test_speed_limit_question.py`: `TestAPressAsTheNextLimitBegins` (9 tests).
 The states beside it (the question itself, the second after it, no question, cruise just on) had no such gap.
 
-## 2027-01-01 — no red alarm for one lost camera picture (branch `camfix-1231`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — no red alarm for one lost camera picture (branch `camfix-1231`; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 "TAKE CONTROL IMMEDIATELY / locationd Temporary Error" came five times in two night drives, 2 s each time. openpilot kept
 steering through all five, and nothing was wrong with the car or with where openpilot thought it was.
@@ -132,8 +168,9 @@ tiny bit of slowing (about -0.025 m/s²) whether the car is 1 or 9 km/h too slow
 
 ### What you will notice
 
-* **On the motorway the car goes back to the set speed and stays there.** In replays of your drives the average shortfall on
-  an open motorway goes from 4.5 to 1.5 km/h. The worst stretch, 98 s set to 110, ends at 109 instead of 100.
+* **On the motorway the car goes back to the set speed.** In replays of your drives the average shortfall on an open motorway
+  goes from 4.5 to 1.5 km/h. The worst stretch, 98 s set to 110, ends at 109 instead of 100. With a car far ahead (about
+  100 m) it can still sag to 104 to 106 for a while.
 * **At 60 it is about a third better, not solved.** On 25 open stretches set to 50 to 90 the average shortfall goes from 4.8 to 3.2
   km/h, and 14 of them still end more than 4 km/h under, against 17 today. The rest stays on purpose, see below.
 * **It is gentle.** It waits 2 s and comes in over about a second. How much depends on your personality: up to 0.30 m/s² on
@@ -155,7 +192,9 @@ tiny bit of slowing (about -0.025 m/s²) whether the car is 1 or 9 km/h too slow
 * **At 60 the car will still ease off sometimes for no reason you can see.** The driving model does that where no stop follows, and
   the start of a real red-light stop looks just the same. So the rule keeps out of both.
 * **It does not pull the car up from far under the set speed.** From 10 km/h under it fades out, from 15 it does nothing: then the car
-  is usually slow for a reason. (As first built this was 15 to 25, and the car reached some turn-offs up to 15 km/h faster.)
+  is usually slow for a reason. (As first built this was 15 to 25, and the car reached some bends and turn-offs up to 15 km/h faster.)
+* **After a big step up in the set speed it does nothing until the car is within 15 km/h of the new speed.** After a step from 60
+  to 80 it helps only from about 65 on; a short press on the gas gets it there.
 * Below 50 km/h, with a car less than about 1.8 s ahead, in bends and with a turn signal on nothing changes either.
 
 ### Checked
