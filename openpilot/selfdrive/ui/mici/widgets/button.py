@@ -443,7 +443,11 @@ class BigMultiParamToggle(BigMultiToggle):
     self._load_value()
 
   def _load_value(self):
-    self.set_value(self._options[self._params.get(self._param) or 0])
+    # FORK(UPSTREAM-FIX): sunnypilot pull request 2180. A saved number this version has no option for (another version's)
+    # raised here, and the settings pages are built as the screen starts: no screen at all. It shows the nearest option,
+    # the one selfdrived takes it as (get_sanitize_int_param). Nothing is written.
+    value = self._params.get(self._param, return_default=True) or 0
+    self.set_value(self._options[max(0, min(len(self._options) - 1, value))])
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     super()._handle_mouse_release(mouse_pos)
