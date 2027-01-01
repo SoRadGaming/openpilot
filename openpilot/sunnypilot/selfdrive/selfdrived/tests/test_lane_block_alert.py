@@ -4,18 +4,21 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): selfdrived's side of the comma 4 lane-block tile (lane_block_alert.py). With HudLaneBlock on, on a comma 4,
+FORK(HUD): selfdrived's side of the comma 4 lane-block sign (lane_block_alert.py). With HudLaneBlock on, on a comma 4,
 a refused lane change draws no alert and is silent when it appears; a nudge the block refused chimes once. Off, or on
 any other device: upstream's alerts, sounds and events.
 """
+import copy
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from openpilot.cereal import log, custom
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.sunnypilot.selfdrive.selfdrived import events as events_sp_module
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP, EVENTS_SP, ET, Priority, AlertSize, AudibleAlert
 from openpilot.sunnypilot.selfdrive.selfdrived.lane_block_alert import LaneBlockAlert, PARAM
 
@@ -49,10 +52,24 @@ def frame_state(edge=False, blindspot=False, refused=False, state=LCS.preLaneCha
                                                 rightLaneChangeEdgeBlock=False))
 
 
-def drive(lba: LaneBlockAlert, frames, other=None, types=(ET.WARNING,)):
+def limit_alert(event):
+  """One of the speed limit's own alerts, as a comma 4 raises it: the map says 50, the set speed is 60."""
+  a = EVENTS_SP[event][ET.WARNING]
+  if callable(a):
+    plan = SimpleNamespace(speedLimit=SimpleNamespace(resolver=SimpleNamespace(speedLimitFinalLast=50 / 3.6)))
+    with patch.object(events_sp_module, "IS_MICI", True):
+      a = a(SimpleNamespace(openpilotLongitudinalControl=True, pcmCruise=False), SimpleNamespace(vCruiseCluster=60.0),
+            {"longitudinalPlanSP": plan}, True, 0, None)
+  a = copy.copy(a)
+  a.alert_type, a.event_type = f"{event}/{ET.WARNING}", ET.WARNING
+  return a
+
+
+def drive(lba: LaneBlockAlert, frames, other=None, types=(ET.WARNING,), raised=()):
   """selfdrived's per-frame path for a left lane change: 'Handle lane change' (blind spot, then road edge, else
   preLaneChange), the helper's events, create_alerts, the helper's filter, the AlertManager. other: an extra event raised
-  every frame, or a list of one event (or None) per frame. Returns [(alert_type, audible_alert)] per frame."""
+  every frame, or a list of one event (or None) per frame; raised: alerts up on every frame. Returns
+  [(alert_type, audible_alert, alert_size)] per frame."""
   am, ev, ev_sp = AlertManager(), Events(), EventsSP()
   out = []
   for frame, f in enumerate(frames):
@@ -72,7 +89,7 @@ def drive(lba: LaneBlockAlert, frames, other=None, types=(ET.WARNING,)):
       ev_sp.add(e)
     alerts, alerts_sp = ev.create_alerts(list(types)), ev_sp.create_alerts(list(types))
     alerts, alerts_sp = lba.drop_block_alerts(alerts, alerts_sp)
-    am.add_many(frame, alerts + alerts_sp)
+    am.add_many(frame, alerts + alerts_sp + list(raised))
     am.process_alerts(frame, set())
     out.append((am.current_alert.alert_type, am.current_alert.audible_alert, am.current_alert.alert_size))
   return out
@@ -89,12 +106,12 @@ def seconds(s: float, **kw):
   return [frame_state(**kw)] * int(s * FPS)
 
 
-class TestTileOn(OpenpilotTestCase):
+class TestSignOn(OpenpilotTestCase):
   def test_a_road_edge_block_draws_no_alert_and_is_silent(self):
     out = drive(helper(), seconds(0.5) + seconds(3.0, edge=True))
     assert not any(t.startswith("laneChangeRoadEdge") for t, _, _ in out), "no orange road-edge alert"
     assert chimes(out) == 0, "no chime when the block appears"
-    assert out[-1][0] == "", "nothing on screen: the tile shows the block"
+    assert out[-1][0] == "", "nothing on screen: the sign shows the block"
 
   def test_a_car_in_the_blind_spot_too(self):
     out = drive(helper(), seconds(3.0, blindspot=True))
@@ -119,11 +136,23 @@ class TestTileOn(OpenpilotTestCase):
     assert chimes(out) == 0
 
   def test_it_never_takes_the_place_of_an_alert_on_screen(self):
-    """Priority.LOWER: with another alert up the nudge has no answer - no chime here, and the tile is not drawn either
-    (test_hud_lane_block.py): that alert has the screen and the sound."""
+    """Priority.LOWER: with another alert up there is no chime; where that alert draws something, as here, the sign is not
+    drawn either (test_hud_lane_block.py): it has the screen and the sound, and the nudge has no answer."""
     frames = seconds(0.5, edge=True) + seconds(0.5, edge=True, refused=True)
     out = drive(helper(), frames, other=EN.steerSaturated)
     assert all(t == "steerSaturated/warning" for t, _, _ in out)
+
+  def test_no_chime_while_a_speed_limit_is_asked_about_or_was_just_set(self):
+    """Those draw nothing over the road on a comma 4, so the sign stays and flashes (test_hud_lane_block.py), but they are alerts
+    at LOW, with a sound of their own: the chime ranks below them."""
+    frames = seconds(0.5, edge=True) + seconds(0.5, edge=True, refused=True) + seconds(0.5, edge=True)
+    assert limit_alert(EN_SP.speedLimitPreActive).alert_text_1 == "Press - to confirm speed limit"
+    for event in (EN_SP.speedLimitPreActive, EN_SP.speedLimitChanged, EN_SP.speedLimitActive, EN_SP.speedLimitPending):
+      a = limit_alert(event)
+      out = drive(helper(), frames, raised=(a,))
+      assert a.priority == Priority.LOW and a.alert_size == AlertSize.small and a.audible_alert != AudibleAlert.none, event
+      assert chimes(out) == 0 and {t for t, _, _ in out} == {a.alert_type}, event
+    assert chimes(drive(helper(), frames)) == 1, "the same push without them"
 
   def test_steer_override_does_not_cut_the_chime_short(self):
     """steerOverride (LOWEST) restarts on every new steeringPressed; a hand that lets go for 30 ms right after the nudge
@@ -140,7 +169,7 @@ class TestTileOn(OpenpilotTestCase):
     assert out[-1][0] == "preLaneChangeLeft/warning"
 
 
-class TestTileOffOrNotAComma4(OpenpilotTestCase):
+class TestSignOffOrNotAComma4(OpenpilotTestCase):
   def test_off_is_upstream(self):
     out = drive(helper(on=False), seconds(1.0, edge=True) + seconds(0.5, edge=True, refused=True))
     road_edge = [(t, s) for t, s, _ in out if t.startswith("laneChangeRoadEdge")]

@@ -4,9 +4,9 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): DesireHelper.nudge_refused, the comma 4 lane-block tile's chime (openpilot/selfdrive/controls/lib/
+FORK(HUD): DesireHelper.nudge_refused, the comma 4 lane-block sign's chime (openpilot/selfdrive/controls/lib/
 desire_helper.py). A nudge toward the blinker that would have started the change but for a block - a road edge or a
-car in the blind spot - is refused; selfdrived chimes and the tile flashes on the rising edge of the flag, so it must
+car in the blind spot - is refused; selfdrived chimes and the sign flashes on the rising edge of the flag, so it must
 rise at most once per nudge, stay up while that nudge lasts, re-arm only after the wheel has been let go, rise at most
 once in NUDGE_REFUSED_GAP_FRAMES (2 s), and never rise for a change that is allowed, without a block, or from a stale
 gateway torque.

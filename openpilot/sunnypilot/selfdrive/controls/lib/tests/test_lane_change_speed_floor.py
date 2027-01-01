@@ -134,7 +134,7 @@ class TestLaneChangeSpeedFloor(OpenpilotTestCase):
     """A waiting change is kept down to 51 km/h but started only at 52: a nudge in between waits for the floor."""
     d = Drive().step(53).step(51.5, nudge=FIRM, n=10)
     assert set(d.states) == {PRE} and set(d.desires) == {log.Desire.none}
-    # and it is not a refused nudge: no chime and no lane-block tile, which are for a blind spot or a road edge only
+    # and it is not a refused nudge: no chime and no lane-block sign, which are for a blind spot or a road edge only
     # (review of push13: the prompt stays up and the nudge just waits for the floor - the owner's call, CAR doc 10.2)
     assert not any(d.refused)
     d.step(FLOOR_KPH, nudge=FIRM)   # the push still held as the car comes back to the floor

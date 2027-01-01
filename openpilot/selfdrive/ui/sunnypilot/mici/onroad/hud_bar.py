@@ -129,7 +129,7 @@ class HudBar:
     self._now_delay = NowDelay()
     self._curve = CurveState()
     self._alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)   # into an empty panel, as the MAX number
-    self._navigation = False
+    self.navigation = False
     self._flash = (0.0, 0.0)   # the speed that flashes (m/s, 0 none) and since when
     self.item: BarItem | None = None
     self.digits = 1.0          # the number's strength: under 1 in a flash's dark part
@@ -137,7 +137,7 @@ class HudBar:
 
   def update(self, navigation: bool) -> None:
     sm, s, now, started, metric = ui_state.sm, hud_settings.get(), rl.get_time(), started_frame(), ui_state.is_metric
-    self._navigation = navigation
+    self.navigation = navigation
     approach = self._approach.update(sm, s, started_frame=started, now=now, is_metric=metric,
                                      speed_limit_mode_on=ui_state.speed_limit_mode != 0)
     approach = self._now_delay.update(approach, now, metric)
@@ -153,20 +153,20 @@ class HudBar:
 
   def takes_max(self) -> bool:
     """A question in navigation's column, where the stock MAX number would be: 'still 80' says what that would."""
-    return self._navigation and self.asks()
+    return self.navigation and self.asks()
 
   def render(self, panel: rl.Rectangle, top_icons: bool) -> None:
     """panel: the road view's left_rect; top_icons: HudRenderer.drawing_top_icons()."""
     self.rect = None
-    if self.item is None or (self._navigation and top_icons):
+    if self.item is None or (self.navigation and top_icons):
       self._alpha.x = 0.0
       return
     area = hud_panel.middle(panel)
-    if self._navigation or hud_panel.free_area(panel) is None:
+    if self.navigation or hud_panel.free_area(panel) is None:
       hd._rr(area.x, area.y, area.width, area.height, PATCH_R, rl.BLACK)
     draw_item(self.item, area.x, panel.y, self._alpha.update(1.0), self.digits)
     self.rect = (area.x, area.y, area.x + area.width, area.y + area.height)
-    if self._navigation:
+    if self.navigation:
       hd.occupied.add(*self.rect)
 
 

@@ -262,7 +262,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // FORK(HUD): HudDistanceBars (2026-12-27) - upstream's car and distance bars in the comma 4's black side panel (mici
     // long_indicator.py). Defaults OFF, which hides them: the owner's dash shows them
     {"HudDistanceBars", {PERSISTENT | BACKUP, BOOL, "0"}},
-    // FORK(HUD): HudLaneBlock (2026-10-12) - a refused lane change as a tile on the blinker side; also read by selfdrived
+    // FORK(HUD): HudLaneBlock (2026-10-12) - a refused lane change as a small sign on the blinker side; also read by selfdrived
     {"HudLaneBlock", {PERSISTENT | BACKUP, BOOL, "1"}},
     // FORK(HUD): HudRadarDots (push13, 2026-10-24) - every radar track as a dot on the comma 4's road view, a diagnostic;
     // defaults OFF (radar_dots.py)

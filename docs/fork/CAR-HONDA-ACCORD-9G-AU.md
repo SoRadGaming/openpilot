@@ -1892,7 +1892,7 @@ is back over the floor and the board has the wheel - after an intersection turn 
   is already making, and whether the model finishes it or takes it as a second lane change cannot be told offline.
   Re-arming only a hold first armed at or above 52 would give the 3 back without the merges.
 - Between 51 and 52 km/h a waiting change keeps its prompt, but a nudge there is not a refused nudge (no chime, no
-  lane-block tile: those are for a blind spot or a road edge). It starts the change only if it is still held when the
+  lane-block sign: those are for a blind spot or a road edge). It starts the change only if it is still held when the
   car reaches 52 (d3 977.25, below); a nudge let go in the band is gone. Starting down to 51 a change armed at 52 or
   above that has not been under 51 since is the other choice, also left for the owner. The start test is the floor and
   not the drop speed so that no change starts where the board may not be steering.
@@ -2303,7 +2303,7 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   (`now_confirm.ComingLimit`, push9 review: a second copy disagreed on 10f/112/129/12a, once opening 'now' with no card on
   screen), and over 22 routes the planner's windows sit on the HUD's to the frame. The key is the way of limit + offset,
   the number the card shows; with `HudApproachingLimit` off nothing arms; a press while the card is hidden by an
-  alert or the lane-block tile still counts (the cluster flash is the feedback then). Replays:
+  alert or the lane-block sign still counts (the cluster flash is the feedback then). Replays:
   `CHANGELOG_SERIAL_STEERING.md`, push9 and sla-flash. (Since 2026-12-27 there is no card: what it said is in the black side
   panel, README, 'The black side panel'.)
 - **One press, one number (limit-1227, 2026-12-27, not car-gated: non-PCM cruise, area SL; branch, not driven).** The

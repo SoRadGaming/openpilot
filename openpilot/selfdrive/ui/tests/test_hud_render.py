@@ -19,7 +19,7 @@ curve - has its own file on this harness, test_hud_bar.py.
     timer, and the coming limit, its question and the curve in the side panel instead);
   * the confidence ball is upstream's, pixel for pixel: nothing moves it;
   * NOTHING OVERLAPS: on every frame drawn here - the fades and hand-overs too - the places the HUD's parts give for
-    themselves (hud_draw.occupied: ball, mark, banners, MAX and popup, tile, camera; and the panel's middle) are apart, and
+    themselves (hud_draw.occupied: ball, mark, banners, MAX and popup, sign, camera; and the panel's middle) are apart, and
     in the single states what differs from the screen without them lies within those places and their shadows;
   * with only an alert's own setting off, that alert is drawn exactly as stock - the full-screen confirm included;
   * FORK(CLOSE-FOLLOW) release13: close follow's mark at the ball's strip's foot only while customReserved15 says live and
@@ -291,6 +291,7 @@ def make_stock(view):
   hud_alerts.small_prompt = lambda *a: False                     # the wheel as upstream colors it
   view._hud_renderer.bar.render, view._hud_renderer.bar.takes_max = (lambda *a, **k: None), (lambda: False)
   view._close_follow_mark.render = view._close_follow_mark.hide = lambda *a, **k: None
+  view._model_renderer.road_edge_lines.color = lambda renderer, i, stock: stock
   return saved
 
 
