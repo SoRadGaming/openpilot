@@ -15,7 +15,7 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
-## 2027-01-01 — a small 'no lane change there' sign, and no white road edge lines (branch `edge-0101`, on `next-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — a small 'no lane change there' sign, and no white road edge lines (branches `edge-0101` and `sign-0102`; not driven when this was written; opendbc, panda and the boards unchanged)
 
 You picked the small sign from the sheet of pictures, and then asked for the left one to come out on the right of the steering
 wheel. Both are built. The orange EDGE box top left and top right is gone.
@@ -31,7 +31,8 @@ wheel. Both are built. The orange EDGE box top left and top right is gone.
 * **The steering wheel stays, always.** The sign never covers it and never changes it. When a warning or any other alert comes, the
   sign is gone on that very picture, also in the middle of a flash.
 * **No white road edge lines any more.** They were up all the time and said nothing. One is there only while the sign says
-  'edge', on that side.
+  'edge', on that side. The other case is your foot on the gas: openpilot draws its lines white then, so the green edge line
+  below is white for that time, as it always was.
 * **The green edge line stays.** It is there where the camera does not see the lane line next to it. It now fades in and out
   slowly, where it used to jump.
 * **The sign does not flicker.** It is up for at least a second, also when the blinker was on for only a moment. When the lane

@@ -325,7 +325,7 @@ class TestRoadEdgeLines(OpenpilotTestCase):
 
   def test_a_number_the_model_could_not_give(self):
     """NaN for the lane line: as a line the model sees, which is what upstream's 'line < 0.25' makes of it. For the edge: an edge
-    it does not see. It never raises, and the next good message draws as ever: nothing of it stays in the filter."""
+    it does not see. color() never raises, and the next good message draws as ever: nothing of it stays in the filter."""
     nan, inf = float("nan"), float("inf")
     normal = self.colors([(0.1, 0.2, 2.0)])[-1]
     assert normal[3] > 170

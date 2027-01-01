@@ -128,10 +128,11 @@ sections:
     description: When a lane change is refused - a road edge or a car in the blind spot on the blinker's side - a small
       sign instead of the orange alert over the road - an arrow that runs into a white wall with the word edge, or into
       a white car with the word car. To the left it stands beside the steering wheel, to the right in the bottom right
-      corner. Silent; if you steer toward the blinker anyway, the wall flashes orange twice and chimes once. It goes at
-      once when a warning or any other alert comes. It also takes the white road edge lines off the road - one is there
-      only while the sign says edge. The green ones, where a lane line is hard to see, stay. The refusal itself is
-      unchanged.
+      corner. Silent; if you steer toward the blinker anyway, the wall flashes orange twice and chimes once - without the
+      chime while a speed limit question is up or just after the set speed changed. It goes at once when a warning or any
+      other alert comes. It also takes the white road edge lines off the road - one is there only while the sign says
+      edge. The green ones, where a lane line is hard to see, stay, and are white while you press the gas. The refusal
+      itself is unchanged.
   - key: HudCurve
     widget: toggle
     title: Curve Speed
