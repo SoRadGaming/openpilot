@@ -17,18 +17,19 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ## 2027-01-01 — a small 'no lane change there' sign, and no white road edge lines (branch `edge-0101`, on `next-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
-You picked the black bar and the corner from the sheet of pictures. Both are built. The orange EDGE box top left and top right is gone.
+You picked the small sign from the sheet of pictures, and then asked for the left one to come out on the right of the steering
+wheel. Both are built. The orange EDGE box top left and top right is gone.
 
-* **You signal left and openpilot will not change lanes:** the sign is at the bottom of the black bar, where the steering wheel
-  is. A grey arrow runs into a white wall, with the small word 'edge'. With a car in the blind spot it is a small white car and
-  the word 'car'.
-* **You signal right:** the same sign on a small black corner, bottom right. The steering wheel stays where it is.
+* **You signal left and openpilot will not change lanes:** a small black tab comes out of the black bar, directly right of the
+  steering wheel. On it a grey arrow runs into a white wall, with the small word 'edge'. With a car in the blind spot it is a
+  small white car and the word 'car'.
+* **You signal right:** the same sign, mirrored, on the same black tab in the bottom right corner.
 * **You push the wheel anyway:** the wall flashes orange twice, with the one chime you know. It is never orange otherwise. The
   road edge on that side flashes with it.
 * **Sometimes it flashes without the chime:** while openpilot asks you about a speed limit, and for up to 5 seconds after it says
   that the set speed has changed. Those messages have their own sound, and it goes before this chime. The sign stays up then.
-* **The steering wheel always comes first.** When something needs the wheel, the sign is gone and the wheel is back in orange on
-  that very picture, also in the middle of a flash. After any other alert the plain wheel is back just as quickly.
+* **The steering wheel stays, always.** The sign never covers it and never changes it. When a warning or any other alert comes, the
+  sign is gone on that very picture, also in the middle of a flash.
 * **No white road edge lines any more.** They were up all the time and said nothing. One is there only while the sign says
   'edge', on that side.
 * **The green edge line stays.** It is there where the camera does not see the lane line next to it. It now fades in and out
@@ -36,8 +37,8 @@ You picked the black bar and the corner from the sheet of pictures. Both are bui
 * **The sign does not flicker.** It is up for at least a second, also when the blinker was on for only a moment. When the lane
   change is allowed, it waits 0.2 seconds and then fades away in 0.2 seconds. When a lane change begins, it fades away in 0.2
   seconds, without the wait.
-* **Beside the map** there is no black bar. The left sign stands on its own black patch there, and a new speed limit sits right
-  on top of it as one black box.
+* **Beside the map** there is no black bar, and the wheel lies on the road picture. The left sign stands on its own black tab
+  there, right of the wheel. It is where the middle of the steering arc is, so the arc is away while that sign is up.
 * **On the right the sign hides the confidence ball when the ball is low.** Low means openpilot is not sure: the ball is orange
   there, or red, and red is when it is least sure. So you do not see that while the sign is up. The ball comes back after the
   sign, or before that if it climbs well clear of it. A high ball stays where it is. The close follow mark is away while the
@@ -48,9 +49,14 @@ the big orange alerts of the original back. When openpilot refuses a lane change
 
 ### Checked
 
-* Every alert openpilot has that turns the wheel orange, 59 of them, set off in the middle of the first flash: the orange wheel is
-  there on that picture, exactly as it looks after a while. Five kinds of alert also in each of the sign's eight states, on
-  both sides, with the map open, and with openpilot steering, overridden and off.
+* Every alert openpilot has, 189 of them, set off in the middle of the first flash: the sign is gone on that picture, but for the
+  few alerts that draw nothing. One picture later the whole screen is, pixel for pixel, as if it had never been there. Five kinds
+  of alert also in each of the sign's eight states, on both sides and with the map open.
+* The steering wheel on every picture, from before the sign to after it: pixel for pixel the wheel without the sign, with
+  openpilot steering, overridden and off, in green, white and orange.
+* No road shows between the black bar and the tab, by day or by night. Apart from the white road edge line nothing else changes
+  with the left sign: the speed limit question, the curve, the distance bars, the set speed, the confidence ball and the steering
+  arc are as they are without it, but for the arc beside the map.
 * 54 refused lane changes in your logs: the shortest was 0.05 s, the longest 7.4 s, one in five under 0.75 s. That is where the
   one second comes from. 0.2 s and 7 s are both tested as one sign that comes once and goes once.
 * The green line on four drives (19 minutes of steering, older driving models): it used to come up 7 times a minute, mostly for less
@@ -61,7 +67,7 @@ the big orange alerts of the original back. When openpilot refuses a lane change
   an error. Now it draws on, without a green edge line there, and the next good number is drawn as always.
 
 `hud_lane_block.py` (`LaneBlockSign`), `hud_road_edge.py` (new), `hud_renderer.py`, `confidence_ball.py`, and small places in the two
-files of upstream's, `augmented_road_view.py` and `model_renderer.py`. Tests: `test_hud_lane_block.py` (40, new for the sign),
+files of upstream's, `augmented_road_view.py` and `model_renderer.py`. Tests: `test_hud_lane_block.py` (42, new for the sign),
 `test_lane_block_alert.py` (16).
 
 ## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)

@@ -1221,8 +1221,8 @@ class TestUpstreamHunks(OpenpilotTestCase):
     marked(MICI_SETTINGS, ("import cloudlog", "def gateway_icon():", "icons_mici/gateway.png", "gateway_icon())"), window=5)
     marked(REPO / ".gitattributes", ("icons_mici/gateway.png -filter",))
     marked(HUD_RENDERER_SP, ("import hud_alerts, hud_draw", "hud_bar import HudBar", "self.bar = HudBar()",
-                             "import LaneBlockSign", "self.lane_sign = LaneBlockSign()", "self.lane_sign.update(",
-                             "self.lane_sign.draw_tab(", "def _popup_due", "def _occupy_max",
+                             "import LEFT, LaneBlockSign", "self.lane_sign = LaneBlockSign()", "self.lane_sign.update(",
+                             "self._torque_bar.set_hidden(True)", "self.lane_sign.draw_tab(", "def _popup_due", "def _occupy_max",
                              "def set_can_draw_top_icons", "def _frame_alert",
                              "def _draw_set_speed", "def set_wheel_critical_icon", "def _draw_steering_wheel"))
     marked(HUD_RENDERER_SP, ("def _draw_camera", "def _camera_place"), marker="FORK(NSW-CAMERAS)")
@@ -1348,7 +1348,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert "FORK" not in HUD_RENDERER.read_text(encoding="utf-8"), "upstream's HUD renderer is untouched"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
     render = src[src.index("  def _render(self"):src.index("  def _update_one_bar(self)")]
-    assert render.index("super()._render(rect)") < render.index("self._draw_camera(rect)") < render.index("self.lane_sign.draw_tab(rect)")
+    assert render.index("super()._render(rect)") < render.index("self._draw_camera(rect)") < render.index("self.lane_sign.draw_tab(rect, ")
     # nothing of ours adds to upstream's top icons (drawing_top_icons); under navigation the panel's item takes the MAX
     # number's place through set_can_draw_top_icons
     assert "def drawing_top_icons" not in src and "can_draw_top_icons and not self.bar.takes_max()" in src

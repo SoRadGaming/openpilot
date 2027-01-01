@@ -46,7 +46,7 @@ class ConfidenceBallSP:
   def gives_way(self, sign) -> bool:
     """FORK(HUD): hidden for the 'no lane change there' sign's tab (hud_lane_block.LaneBlockSign) where the two would meet, low
     in the ball's strip: gone by the time the tab is black, before anything is on it."""
-    tab = sign.tab   # None: not up
+    tab = sign.right_tab   # None: not up
     self._made_way = tab is not None and self._hud_place()[3] > tab[1] - (BALL_CLEAR if self._made_way else BALL_NEAR)
     if self._made_way:
       self._alpha_filter.x = min(self._alpha_filter.x, max(0.0, 1 - 2 * sign.alpha))

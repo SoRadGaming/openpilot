@@ -14,7 +14,7 @@ told the driver nothing. With the setting on:
   * the green one stays. It comes up as the lane line next to it fades (probability 0.5 to 0.25; upstream switches at 0.25)
     and both its ways are soft, for the model's numbers jump: on those drives it comes up 2 times a minute instead of 7,
     and never in one step;
-  * while the sign on the left panel or in the right corner says 'edge' (hud_lane_block.py), the edge on that side is white,
+  * while the sign in the bottom corner says 'edge' (hud_lane_block.py), the edge on that side is white,
     and orange in step with the sign's two flashes. It fades with the sign. This goes by the sign of the frame before, as
     the road is drawn first.
 """

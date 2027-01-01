@@ -302,7 +302,7 @@ class AugmentedRoadView(CameraView):
     sign = self._hud_renderer.lane_sign  # ty: ignore[missing-attribute] (HudRendererSP)
     ball_hidden = self._confidence_ball.gives_way(sign) or show_navigation or (covered and not not_animating_out)
     # FORK(CLOSE-FOLLOW): its mark, at the foot of the ball's strip
-    if show_navigation or covered or sign.tab is not None:
+    if show_navigation or covered or sign.right_tab is not None:
       self._close_follow_mark.hide()
     else:
       self._close_follow_mark.render(self._content_rect)

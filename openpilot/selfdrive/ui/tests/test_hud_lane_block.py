@@ -12,13 +12,15 @@ every state it can be in; the road edges' colors over time.
 
 Then the real AugmentedRoadView in a headless raylib window (a child process on test_hud_road.py's harness, with a road
 under the HUD; skipped where no window opens; HUD_RENDER_OUT=<dir> keeps the PNGs):
-  * THE WHEEL IS BACK, ORANGE, ON THE WARNING'S OWN FRAME, pixel for pixel the wheel of a warning that has been up for a
-    while: for each of selfdrived's alerts that colors it, in the middle of a flash, and for some of them in every state of
-    the sign, on both sides, with the map open, whatever openpilot's status. Any other alert: the wheel, without the sign;
-  * left the sign is in the black panel and nowhere else, right in its tab, by day as by night, and nothing is orange but
-    the two flashes, in which the road edge on that side joins;
+  * THE WHEEL IS WHAT IT IS WITHOUT THE SIGN, pixel for pixel, on every frame: a second drive with the same messages and no
+    sign says so, whatever openpilot's status, with the map open too. And the sign is gone on the alert's own frame: for each
+    of selfdrived's alerts that draws something or colors the wheel, in the middle of a flash, and for some of them in every
+    state of the sign, on both sides;
+  * the sign is on its tab and nothing else of the picture changes, by day as by night. No road shows through the tab, nor
+    between it and the black panel on the left. Nothing is orange but the two flashes, in which the road edge on that side
+    joins;
   * a refusal of 0.2 s and one of 7 s: it comes once and goes once;
-  * beside the map it stands on its own black patch, and touches neither the face, the new limit's box nor the wheel;
+  * beside the map the left one stands by itself right of the wheel, touches nothing, and the steering arc is away;
   * the MAX number, the popup and the ball stay where they are; the ball makes way only low in its strip;
   * no white road edge in normal driving, the green one where the lane line is not seen; the setting off: upstream's.
 """
@@ -355,7 +357,7 @@ class TestRoadEdgeLines(OpenpilotTestCase):
 class TestHooks(OpenpilotTestCase):
   def test_the_wheel_knows_of_the_warning_before_the_sign_is_drawn(self):
     """The order the same-frame rule hangs on: the road view says what the wheel has to warn of, then the HUD decides about the
-    sign, then the wheel is drawn."""
+    sign, and draws it or not."""
     src = ROAD_VIEW.read_text(encoding="utf-8")
     onroad = src[src.index("    self._switch_stream_if_needed(ui_state.sm)\n"):src.index("  def _render_offroad_text")]
     order = ["self._hud_renderer.set_wheel_critical_icon(", "hud_alerts.before_alerts(", "self._hud_renderer.render(self._content_rect)",
@@ -385,8 +387,10 @@ rl.set_target_fps(0)   # the clock is the test's: no waiting for 60 frames a sec
 LCS, LCD = log.LaneChangeState, log.LaneChangeDirection
 DT = 1 / 60
 SIGN_OFF = {**ON, HS.PARAM_LANE_BLOCK: False}
-PANEL, WHEEL, TAB, TAB_MAP = (0, 174, 72, 240), (0, 174, 72, 240), (470, 148, 536, 240), (209, 148, 275, 240)
-PATCH = (10, 174, 82, 240)
+# the sign's tab, by side and with the map open or not; the wheel's place in the black panel and beside the map
+TAB = {("left", False): (72, 148, 138, 240), ("right", False): (470, 148, 536, 240),
+       ("left", True): (92, 148, 158, 240), ("right", True): (209, 148, 275, 240)}
+WHEEL, WHEEL_MAP = (0, 174, 72, 240), (10, 174, 82, 240)
 STEER_LEFT = ("preLaneChangeLeft/warning", "Steer Left", "Confirm Lane Change", "mid", "normal")
 STEER_RIGHT = ("preLaneChangeRight/warning", "Steer Right", "Confirm Lane Change", "mid", "normal")
 CHANGING = ("laneChange/warning", "Changing Lanes", "", "small", "normal")
@@ -413,7 +417,7 @@ def lane(lc=None, side="right", edge=False, car=False, refused=False, blinker=No
 
 class Drive:
   """One view, driven frame by frame: at the screen's 60 Hz, or 20 where nothing but time has to pass."""
-  def __init__(self, params=ON, nav=False, status="ENGAGED", stock_edges=False, no_sign=False):
+  def __init__(self, params=ON, nav=False, status="ENGAGED", stock_edges=False, no_sign=False, no_arc=False):
     ui_state.params.v = dict(params)
     HS.hud_settings.get(force=True)
     ui_state.status = UIStatus[status]
@@ -424,6 +428,8 @@ class Drive:
     ui_state.navigation_enabled = ui_state.nav_destination_set = nav
     if no_sign:
       self.hr.lane_sign.update = lambda *a, **k: None
+    if no_arc:
+      self.hr.set_torque_bar_hidden = lambda hidden: self.hr._torque_bar.set_hidden(True)
     self.view._confidence_ball._confidence_filter.x = 1.0   # as after a while, not rising through red from the bottom
     if stock_edges:
       self.view._model_renderer.road_edge_lines.color = lambda r, i, stock: stock
@@ -456,18 +462,6 @@ class Drive:
     ui_state.status = UIStatus.ENGAGED
 
 
-def off_by(a, b, where):
-  return int(np.abs(box(a, *where) - box(b, *where)).max())
-
-
-def wheel_off(a, ref, where=(0, 174, 72, 240)):
-  """How far the wheel in a is from the one in ref, over ref's orange pixels (beside the map the road shows through it)."""
-  p, q = box(a, *where), box(ref, *where)
-  m = (q[..., 0] >= 250) & (q[..., 2] < 0.6 * q[..., 0])
-  assert m.sum() > 600, int(m.sum())
-  return int(np.abs(p - q).max(axis=2)[m].max())
-
-
 def px(a, b, outside=()):
   d = np.abs(a - b).max(axis=2) > 0
   for x0, y0, x1, y1 in outside:
@@ -485,21 +479,63 @@ def orange(a, where=(0, 0, W, H)):
 out = {}
 BLOCK = {side: dict(lc="pre", side=side, edge=True) for side in ("left", "right")}
 
-# ---- 1. the wheel a warning that has been up for a while has: the reference, in the panel, and beside the map
-_settled = {}
+# ---- 1. beside the map the road shows through the wheel: the pixels that are the wheel's alone, whatever is under it
+d = Drive(no_sign=True).say(None, lc=None)
+d.go(1.0, fps=20)
+imgs = []
+for under in (rl.BLACK, rl.WHITE):
+  rl.begin_drawing()
+  rl.clear_background(under)
+  d.hr.render_steering_wheel(rl.Rectangle(0, 0, 92, H))
+  rl.end_drawing()
+  imgs.append(box(grab(), *WHEEL_MAP))
+d.done()
+SOLID = np.abs(imgs[0] - imgs[1]).max(axis=2) == 0
+out["solid"] = int(SOLID.sum())
 
 
-def settled(alert, status="ENGAGED", nav=False):
-  if (alert, status, nav) not in _settled:
-    d = Drive(nav=nav, status=status).say(dict(alert=alert), lc=None)
-    d.go(4.5, fps=20)
-    _settled[alert, status, nav] = d.see()
+def wheel(d):
+  """The wheel on the frame d has just drawn: all of its place in the black panel; beside the map what is the wheel's alone."""
+  a = d.see()
+  return box(a, *WHEEL_MAP)[SOLID] if d.hr.bar.navigation else box(a, *WHEEL).copy()   # (not a view: it would keep all of a)
+
+
+def off(a, b):
+  """The furthest any of two runs' pictures are from each other, frame by frame."""
+  assert len(a) == len(b) and all(p.shape == q.shape for p, q in zip(a, b, strict=True))
+  return max(int(np.abs(p - q).max()) for p, q in zip(a, b, strict=True))
+
+
+def orange_wheel(w):
+  return int(((w[..., 0] > 240) & (w[..., 1] > 60) & (w[..., 1] < 160) & (w[..., 2] < 90)).sum())
+
+
+def both(run_):
+  """run_(no_sign) with the sign and without it."""
+  return run_(False), run_(True)
+
+
+# ---- 1b. the wheel through a whole refusal: coming in, up, both flashes, a take-control prompt, and out again
+def whole(nav, status):
+  def run_(no_sign):
+    d = Drive(nav=nav, status=status, no_sign=no_sign)
+    wheels, up = [], []
+    look = lambda d: (wheels.append(wheel(d)), up.append(d.hr.lane_sign.side() is not None))
+    for sc, seconds, lane_ in ((None, 0.5, dict(lc=None)), (None, 0.5, BLOCK["left"]), (None, 0.5, dict(BLOCK["left"], refused=True)),
+                               (dict(alert=SATURATED), 1.0, dict(BLOCK["left"], refused=True)), (None, 0.8, BLOCK["left"]), (None, 1.0, dict(lc=None))):
+      d.say({**(sc or {}), "enabled": status != "DISENGAGED"}, **lane_)
+      if not nav:   # (SOLID is the wheel straight ahead)
+        sm["carState"].steeringAngleDeg = 20.0
+      d.go(seconds, look, fps=30)
     d.done()
-  return _settled[alert, status, nav]
+    return wheels, up
+  (a, up), (b, _) = both(run_)
+  return dict(off=off(a, b), frames=len(a), up=sum(up), orange=max(orange_wheel(w) for w in a), white=int((a[20].min(axis=-1) > 200).sum()),
+              green=int(((a[20][..., 1] > 200) & (a[20][..., 0] < 140)).sum()))
 
 
-orange_wheel = settled(SATURATED)
-out["reference"] = [orange(orange_wheel, WHEEL), orange(settled(None), WHEEL)]
+out["wheel"] = {f"{status}{' map' if nav else ''}": whole(nav, status) for nav in (False, True)
+                for status in ("ENGAGED", "LAT_ONLY", "OVERRIDE", "LONG_ONLY", "DISENGAGED")}
 
 # ---- 2. every alert selfdrived has, on a frame in the middle of the first flash, hands on the wheel
 from openpilot.selfdrive.selfdrived.events import EVENTS, Alert, ET
@@ -532,54 +568,70 @@ def warns(a):
 
 
 def hit(d, status, alert, name=None, say=None):
-  """One frame with the alert, from whatever the sign is at: how far the wheel is from the settled orange one, the sign's side."""
+  """One frame with the alert, from whatever the sign is at, and one more: what the sign was, its side now, the wheel on both
+  frames and the whole second one."""
   before = d.hr.lane_sign.side(), round(d.hr.lane_sign.alpha, 2), d.hr.lane_sign.lit
   ui_state.status = UIStatus[status]
   d.say(dict(alert=alert, enabled=status != "DISENGAGED"), **(say or {}))
   d.go()
-  a = d.see(name)
-  return before, a, d.hr.lane_sign.side()
+  wheels = [wheel(d)]
+  a, side = d.see(name), d.hr.lane_sign.side()
+  d.go()
+  return before, side, [*wheels, wheel(d)], a, d.see()
 
 
-d = Drive(status="OVERRIDE")
-every = {}
-for name, al in alerts.items():
-  d.say(None, **BLOCK["left"]).go(0.3, fps=20)
-  d.say(None, **BLOCK["left"], refused=True).go(0.05, fps=20)
-  before, a, side = hit(d, "OVERRIDE", al, say=dict(BLOCK["left"], refused=True))
-  every[name] = dict(before=before, side=side, warns=warns(al), wheel=wheel_off(a, orange_wheel), orange=orange(a, WHEEL),
-                     drawn=not hud_alerts.frees_top_icons(ar_mod.get_alert(sm)))
-  # the next one on a screen that has long forgotten this one
-  ui_state.status = UIStatus.OVERRIDE
-  d.view._alert_renderer._prev_alert, d.view._alert_renderer._alpha_filter.x, d.hr._wheel_critical_filter.x = None, 0.0, 0.0
-  d.say(None, lc=None).go(0.1, fps=20)
-d.done()
-out["every"] = every
+def every_alert(no_sign):
+  d = Drive(status="OVERRIDE", no_sign=no_sign)
+  rows = {}
+  for name, al in alerts.items():
+    d.say(None, **BLOCK["left"]).go(0.3, fps=20)
+    d.say(None, **BLOCK["left"], refused=True).go(0.05, fps=20)
+    lit = [wheel(d)]
+    before, side, wheels, a, then = hit(d, "OVERRIDE", al, say=dict(BLOCK["left"], refused=True))
+    rows[name] = dict(before=before, side=side, warns=warns(al), wheels=lit + wheels, sign=count(a, TAB["left", False], "white"),
+                      then=then.astype(np.uint8),   # (hundreds of them: small)
+                      drawn=not hud_alerts.frees_top_icons(ar_mod.get_alert(sm)))
+    # the next one on a screen that has long forgotten this one
+    ui_state.status = UIStatus.OVERRIDE
+    d.view._alert_renderer._prev_alert, d.view._alert_renderer._alpha_filter.x, d.hr._wheel_critical_filter.x = None, 0.0, 0.0
+    d.say(None, lc=None).go(0.1, fps=20)
+  d.done()
+  return rows
+
+
+# (the road edge's line goes by the sign of the frame before, and passes the tab's place: one frame later all of it is gone)
+with_, without = both(every_alert)
+out["every"] = {name: dict(before=r["before"], side=r["side"], warns=r["warns"], drawn=r["drawn"], wheel=off(r["wheels"], without[name]["wheels"]),
+                           sign=r["sign"], then=px(r["then"].astype(int), without[name]["then"]))
+                for name, r in with_.items()}
+del with_, without
 
 # ---- 3. some of them in every state of the sign, both sides, the map open too, every status
 STATES = {"coming in": [(0.08, {})], "black, no sign yet": [(0.05, {})], "up": [(1.2, {})], "first flash": [(0.4, {}), (0.08, dict(refused=True))],
           "between": [(0.4, {}), (0.25, dict(refused=True))], "second flash": [(0.4, {}), (0.42, dict(refused=True))],
           "kept up": [(0.3, {}), (0.3, None)], "going out": [(1.2, {}), (0.1, None)]}
-cases, pics = [], 0
+cases = []
 for nav in (False, True):
   for side in ("left", "right"):
     for state, steps in STATES.items():
       for al, status in ((SATURATED, "OVERRIDE"), (CRITICAL, "DISENGAGED"), (FULL_PROMPT, "ENGAGED"), (STOPPED, "LAT_ONLY"), (DISENGAGE, "ENGAGED")):
         if nav and state not in ("up", "first flash", "between"):
           continue
-        d = Drive(nav=nav, status="OVERRIDE").say(None, lc=None)
-        d.go(1.0, fps=20)
-        for seconds, lane_ in steps:
-          last_lane = dict(lc=None) if lane_ is None else {**BLOCK[side], **lane_}
-          d.say(None, **last_lane).go(seconds, fps=20 if seconds > 1 else 60)
         name = f"cut_{side}_{state.replace(' ', '_').replace(',', '')}{'_map' if nav else ''}_{al[0].split('/')[0]}"
-        before, a, side_after = hit(d, status, al, name, last_lane)
-        # the map closes for an alert that draws something: the wheel is in the panel then, else still in the map's column
-        map_up = nav and al is STOPPED
-        where = (20, 178, 72, 230) if map_up else WHEEL
-        ref = settled(al, nav=True) if map_up else orange_wheel
-        cases.append(dict(name=name, before=before, side=side_after, wheel=wheel_off(a, ref, where), orange=orange(a, where), colors=al is not DISENGAGE))
-        d.done()
+        def case(no_sign):
+          d = Drive(nav=nav, status="OVERRIDE", no_sign=no_sign).say(None, lc=None)
+          d.go(1.0, fps=20)
+          for seconds, lane_ in steps:
+            last_lane = dict(lc=None) if lane_ is None else {**BLOCK[side], **lane_}
+            d.say(None, **last_lane).go(seconds, fps=20 if seconds > 1 else 60)
+          r = hit(d, status, al, None if no_sign else name, last_lane)
+          d.go(0.5)   # the wheel settled: as orange as it gets
+          r[2].append(wheel(d))
+          d.done()
+          return r
+        (before, side_after, wheels, _, _), (_, _, ref, _, _) = both(case)
+        cases.append(dict(name=name, before=before, side=side_after, wheel=off(wheels, ref), orange=orange_wheel(wheels[-1]),
+                          colors=al is SATURATED or al is STOPPED))
 out["cases"] = cases
 
 # ---- 4. where the sign is: left and right, 'edge' and 'car', by day and by night, without and with the map
@@ -590,32 +642,49 @@ for word in ("edge", "car"):
       for nav in (False, True):
         ground[0] = rl.Color(rgb, rgb, rgb, 255)
         kw = dict(lc="pre", side=side, **{word: True})
-        imgs = []
+        where, imgs = TAB[side, nav], []
         for no_sign in (False, True):
-          d = Drive(nav=nav, no_sign=no_sign)
+          d = Drive(nav=nav, no_sign=no_sign, no_arc=no_sign and nav and side == "left")
           d.view._model_renderer.road_edge_lines.sign = None   # the edge's line has its own test
           d.say(None, **kw).go(1.5, fps=20)
           imgs.append(d.see(f"{word}_{side}_{light}{'_map' if nav else ''}{'_without' if no_sign else ''}"))
           d.done()
-        where = (PATCH if nav else PANEL) if side == "left" else (TAB_MAP if nav else TAB)
         on = imgs[0]
         places[f"{word} {side} {light}{' map' if nav else ''}"] = dict(
           outside=px(*imgs, [where]), inside=px(*imgs) - px(*imgs, [where]), orange=orange(on), white=count(on, where, "white"),
-          green=count(on, where, "green"), img=box(on, *where)[16:, 16:-16].tolist() if nav is False else None)
+          img=box(on, *where), around=box(on, where[0] - 12, where[1] - 8, where[2] + 12, 240))
 ground[0] = rl.BLACK
+# by day and by night the same: no road shows through it. Its round corners aside: top right on the left, top left on the
+# right, both on the left one beside the map
 for word in ("edge", "car"):
   for side in ("left", "right"):
-    a, b = (places[f"{word} {side} {light}"].pop("img") for light in ("night", "day"))
-    out[f"day_night {word} {side}"] = int(np.abs(np.array(a) - np.array(b)).max())
+    for map_ in ("", " map"):
+      a, b = (places[f"{word} {side} {light}{map_}"]["img"].copy() for light in ("night", "day"))
+      for i in (a, b):
+        if side == "right" or map_:
+          i[:16, :16] = 0
+        if side == "left":
+          i[:16, -16:] = 0
+      out[f"day_night {word} {side}{map_}"] = int(np.abs(a - b).max())
+# the left one grows out of the black panel: black from the one into the other, over the whole height and under the sign;
+# above it the picture starts at the panel's edge as ever, and the corner toward the road is the only round one
+a = places["edge left day"]["around"]   # x 60..150, y 140..240; the wheel ends at x 62
+out["seam"] = dict(black=int(a[8:, 4:20].max()), under=int(a[92:, 12:78].max()), over=[int(a[:7, :12].max()), int(a[:7, 13:].min())],
+                   corners=[int(v) for v in (a[9, 13].max(), a[9, 76].min(), a[30, 76].max(), a[30, 79].min())])
+# the two are one sign, mirrored: the arrow and what it runs into
+out["mirror"] = {}
+for word in ("edge", "car"):
+  a, b = (places[f"{word} {side} night"]["img"][10:58] for side in ("left", "right"))
+  out["mirror"][word] = int((np.abs(a[:, ::-1] - b).max(axis=2) > 8).sum())
 for p in places.values():
-  p.pop("img", None)
+  p.pop("img"), p.pop("around")
 out["places"] = places
 
 # ---- 5. a refused nudge through the real view: the orange pixels per frame, in the sign and on the road
 for side in ("left", "right"):
   d = Drive()
   rows = []
-  where = PANEL if side == "left" else TAB
+  where = TAB[side, False]
   look = lambda d: rows.append([orange(a := d.see(), where), orange(a) - orange(a, where), d.hr.lane_sign.lit])
   d.say(None, lc=None).go(1.0, fps=20)
   d.say(None, **BLOCK[side]).go(0.8, look)
@@ -630,7 +699,7 @@ for side in ("left", "right"):
 # ---- 6. 0.2 s and 7 s
 for name, seconds in (("0.2 s", 0.2), ("7 s", 7.0)):
   for side in ("left", "right"):
-    d, where = Drive(), (16, 180, 20, 212) if side == "left" else (519, 168, 522, 200)   # the wall
+    d, where = Drive(), (86, 168, 89, 200) if side == "left" else (519, 168, 522, 200)   # the wall
     d.say(None, lc=None).go(0.5)
     look = lambda d: int(np.median(box(d.see(), *where)))
     fps = 60 if seconds < 1 else 20
@@ -647,35 +716,59 @@ def meets(a, b):
 rest = {}
 ASK = dict(limit=50, set_kph=60, ask=(-1, 50), alert=CONFIRM)
 COMING = dict(ahead=50, ahead_dist=180.0)
+SCENES = {"ask": dict(sc=ASK), "coming": dict(sc=COMING), "close follow": dict(sc=dict(cf=(True, True)))}
+# ... and what else can be near the left one
+NEAR = {"curve": dict(sc=dict(curve=dict(kph=45))), "stopping": dict(road_=dict(lead_d=None, stop_m=28.0)),
+        "distance bars": dict(params={**ON, **STOCK_BARS}), "speed dial": dict(ours=False), "steering hard": dict(torque=0.95)}
+
+
+def among(side, nav, no_sign, sc=None, road_=None, params=ON, ours=True, torque=0.0):
+  ui_state.has_longitudinal_control = ours
+  d = Drive(params=params, nav=nav, no_sign=no_sign, no_arc=no_sign and nav and side == "left")
+  d.view._model_renderer.road_edge_lines.sign = None   # the edge's line has its own test
+  d.say(sc, {"lead_d": 14.0, **(road_ or {})}, **BLOCK[side])
+  put("carOutput", lambda c: setattr(c.actuatorsOutput, "torque", torque))
+  return d
+
+
 for nav in (False, True):
   for side in ("left", "right"):
-    for name, sc in (("ask", ASK), ("coming", COMING), ("close follow", dict(cf=(True, True)))):
-      d = Drive(nav=nav)
-      d.say(sc, dict(lead_d=14.0), **BLOCK[side])
-      d.go(0.2)
-      max_up = d.hr._set_speed_alpha_filter.x > 0.5
-      d.go(4.0, fps=20)   # past the MAX number's 2.5 s
-      a = d.see(f"rest_{name.replace(' ', '_')}_{side}{'_map' if nav else ''}")
+    for name, how in {**SCENES, **(NEAR if side == "left" else {})}.items():
+      sign, tag, early, late = TAB[side, nav], f"rest_{name.replace(' ', '_')}_{side}{'_map' if nav else ''}", [], []
+      for no_sign in (True, False):   # (the one with the sign last: looked at below)
+        d = among(side, nav, no_sign, **how)
+        d.go(1.5, fps=20)   # the MAX number, where there is one
+        early.append(d.see(None if no_sign else tag + "_max"))
+        max_up = d.hr._set_speed_alpha_filter.x > 0.5
+        d.go(3.0, fps=20)   # past its 2.5 s
+        late.append(d.see(None if no_sign else tag))
+        if no_sign:
+          d.done()
+      a = late[-1]
       col = 92 if nav else 72
-      face, wheel = (col / 2 - 26, 8, col / 2 + 26, 66), (col / 2 - 26, 178, col / 2 + 26, 230)
-      sign = (PATCH if nav else PANEL) if side == "left" else d.hr.lane_sign.tab
-      others = {"face": face, **({"bar": d.hr.bar.rect} if d.hr.bar.rect else {}), **({"wheel": wheel} if side == "right" else {}),
+      face, wheel_at = (col / 2 - 26, 8, col / 2 + 26, 66), (col / 2 - 26, 178, col / 2 + 26, 230)
+      others = {"face": face, "wheel": wheel_at, **({"bar": d.hr.bar.rect} if d.hr.bar.rect else {}),
                 **({"ball": d.view._confidence_ball.hud_box} if d.view._confidence_ball.hud_box else {})}
       rest[f"{name} {side}{' map' if nav else ''}"] = dict(
         side=d.hr.lane_sign.side(), bar=d.hr.bar.item.kind if d.hr.bar.rect else None, max=max_up, mark=d.view._close_follow_mark.rect_drawn,
-        ball="ball" in others, meets=[k for k, o in others.items() if meets(sign, o)], green=count(a, [int(v) for v in wheel], "green"),
-        face=count(a, [int(v) for v in face], "white"))
+        ball="ball" in others, meets=[k for k, o in others.items() if meets(sign, o)], green=count(a, [int(v) for v in wheel_at], "green"),
+        face=count(a, [int(v) for v in face], "white"), outside=[px(*early, [sign]), px(*late, [sign])])
       d.done()
+among("left", False, True).done()   # (openpilot has the pedals again, and steers straight)
 out["rest"] = rest
 
-# the patch and the new limit's box over it are one black column: no road between them
-ground[0] = rl.Color(235, 235, 235, 255)
-d = Drive(nav=True)
-d.say(ASK, **BLOCK["left"]).go(4.0, fps=20)
-a = d.see("joined_map_day")
-d.done()
-ground[0] = rl.BLACK
-out["joined"] = [int(box(a, 10, 160, 12, 190).max()), int(box(a, 80, 160, 82, 190).max())]
+# beside the map the steering arc, whose middle the left tab is on, is away with it; for the right one it stays
+def arc(**lane_):
+  imgs = []
+  for no_arc in (False, True):
+    d = Drive(nav=True, no_arc=no_arc).say(None, **lane_)
+    d.go(1.5, fps=20)
+    imgs.append(d.see())
+    d.done()
+  return px(*imgs)
+
+
+out["arc"] = {"none": arc(lc=None), "left": arc(**BLOCK["left"]), "right": arc(**BLOCK["right"])}
 
 # the ball: it makes way for the tab only low in its strip, and is back once it is well clear
 d = Drive()
@@ -711,7 +804,7 @@ for name, al in (("setting off", ROAD_EDGE), ("setting off, refused", ROAD_EDGE)
   same_[name] = px(*imgs)
 out["same"] = same_
 
-# 'steer right' takes over when the change is allowed; the sign goes and the wheel was there all along
+# 'steer left' takes over when the change is allowed, and the sign goes
 d = Drive()
 d.say(None, **BLOCK["left"]).go(2.0, fps=20)
 d.say(dict(alert=STEER_LEFT), lc="pre", side="left").go(0.1)
@@ -720,7 +813,7 @@ d.go(0.5)
 out["allowed"] = [first, d.hr.lane_sign.side(), count(d.see("allowed"), WHEEL, "green")]
 d.done()
 
-# ---- 9. parked with the sign up: the panel shows the wheel, not an old sign
+# ---- 9. parked with the sign up: nothing of it
 d = Drive()
 d.say(None, **BLOCK["left"]).go(1.0)
 ui_state.started = False
@@ -735,7 +828,7 @@ d.go(0.1)
 b = d.see()
 ui_state.started = True
 d.done()
-out["parked"] = off_by(a, b, WHEEL)
+out["parked"] = px(a, b)
 
 # ---- 10. the road edges: what of the picture is theirs, by the same frame without them
 def edges(name, road_=None, params=ON, **lane_):
@@ -750,9 +843,7 @@ def edges(name, road_=None, params=ON, **lane_):
         draw()
         m._road_edges = kept
       m._draw_lane_lines = no_edges
-      d.hr.lane_sign.draw_tab = lambda r, d=d: None   # (the tab lies over the end of the right one)
-    else:
-      d.hr.lane_sign.draw_tab = lambda r, d=d: None
+    d.hr.lane_sign.draw_tab = lambda *a: None   # (the tab lies over the end of the line)
     d.say(None, road_, **lane_).go(3.0, fps=20)
     imgs.append(d.see(None if without else "edges_" + name))
     d.done()
@@ -793,20 +884,29 @@ class TestLaneBlockRender(OpenpilotTestCase):
     assert self.returncode == 0 and self.r, self.stderr[-3000:]
 
   # the wheel comes first
-  def test_SAFETY_every_warning_has_the_orange_wheel_back_on_its_first_frame_mid_flash(self):
-    settled, none = self.r["reference"]
-    assert settled > 600 and none == 0, self.r["reference"]
+  def test_SAFETY_the_wheel_is_what_it_is_without_the_sign_on_every_frame(self):
+    assert self.r["solid"] > 1000, "beside the map: the wheel's own pixels"
+    wheel = self.r["wheel"]
+    assert len(wheel) == 10
+    for name, w in wheel.items():
+      assert w["off"] == 0, f"{name}: {w}"
+      steering = name.split()[0] in ("ENGAGED", "LAT_ONLY", "OVERRIDE")
+      assert (w["up"] > 30) == steering and w["up"] < w["frames"], f"{name}: the sign came and went {w}"
+    assert min(wheel[k]["green"] for k in ("ENGAGED", "ENGAGED map")) > 600 and wheel["OVERRIDE"]["white"] > 600, wheel
+    assert min(wheel[k]["orange"] for k in ("ENGAGED", "LAT_ONLY", "OVERRIDE", "OVERRIDE map", "LONG_ONLY")) > 600, "and the prompt colors it"
+
+  def test_SAFETY_every_alert_has_the_sign_gone_on_its_first_frame_mid_flash(self):
     every = self.r["every"]
     warn = {k: v for k, v in every.items() if v["warns"]}
     assert len(warn) > 50 and len(every) - len(warn) > 50, (len(warn), len(every))
     for name, v in every.items():
       assert v["before"] == ["left", 1.0, True], f"{name}: the sign was up and lit {v}"
-      if v["warns"]:
-        assert v["side"] is None and v["wheel"] <= 2, f"{name}: the orange wheel, at once {v}"
-      elif v["drawn"]:
-        assert v["side"] is None and v["orange"] == 0, f"{name}: the wheel, without a warning {v}"
+      assert v["wheel"] == 0, f"{name}: the wheel, before and after {v}"
+      if v["warns"] or v["drawn"]:
+        assert v["side"] is None and v["sign"] == 0, f"{name}: gone at once {v}"
+        assert v["then"] == 0, f"{name}: and a frame later the whole screen is as if it had never been there {v}"
       else:
-        assert v["side"] == "left", f"{name}: nothing is drawn for it, so the sign stays {v}"
+        assert v["side"] == "left" and v["sign"] > 150, f"{name}: nothing is drawn for it, so the sign stays {v}"
     for name in ("steerSaturated/warning", "controlsMismatchLateral/immediateDisable", "manualRestart/warning", "fcw/permanent"):
       assert name in warn, name
 
@@ -814,13 +914,11 @@ class TestLaneBlockRender(OpenpilotTestCase):
     cases = self.r["cases"]
     assert len(cases) == (8 + 3) * 2 * 5
     for c in cases:
-      assert c["before"][0] is not None and c["side"] is None, c
+      assert c["before"][0] is not None and c["side"] is None and c["wheel"] == 0, c
       if c["colors"]:
-        assert c["orange"] > 500 and c["wheel"] <= 2, c
-      else:
-        assert c["orange"] == 0, c
+        assert c["orange"] > 500, f"a take-control prompt drawn small: the wheel says it {c}"
 
-  def test_parked_it_is_the_wheel(self):
+  def test_parked_nothing_of_it_is_left(self):
     assert self.r["parked"] == 0
 
   # where it is, and what it looks like
@@ -830,12 +928,21 @@ class TestLaneBlockRender(OpenpilotTestCase):
     for name, p in places.items():
       assert p["outside"] == 0 and p["inside"] > 800 and p["white"] > 150, f"{name}: {p}"
       assert p["orange"] == 0, f"{name}: no orange {p}"
-      assert p["green"] == 0 or "right" in name, f"{name}: no wheel under it (on the right a lane line passes the tab's round corner) {p}"
 
-  def test_it_looks_the_same_by_day_and_by_night(self):
+  def test_no_road_shows_through_it_or_between_it_and_the_black_panel(self):
     for word in ("edge", "car"):
-      for side in ("left", "right"):
+      for side in ("left", "left map", "right", "right map"):
         assert self.r[f"day_night {word} {side}"] == 0, (word, side)
+    seam = self.r["seam"]
+    assert seam["black"] == seam["under"] == 0, f"one black shape {seam}"
+    panel, road = seam["over"]
+    assert panel == 0 and road > 150, f"above it the road, up to the panel {seam}"
+    at_panel, top_right, inside, road = seam["corners"]
+    assert at_panel == inside == 0 and top_right > 150 and road > 100, f"round only toward the road {seam}"
+
+  def test_left_and_right_are_one_sign_mirrored(self):
+    # (the car's middle lies between two pixels, and both are rounded the same way: its outlines are 1 px off)
+    assert self.r["mirror"]["edge"] == 0 and self.r["mirror"]["car"] < 120, self.r["mirror"]
 
   def test_a_refused_nudge_flashes_the_wall_and_the_edge_twice_in_orange(self):
     for side in ("left", "right"):
@@ -854,7 +961,7 @@ class TestLaneBlockRender(OpenpilotTestCase):
       times, seconds = self.r[f"7 s {side}"]
       assert times == 1 and 6.7 < seconds < 7.3, self.r[f"7 s {side}"]
 
-  def test_when_the_change_is_allowed_the_wheel_is_back(self):
+  def test_it_goes_when_the_change_is_allowed(self):
     first, then, green = self.r["allowed"]
     assert first == "left" and then is None and green > 500, self.r["allowed"]
 
@@ -864,17 +971,18 @@ class TestLaneBlockRender(OpenpilotTestCase):
     for name, r in self.r["rest"].items():
       assert r["side"] is not None and r["meets"] == [], f"{name}: {r}"
       assert r["face"] > 150 or ("map" in name and r["max"]), f"{name}: the face, or beside the map the MAX number in its place {r}"
-      if "right" in name:
-        assert r["green"] > 500, f"{name}: the wheel {r}"
-      if name.startswith(("ask", "coming")):
-        assert r["bar"] == name.split()[0].replace("coming", "ahead"), f"{name}: the new limit's box beside it {r}"
+      assert r["green"] > 500, f"{name}: the wheel {r}"
+      assert r["outside"] == [0, 0], f"{name}: nothing else of the picture changes, with the MAX number up and after it {r}"
+      if name.startswith(("ask", "coming", "curve")):
+        assert r["bar"] == name.split()[0].replace("coming", "ahead"), f"{name}: the new limit's box, or the curve, beside it {r}"
       assert r["max"] == (not name.startswith("ask") or "map" not in name), f"{name}: the MAX number stays {r}"
       assert r["ball"] == ("map" not in name), f"{name}: and the ball {r}"
       if name == "close follow right":
         assert r["mark"] is None, "close follow's mark is where the tab is"
 
-  def test_beside_the_map_sign_and_limit_are_one_black_column(self):
-    assert max(self.r["joined"]) <= 2, self.r["joined"]
+  def test_beside_the_map_the_steering_arc_is_away_while_the_left_one_is_on_its_middle(self):
+    arc = self.r["arc"]
+    assert arc["left"] == 0 and arc["none"] > 1500 and arc["right"] > 1500, arc
 
   def test_the_ball_makes_way_only_where_the_tab_is(self):
     assert self.r["ball"] == {"high": True, "low": False, "left sign": True, "back": True, "low, no sign": True}

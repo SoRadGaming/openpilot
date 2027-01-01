@@ -16,7 +16,7 @@ from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_bar import HudBar  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import CameraState  # FORK(NSW-CAMERAS)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import hud_settings  # FORK(HUD)
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockSign  # FORK(HUD)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LEFT, LaneBlockSign  # FORK(HUD)
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 
@@ -35,19 +35,14 @@ class PromptStatus:
   """FORK(HUD): the status upstream's wheel is drawn with under a small take-control prompt (_draw_steering_wheel). Upstream
   colors its warning only as strongly as openpilot is steering (ENGAGED, LAT_ONLY): with lane centering off or the driver
   overriding the wheel stays white, which is no loss there - the prompt covers the screen. Drawn small, the wheel is what
-  says it, so whatever is up but steering counts too, as far as the warning has faded in (amount). over_sign: the warning
-  took the wheel's place back from the 'no lane change there' sign (hud_lane_block.py), mostly with the driver's hands on
-  the wheel, which is OVERRIDE: that wheel is orange whatever openpilot's status, and not dimmed as one disengaged is."""
-  def __init__(self, status, amount: float, over_sign: bool = False):
+  says it, so whatever is up but steering counts too, as far as the warning has faded in (amount)."""
+  def __init__(self, status, amount: float):
     self._status, self._amount = status, amount
-    self._others = (UIStatus.LONG_ONLY, UIStatus.OVERRIDE) + ((UIStatus.DISENGAGED,) if over_sign else ())
 
   def weight(self, status: UIStatus) -> float:
     w = self._status.weight(status)
     if status == UIStatus.ENGAGED:
-      w += self._amount * sum(self._status.weight(s) for s in self._others)
-    elif status == UIStatus.DISENGAGED and status in self._others:
-      w *= 1 - self._amount
+      w += self._amount * (self._status.weight(UIStatus.LONG_ONLY) + self._status.weight(UIStatus.OVERRIDE))
     return w
 
   def color(self, colors: dict) -> rl.Color:
@@ -60,10 +55,9 @@ class HudRendererSP(HudRenderer):
     self.blind_spot_indicators = BlindSpotIndicators()
     self.alert_renderer = None  # set by the road view: this frame's alert, for drawing_top_icons
     self._wheel_prompt = False  # the wheel's warning is a take-control prompt drawn small (PromptStatus)
-    self._wheel_over_sign = False  # the wheel's warning came while the 'no lane change there' sign was up (PromptStatus)
     # FORK(HUD): the middle of the black side panel: a new speed limit, the curve (the road view updates and renders it)
     self.bar = HudBar()
-    # FORK(HUD): 'no lane change there': a sign in the wheel's place, or in the bottom right corner (hud_lane_block.py)
+    # FORK(HUD): 'no lane change there': a sign on a black tab in the picture's bottom corner (hud_lane_block.py)
     self.lane_sign = LaneBlockSign()
     # FORK(NSW-CAMERAS): the camera ahead (hud_model.CameraState), right of the MAX number's place
     self._camera = CameraState()
@@ -90,9 +84,11 @@ class HudRendererSP(HudRenderer):
     self._sp_engaged = sp_engaged
 
   def _render(self, rect: rl.Rectangle) -> None:
+    if self.bar.navigation and self.lane_sign.side() == LEFT:
+      self._torque_bar.set_hidden(True)  # FORK(HUD): the sign's tab is on the arc's middle there (the road view sets it every frame)
     super()._render(rect)
     self._draw_camera(rect)  # FORK(NSW-CAMERAS)
-    self.lane_sign.draw_tab(rect)  # FORK(HUD)
+    self.lane_sign.draw_tab(rect, self.bar.navigation)  # FORK(HUD)
     self.blind_spot_indicators.render(rect)
     hud_alerts.frame_alert.clear()  # FORK(HUD): the last to ask this frame
 
@@ -111,31 +107,19 @@ class HudRendererSP(HudRenderer):
     self._one_bar_seen = one_bar
 
   def set_wheel_critical_icon(self, critical: bool) -> None:  # FORK(HUD)
-    came = critical and not self._show_wheel_critical
     super().set_wheel_critical_icon(critical)
-    if came:
-      # the sign of the frame before: it goes this frame (_update_state), and the wheel in its place has nothing to fade
-      # from. It is orange at once
-      self._wheel_over_sign = self.lane_sign.side() is not None
-      if self._wheel_over_sign:
-        self._wheel_critical_filter.x = 1.0
     if critical:   # (kept while it fades out)
-      self._wheel_prompt = hud_alerts.small_prompt(self._frame_alert()[0]) or self._wheel_over_sign
+      self._wheel_prompt = hud_alerts.small_prompt(self._frame_alert()[0])
 
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:  # FORK(HUD)
-    """Upstream's wheel - orange for a small take-control prompt in LONG_ONLY and OVERRIDE too (PromptStatus) - and over it,
-    while a lane change to the left is refused, the sign that says so."""
+    """Upstream's wheel - orange for a small take-control prompt in LONG_ONLY and OVERRIDE too (PromptStatus)."""
     status = self._status
     if self._wheel_prompt:
-      self._status = PromptStatus(status, self._wheel_critical_filter.x, self._wheel_over_sign)
+      self._status = PromptStatus(status, self._wheel_critical_filter.x)
     try:
       super()._draw_steering_wheel(rect)
     finally:
       self._status = status
-    if ui_state.started:
-      self.lane_sign.draw_in_panel(rect, joined=self.bar.rect is not None)
-    else:
-      self.lane_sign.clear()   # (the wheel is drawn parked too, where nothing updates the sign)
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:  # FORK(HUD)
     """Upstream's MAX number, or its driving-personality popup, but gone at once - no fade - under what takes the place: a
