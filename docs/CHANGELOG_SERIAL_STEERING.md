@@ -15,6 +15,43 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — a better check for the NSW speed-zone updates (branch `nsw-0101`, on `next-0101`; not pushed; nothing in the car's own code changes; opendbc, panda and the boards unchanged)
+
+Once a week GitHub fetches Transport for NSW's speed zones, checks them and publishes them for the car. Since the end of October
+that check has stopped every update, so the car still has the data of 11 October. It is right to stop a limit that goes up, but it
+also stopped for roads that were only drawn again, and it could not see a raised limit on such a road.
+
+### What changes
+
+* **A road that was only drawn again no longer stops the update.** It is compared with the old road at the same place and in the
+  same direction, every 20 m.
+* **A raised limit on a road that was drawn again now does stop it.** One had passed: 0.88 km went from 80 to 100 in the update of
+  4 October.
+* **A school zone above 40 stops it too.** Nothing looked at that before.
+* **Data that was held back is kept for 30 days** on the run's page, so that it can be looked at. It is never published from there.
+* **The run's page lists the raised stretches and the longest new roads at 90 or more**, with their positions.
+
+The second and the last two need the matching change to the job itself, in `SoRadGaming/openpilot`.
+
+### What it cannot see
+
+* A raise shorter than 100 m on a road that was drawn again, until they add up to 5 km.
+* Raises that end below 90, until they add up to 20 km.
+* A road at 90 or more that was not in the old data, or was drawn more than 40 m from it: listed, and stopped above 50 km in all.
+
+With 'force' everything in the review goes through, as before, and the data is fetched again. So look first, and publish on the
+same day.
+
+### Checked
+
+* The job's own steps on this PC with Transport for NSW's real data of September. 2,835 km drawn again at the same limits: the old
+  check stops, the new one publishes. One line of 380 m raised from 60 to 100 in it, or three school lines from 40 to 80: stopped,
+  and the data is kept. A zone type nobody knows: stopped, and nothing is kept.
+* Planted on the real map: one-way roads raised, 255 of 255 found; raised and turned round, 243 of 255; one carriageway of a
+  divided road, 100 of 100; a second, faster line on a slow road beside a motorway, 116 of 120.
+* False alarms: none when 2,835 km spread over the state moved by up to about 6 m; 0.2 to 0.6 km when whole districts did.
+* Not run on GitHub yet.
+
 ## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 `speedhold-0101` and `small-0101` joined on what the car installs since 2027-01-01 (534cfc484). The code is the sum of the two.

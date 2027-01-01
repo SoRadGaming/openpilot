@@ -138,14 +138,21 @@ started by hand. The comment at the top of the file is the full reference. In sh
      - any change in the number of Variable lines (each one drawn over a lower static zone publishes the higher value);
      - base lines whose limit went **up**: more than 20 km in total, or any at all to 90+ km/h;
      - more than 50 km of 90+ km/h lines on roads the previous release did not have;
-     - more than 5 km of short pieces (each under 100 m) that are now 90+ km/h where the limit was lower.
+     - more than 5 km of short pieces (each under 100 m) that are now 90+ km/h where the limit was lower;
+     - a School line or school zone above 40 km/h that the previous release did not have (all are 30 or 40).
 
      A line drawn exactly as before is compared with itself. A **re-drawn** line is compared by position and direction
-     (`redrawn_diff`): every 20 m, with the old line that ran the same way there - first one that is gone from the new
-     data within 15 m, then any within 15 m, then one that is gone within 40 m. So a road that TfNSW only drew again,
-     at the limit it had, is no finding. A higher limit counts as raised when it holds for 100 m of a line, or when
-     shorter pieces add up to 200 m close together; less than that is the place where the limit changes having moved.
-     Until 2027-01 every re-drawn 90+ line counted as new, which stopped nine weekly publishes (October to
+     (`redrawn_diff`): every 20 m, with the old line that ran the same way there - first one it lies on (3 m), then one
+     within 15 m (one that is gone from the new data before one that is still there), then one that is gone within 40 m,
+     then, for a One Way line, one that is gone and ran the other way. So a road that TfNSW only drew again, at the limit
+     it had, is no finding. A higher limit counts as raised when it holds for 100 m of a line (a break of up to 40 m, where
+     a faster road touches it, does not end the stretch), or when shorter pieces add up to 200 m close together; less than
+     that is the place where the limit changes having moved.
+
+     **What still passes without a person:** a raise of under 100 m on a re-drawn line (up to 5 km in all), raises that end
+     below 90 (up to 20 km in all), 90+ km/h on roads the previous release did not have (up to 50 km), which includes a
+     road drawn more than 40 m from where it was, and a slow road that is no longer in the data beside a fast one. The run
+     page lists the ten longest new 90+ roads. Until 2027-01 every re-drawn 90+ line counted as new, which stopped nine weekly publishes (October to
      December 2026), and a raise on a re-drawn line did not count as one: 0.88 km that went from 80 to 100 in the
      2026-10-04 release passed unseen.
 
@@ -665,7 +672,9 @@ What the 132 builder and matcher tests cover:
 - **Index files.** Verification, including sha, size, format and a corrupt file.
 - **Builder.** The CLI end to end: the gates, the ±5 % previous-manifest gate, the REVIEW gates (a raise to 90+, a new
   Variable line, School lines dropped; `--allow-review`), the calendar gate, and a standalone run with `openpilot`
-  imports blocked.
+  imports blocked. Re-drawn lines: the same limit, raised, lowered, beside and across a faster road, on a slow road that
+  stays, One Way turned round, moved 30 and 60 m, short pieces, new roads, a school zone above 40; and that only an index
+  held back for review is kept.
 - **Variable-over-static while matched.** A Variable line branching off is not on top; one drawn as two lines does not
   flicker; without a heading a One Way line is not on top unless already followed.
 - **School calendar lapse and clock.** Weekdays taken as school days past the calendar; no valid clock withholds.
@@ -692,8 +701,9 @@ RAYLIB_BACKEND=headless python tools/test_runner.py openpilot/sunnypilot/mapd/ns
 
 ## Rebuilding by hand
 
-**Normally:** `gh workflow run nsw-speedzones.yaml -R SoRadGaming/openpilot -f force=true`, then press **update** on
-the maps page while parked.
+**Normally:** `gh workflow run nsw-speedzones.yaml -R SoRadGaming/openpilot`, then press **update** on the maps page while
+parked. Add `-f force=true` only to publish unchanged data again, or after reading what the review found: it lets every
+REVIEW finding through.
 
 **Without the Action**, for example if GitHub's runners cannot reach the Hub, build in WSL (numpy only; ~70 s and 3.2 GB
 of RAM on the owner's PC). The builder runs from any checkout of the package directory:
@@ -703,10 +713,11 @@ cd ~/sp-merge && source .venv/bin/activate
 mkdir -p /tmp/nsw && cd /tmp/nsw
 curl -fLO https://opendata.transport.nsw.gov.au/data/dataset/4253a054-b377-4b5b-83d1-71385bb6ff33/resource/bc2da977-65d2-4caa-a73a-48d0c8bf1100/download/speed_zones.geojson
 curl -fLO https://opendata.transport.nsw.gov.au/data/dataset/4253a054-b377-4b5b-83d1-71385bb6ff33/resource/b6d7d02c-5625-461c-8b44-bba1a6ef3e0f/download/schoolzones.zip
-gh release download nswzones-latest -R SoRadGaming/openpilot -p manifest.json -D prev   # for the ±5 % gate
+gh release download nswzones-latest -R SoRadGaming/openpilot -p manifest.json -p nsw_zones.npz -D prev   # to compare with
 python ~/sp-merge/openpilot/sunnypilot/mapd/nsw_zones/build_index.py \
-  --speedzones speed_zones.geojson --schoolzones schoolzones.zip --out out --previous-manifest prev/manifest.json
-echo "exit $?"   # 0 = written and verified; 2 = a gate failed (out/build_report.json says which), nothing written
+  --speedzones speed_zones.geojson --schoolzones schoolzones.zip --out out \
+  --previous-manifest prev/manifest.json --previous-index prev/nsw_zones.npz
+echo "exit $?"   # 0 = written and verified; 2 = a gate failed (out/build_report.json says which), nothing to publish written
 ```
 
 Publish the result the way the Action does. The dated release comes first. Replace `nswzones-latest`'s files one by

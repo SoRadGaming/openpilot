@@ -239,6 +239,71 @@ class TestBuilderCli(unittest.TestCase):
       fails, d = self.redrawn([side], [side, feat([(0, y), (1500, y), (3000, y)], 90)])
       self.assertTrue(any('raised to 90+' in f for f in fails), (y, fails))
 
+  def test_a_raise_on_a_slow_road_that_stays_is_not_hidden_by_a_redrawn_fast_road_beside_it(self):
+    main, side = feat([(0, 0), (3000, 0)], 100), feat([(0, 12), (3000, 12)], 50)
+    again = feat([(0, 1), (1500, 1), (3000, 1)], 100)  # the old one is gone, 12 m from the slow road
+    fails, _ = self.redrawn([main, side], [again, side])
+    self.assertEqual(fails, [])
+    fails, d = self.redrawn([main, side], [again, side, feat([(0, 13), (1400, 13), (3000, 13)], 100)])
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 3.0, delta=0.03)
+    self.assertTrue(any('raised to 90+' in f for f in fails), fails)
+    # nor by a fast line that stays and almost touches the one that was raised
+    fast = feat([(0, 2), (3000, 2)], 100)
+    fails, d = self.redrawn([feat([(0, 0), (3000, 0)], 50), fast], [feat([(0, 0.5), (3000, 0.5)], 100), fast])
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 3.0, delta=0.03)
+
+  def test_a_one_way_line_turned_round_is_no_new_road(self):
+    def one_way(pts, kph):
+      f = feat(pts, kph)
+      f['properties']['Direction'] = f['properties']['sz_direction'] = 'One Way'
+      return f
+
+    old = [one_way([(0, 0), (1000, 0)], 80)]
+    fails, d = self.redrawn(old, [one_way([(1000, 0), (0, 0)], 80)])
+    self.assertEqual((fails, d['redrawn']['new_road_km'], d['redrawn']['raised_km']), ([], 0.0, 0.0))
+    fails, d = self.redrawn(old, [one_way([(1000, 0), (0, 0)], 100)])
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 1.0, delta=0.02)
+    self.assertTrue(fails)
+    # the other carriageway stays: a new one-way line beside it is a road that was not there
+    fails, d = self.redrawn(old, old + [one_way([(1000, 10), (0, 10)], 100)])
+    self.assertAlmostEqual(d['redrawn']['new_road_fast_km'], 1.0, delta=0.02)
+
+  def test_a_fast_road_crossing_at_a_flat_angle_does_not_break_a_raise_in_two(self):
+    ramp, cross = feat([(0, 0), (130, 0)], 60), feat([(-400, -169.3), (530, 169.2)], 110)  # 20 deg, crosses at x = 65
+    again = feat([(-400, -168.3), (530, 170.2)], 110)
+    fails, d = self.redrawn([ramp, cross], [feat([(0, 0), (60, 1.5), (130, 0)], 100), again])
+    self.assertGreater(d['redrawn']['raised_fast_km'], 0.1)
+    self.assertTrue(any('raised to 90+' in f for f in fails), fails)
+    self.assertEqual(len(d['redrawn']['raised_examples']), 1)
+
+  def test_raises_below_90_and_short_pieces_add_up(self):
+    old = [feat([(0, 400 * i), (5000, 400 * i)], 50) for i in range(5)]
+    fails, d = self.redrawn(old, [feat([(0, 400 * i + 1), (5000, 400 * i + 1)], 60) for i in range(5)])
+    self.assertEqual((d['raised_km'], d['redrawn']['raised_fast_km']), (0.0, 0.0))
+    self.assertTrue(any('25.0 km of speed-zone lines now have a HIGHER limit' in f for f in fails), fails)
+    # 90 places where the 100 zone starts 60 m earlier: each is no finding, 5.4 km of them together are
+    for n, found in ((20, 0), (90, 1)):
+      old = [f for i in range(n) for f in (feat([(0, 400 * i), (500, 400 * i)], 80), feat([(500, 400 * i), (900, 400 * i)], 100))]
+      new = [f for i in range(n) for f in (feat([(0, 400 * i), (440, 400 * i)], 80), feat([(440, 400 * i), (900, 400 * i)], 100))]
+      fails, d = self.redrawn(old, new)
+      self.assertEqual((len(fails), d['redrawn']['raised_km']), (found, 0.0), fails)
+    self.assertIn('short pieces', fails[0])
+
+  def test_a_road_drawn_twice_is_not_called_lowered_when_it_is_drawn_again(self):
+    old = [feat([(0, 0), (1000, 0)], 100), feat([(0, 0), (500, 0), (1000, 0)], 80, 'Variable')]
+    new = [feat([(0, 1), (600, 1), (1000, 1)], 100), feat([(0, 1), (400, 1), (1000, 1)], 80, 'Variable')]
+    fails, d = self.redrawn(old, new)
+    self.assertEqual((fails, d['redrawn']['lowered_km'], d['redrawn']['raised_km']), ([], 0.0, 0.0))
+    _, d = self.redrawn(old, [new[0], feat([(0, 1), (400, 1), (1000, 1)], 60, 'Variable')])
+    self.assertAlmostEqual(d['redrawn']['lowered_km'], 1.0, delta=0.01)
+
+  def test_a_school_zone_above_40_needs_a_person(self):
+    before = [feat([(0, 0), (1000, 0)], 50), feat([(-10, 0), (10, 0)], 40, 'School')]
+    self.assertEqual(self.redrawn(before, before)[0], [])
+    fails, d = self.redrawn(before, [before[0], feat([(-10, 0), (10, 0)], 60, 'School')])
+    self.assertEqual(d['school_above'], [0, 1])
+    self.assertTrue(any('School lines or school zones above 40' in f for f in fails), fails)
+
   def test_a_road_moved_further_is_compared_with_the_line_that_went(self):
     for y, km in ((30, (3.0, 0.0)), (60, (0.0, 3.0))):  # 30 m: the same road drawn more exactly; 60 m: a new one
       _, d = self.redrawn([feat([(0, 0), (3000, 0)], 100)], [feat([(0, y), (1500, y), (3000, y)], 100)])
@@ -250,6 +315,7 @@ class TestBuilderCli(unittest.TestCase):
     fails, d = self.redrawn(old, old + [feat([(0, 300), (40000, 300)], 110)])
     self.assertEqual(fails, [])
     self.assertAlmostEqual(d['redrawn']['new_road_fast_km'], 40.0, delta=0.05)
+    self.assertEqual([(x['to'], round(x['km'])) for x in d['redrawn']['new_road_examples']], [(110, 40)])  # listed all the same
     fails, d = self.redrawn(old, old + [feat([(0, 300), (52000, 300)], 110)])
     self.assertTrue(any('no road' in f for f in fails), fails)
 

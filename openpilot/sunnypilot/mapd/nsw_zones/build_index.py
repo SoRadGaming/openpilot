@@ -22,9 +22,10 @@ directory is enough. Exits non-zero (2) and writes no index if a gate fails:
     passes it only on a manual `force` run):
       school zones and School lines within +-5 %; any change in the number of Variable lines (each one drawn on a
       lower static zone publishes the higher value); base lines whose limit went up: > 20 km, or any to 90+ km/h;
-      > 50 km of 90+ km/h lines on roads the previous release did not have (--previous-index). A line drawn exactly as
-      before is compared with itself; a re-drawn one with the old line at the same place running the same way, so a
-      road TfNSW only drew again, at the limit it had, is no finding (redrawn_diff)
+      > 50 km of 90+ km/h lines on roads the previous release did not have; > 5 km of short pieces now 90+ km/h; a
+      School line or school zone above 40 km/h (--previous-index). A line drawn exactly as before is compared with
+      itself; a re-drawn one with the old line at the same place running the same way, so a road TfNSW only drew again,
+      at the limit it had, is no finding (redrawn_diff)
     When only REVIEW gates failed, the index is kept as review/nsw_zones.npz for the person who looks (never a release
     file: no manifest is written)
   * the school calendar (school_days.py) covers today + 30 days for both divisions
@@ -881,6 +882,7 @@ REVIEW_TOL = 0.05  # schools and School lines within +-5 % of the previous relea
 REVIEW_RAISED_KM = 20.0  # base lines whose limit went UP: more than this many km ...
 REVIEW_RAISED_MOTORWAY_KPH = 90  # ... or any at all ending at this or more (SLA follows a new limit >= 80 by itself)
 REVIEW_NEW_FAST_KM = 50.0  # base lines of REVIEW_RAISED_MOTORWAY_KPH or more on a road the previous release did not have
+REVIEW_SCHOOL_KPH = 40  # NSW's school zones are 40 (a few 30); one more above it than in the previous release is a finding
 REVIEW_EDGE_FAST_KM = 5.0  # pieces too short to count as raised (a limit's change point that moved), to 90+, in total
 
 # Re-drawn lines (no identical line in the previous release) are compared by POSITION and DIRECTION, not by shape:
@@ -890,8 +892,10 @@ REDRAWN_STEP_M = 20.0  # a re-drawn line is checked every this many meters
 REDRAWN_NEAR_M = 15.0  # an old line this close that runs the same way is the same road ...
 REDRAWN_FAR_M = 40.0  # ... or this close, if it is gone from the new data and nothing is nearer (a road drawn more exactly)
 REDRAWN_SAME_M = 3.0  # old lines this close to each other are one road drawn twice: its higher limit counts, as in limit_diff
+#                       (and a new line this close to an old one lies on it, whether that one is gone or still there)
 REDRAWN_AXIS_DEG = 30.0
 REDRAWN_RUN_M = 100.0  # a higher limit along this much of a line is a raise; less is a change point that moved ...
+REDRAWN_GAP_M = 40.0  # (a break this short does not end the stretch: a faster road that touches or crosses the line there)
 REDRAWN_DENSE_M = 200.0  # ... unless the pieces add up to this much close together (a road drawn in many short lines)
 REDRAWN_DENSE_CELL_M = 500.0
 
@@ -1033,15 +1037,19 @@ def _samples_along(A, parts):
 
 def _old_limit_at(prev, gone, lat, lon, ux, uy, oneway):
   """The previous index's limit at each point, from the old line there that runs the same way -> (limit, -1 = no such
-  line; that line's distance in m). Nearest first: a line that is gone, within REDRAWN_NEAR_M (what was drawn again);
-  then any line within it; then a line that is gone, within REDRAWN_FAR_M."""
+  line; the lowest limit there, for a road drawn twice; that line's distance in m). It is the nearest line of the first
+  of these kinds that is there:
+    0/1 a line the point lies on (REDRAWN_SAME_M): one that is gone, then one that is still there
+    2/3 a line within REDRAWN_NEAR_M: one that is gone (what was drawn again), then one that is still there
+    4   a line that is gone, within REDRAWN_FAR_M
+    5   for a One Way line, one that is gone and ran the other way (a line turned round is no new road)"""
   g = json.loads(bytes(np.asarray(prev['meta_json'])).decode('utf-8'))['grid']
   keys, start = np.asarray(prev['b_grid_keys'], np.int64), np.asarray(prev['b_grid_start'], np.int64)
   items = np.asarray(prev['b_grid_items'], np.int64)
   N = len(lat)
-  limit, dist = np.full(N, -1, np.int64), np.full(N, np.nan)
+  limit, low, dist = np.full(N, -1, np.int64), np.full(N, 1 << 30, np.int64), np.full(N, np.nan)
   if not N or not len(keys):
-    return limit, dist
+    return limit, low, dist
   kx, ky = 1e-6 * M_PER_DEG_LON_EQ * np.cos(np.radians(lat * 1e-6)), 1e-6 * M_PER_DEG_LAT
   r = REDRAWN_FAR_M + float(g['pad_m'])
   row = [np.floor((lat + s * r / ky - g['lat0_e6']) / g['dlat_e6']).astype(np.int64) for s in (-1, 1)]
@@ -1071,13 +1079,16 @@ def _old_limit_at(prev, gone, lat, lon, ux, uy, oneway):
   d = np.hypot(px, py)
   c = (dx * ux[pt] + dy * uy[pt]) / np.sqrt(L2)
   both_oneway = oneway[pt] & (np.asarray(prev['b_part_dir'])[part] == DIR_CODE['One Way'])
-  ok = (d <= REDRAWN_FAR_M) & (np.where(both_oneway, c, np.abs(c)) >= math.cos(math.radians(REDRAWN_AXIS_DEG)))
+  ok = (d <= REDRAWN_FAR_M) & (np.abs(c) >= math.cos(math.radians(REDRAWN_AXIS_DEG)))
+  turned = (both_oneway & (c < 0))[ok]
   pt, part, px, py, d = pt[ok], part[ok], px[ok], py[ok], d[ok]
   if not len(pt):
-    return limit, dist
+    return limit, low, dist
   was, speed = gone[part], np.asarray(prev['b_part_speed'], np.int64)[part]
-  tier = np.where(d <= REDRAWN_NEAR_M, np.where(was, 0, 1), np.where(was, 2, 3))
-  use = tier < 3
+  tier = np.select(
+    [turned, d <= REDRAWN_SAME_M, d <= REDRAWN_NEAR_M, was], [np.where(was, 5, 9), np.where(was, 0, 1), np.where(was, 2, 3), np.full(len(d), 4)], 9
+  )
+  use = tier < 9
   pt, px, py, d, tier, speed = pt[use], px[use], py[use], d[use], tier[use], speed[use]
   o = np.lexsort((d, tier, pt))
   pt, px, py, d, tier, speed = pt[o], px[o], py[o], d[o], tier[o], speed[o]
@@ -1085,8 +1096,9 @@ def _old_limit_at(prev, gone, lat, lon, ux, uy, oneway):
   best = np.repeat(first, np.diff(np.append(first, len(pt))))  # each pair -> its point's best line
   same = (tier == tier[best]) & (np.hypot(px - px[best], py - py[best]) <= REDRAWN_SAME_M)
   np.maximum.at(limit, pt[same], speed[same])
+  np.minimum.at(low, pt[same], speed[same])
   dist[pt[first]] = d[first]
-  return limit, dist
+  return limit, low, dist
 
 
 def _dense(lat, lon, m, pick):
@@ -1110,51 +1122,51 @@ def redrawn_diff(prev_arrays, new_arrays, gone, parts, speeds, batch=20000):
   position and direction. gone: per old base part, True if the new data no longer has it. -> report dict, km each:
   same (as before, drawn again), raised, lowered, edge (higher, but over less than REDRAWN_RUN_M: the place where the
   limit changes moved), new_road (no old line there); *_fast_km: of it REVIEW_RAISED_MOTORWAY_KPH or more; offset_*_m:
-  how far the lines moved; examples."""
+  how far the lines moved; raised_examples, new_road_examples (the longest 90+ ones, from REDRAWN_RUN_M)."""
   parts, speeds = np.asarray(parts, np.int64), np.asarray(speeds, np.int64)
   oneway_all = np.asarray(new_arrays['b_part_dir']) == DIR_CODE['One Way']
-  S = [[] for _ in range(7)]
+  S = [[] for _ in range(8)]
   for b in range(0, len(parts), batch):
     p = parts[b : b + batch]
     own, lat, lon, ux, uy, m = _samples_along(new_arrays, p)
     for q in range(0, len(own), batch):
       s = slice(q, q + batch)
-      old, dist = _old_limit_at(prev_arrays, gone, lat[s], lon[s], ux[s], uy[s], oneway_all[p[own[s]]])
-      for acc, v in zip(S, (own[s] + b, lat[s], lon[s], m[s], old, dist, speeds[own[s] + b]), strict=True):
+      old, low, dist = _old_limit_at(prev_arrays, gone, lat[s], lon[s], ux[s], uy[s], oneway_all[p[own[s]]])
+      for acc, v in zip(S, (own[s] + b, lat[s], lon[s], m[s], old, low, dist, speeds[own[s] + b]), strict=True):
         acc.append(v)
-  own, lat, lon, m, old, dist, new = (np.concatenate(x) if x else np.zeros(0) for x in S)
+  own, lat, lon, m, old, low, dist, new = (np.concatenate(x) if x else np.zeros(0) for x in S)
   own = own.astype(np.int64)
   fast = new >= REVIEW_RAISED_MOTORWAY_KPH
-  none, up, down = old < 0, (old >= 0) & (new > old), new < old
-  # runs of a higher limit along one line
-  brk = np.ones(len(own), bool)
-  brk[1:] = (own[1:] != own[:-1]) | (up[1:] != up[:-1])
+  none, up, down = old < 0, (old >= 0) & (new > old), (old >= 0) & (new < low)
+  # stretches of a higher limit along one line (u: the points that have one; run: the stretch of each)
+  u, end = np.nonzero(up)[0], np.cumsum(m)
+  brk = np.ones(len(u), bool)
+  brk[1:] = (own[u[1:]] != own[u[:-1]]) | (end[u[1:]] - m[u[1:]] - end[u[:-1]] > REDRAWN_GAP_M)
   run = np.cumsum(brk) - 1
-  run_m = np.bincount(run, m) if len(run) else np.zeros(0)
-  raised = up & (run_m[run] >= REDRAWN_RUN_M) if len(run) else up
+  raised = np.zeros(len(own), bool)
+  raised[u] = np.bincount(run, m[u])[run] >= REDRAWN_RUN_M
   raised |= _dense(lat, lon, m, up & fast) | _dense(lat, lon, m, up & ~fast)
   edge = up & ~raised
 
   def km(mask):
     return round(float(m[mask].sum()) / 1000.0, 3)
 
-  ex = []
   ptype = np.asarray(new_arrays['b_part_type'])
-  if raised.any():
-    f = np.nonzero(raised & brk)[0]
-    for i in f[np.lexsort((-run_m[run[f]], ~fast[f]))][:40]:  # to 90+ first, then by length
-      w = (run == run[i]) & raised
-      t = int(ptype[parts[own[i]]])
-      ex.append(
-        {
-          'type': TYPES[t] if t < len(TYPES) else t,
-          'from': int(old[w].min()),
-          'to': int(new[i]),
-          'km': round(float(m[w].sum()) / 1000.0, 3),
-          'lat': round(float(lat[i]) * 1e-6, 5),
-          'lon': round(float(lon[i]) * 1e-6, 5),
-        }
-      )
+
+  def example(at, length, was=None):
+    t = int(ptype[parts[own[at]]])
+    d = {'type': TYPES[t] if t < len(TYPES) else t} | ({} if was is None else {'from': int(was)})
+    return d | {'to': int(new[at]), 'km': round(float(length) / 1000.0, 3), 'lat': round(float(lat[at]) * 1e-6, 5), 'lon': round(float(lon[at]) * 1e-6, 5)}
+
+  hit = raised[u]
+  ids, f = np.unique(run[hit], return_index=True)
+  f = u[hit][f]  # where each raised stretch starts
+  run_m = np.bincount(run[hit], m[u[hit]])[ids]
+  ex = [example(f[i], run_m[i], old[u[hit & (run == ids[i])]].min()) for i in np.lexsort((-run_m, ~fast[f]))[:40]]  # to 90+ first, then by length
+  nf = np.nonzero(none & fast)[0]
+  line, f = np.unique(own[nf], return_index=True)
+  line_m = np.bincount(own[nf], m[nf])[line]
+  ex_new = [example(nf[f[i]], line_m[i]) for i in np.argsort(-line_m)[:10] if line_m[i] >= REDRAWN_RUN_M]
   got = dist[~none]
   return {
     'lines': int(len(parts)),
@@ -1162,7 +1174,7 @@ def redrawn_diff(prev_arrays, new_arrays, gone, parts, speeds, batch=20000):
     'same_fast_km': km(~none & ~up & ~down & fast),
     'raised_km': km(raised),
     'raised_fast_km': km(raised & fast),
-    'lowered_km': km(down & ~none),
+    'lowered_km': km(down),
     'edge_km': km(edge),
     'edge_fast_km': km(edge & fast),
     'new_road_km': km(none),
@@ -1170,7 +1182,14 @@ def redrawn_diff(prev_arrays, new_arrays, gone, parts, speeds, batch=20000):
     'offset_median_m': round(float(np.median(got)), 1) if len(got) else None,
     'offset_p95_m': round(float(np.percentile(got, 95)), 1) if len(got) else None,
     'raised_examples': ex,
+    'new_road_examples': ex_new,
   }
+
+
+def _school_above(A):
+  """How many School lines and school zones have a limit above REVIEW_SCHOOL_KPH."""
+  line = np.asarray(A['o_part_speed'])[np.asarray(A['o_part_type']) == TYPE_CODE['School']]
+  return int((line > REVIEW_SCHOOL_KPH).sum()) + int((np.asarray(A['s_speed']) > REVIEW_SCHOOL_KPH).sum())
 
 
 def limit_raise_gates(prev_index, new_arrays):
@@ -1202,6 +1221,9 @@ def limit_raise_gates(prev_index, new_arrays):
       f"{REVIEW}{rd['edge_fast_km']:.1f} km of short pieces of re-drawn lines are now {REVIEW_RAISED_MOTORWAY_KPH}+ km/h "
       + f"where the limit was lower (> {REVIEW_EDGE_FAST_KM:.0f} km)"
     )
+  rep['school_above'] = [_school_above(prev), _school_above(new_arrays)]
+  if rep['school_above'][1] > rep['school_above'][0]:
+    fails.append(f"{REVIEW}{rep['school_above'][1]} School lines or school zones above {REVIEW_SCHOOL_KPH} km/h (before: {rep['school_above'][0]})")
   return fails, rep
 
 
@@ -1625,6 +1647,8 @@ def main(argv=None):
     for how, xs in (('drawn as before', lr_rep['raised_examples']), ('re-drawn', rd['raised_examples'])):
       for x in xs:
         log(f"  raised, {how}: {x['type']} {x['from']} -> {x['to']} km/h, {x['km']} km, at {x['lat']}, {x['lon']}")
+    for x in rd['new_road_examples']:
+      log(f"  new road: {x['type']} {x['to']} km/h, {x['km']} km, at {x['lat']}, {x['lon']}")
   elif not a.previous_index:
     warnings.append('no previous index given: the raised-limits review gate is skipped')
   for g in rv_fails + lr_fails:
@@ -1723,7 +1747,7 @@ def main(argv=None):
     'parameters': {'simplify_m': a.simplify_m, 'chunk_segments': CHUNK},
     'gates': {'passed': not gates, 'failures': gates, 'warnings': warnings, 'self_test_good_share': st_rep.get('good_share')},
     'review': {k: lr_rep.get(k) for k in ('raised_km', 'raised_fast_km', 'lowered_km', 'new_km', 'new_fast_km')}
-    | {'redrawn': {k: v for k, v in (lr_rep.get('redrawn') or {}).items() if k != 'raised_examples'}}
+    | {'redrawn': {k: v for k, v in (lr_rep.get('redrawn') or {}).items() if not k.endswith('_examples')}}
     | {'flagged': rv_fails + lr_fails, 'allowed_by_hand': bool(a.allow_review)},
     'builder': 'openpilot/sunnypilot/mapd/nsw_zones/build_index.py',
   }

@@ -1436,6 +1436,8 @@ MPC); in opendbc `test_elesys_stop.py` 35. Its review: `test_e2e_stop.py` 13, `t
 `speedhold-0101` (2027-01-01, C): `test_speed_hold.py` 23 (new), `test_planner_hook_order.py` 9, `test_driving_settings.py` 12.
 `small-0101` (2027-01-01, UF+UP, on `limit-0101`): `test_settings_unknown_values.py` 2 (new), `test_e2e_alerts_helper.py` 3 (new),
 `test_upload_marker.py` 1 (new), `test_uploader.py` 8, `test_deleter.py` 8, `test_deleter_policy.py` 50, `test_msg_validity.py` 11.
+`nsw-0101` (2027-01-01, NSW, on `next-0101`): `openpilot/sunnypilot/mapd/nsw_zones/tests/test_build_index.py` 23 (12 new: re-drawn
+roads, the school-zone limit, the index kept for review).
 
 **opendbc.** `test_elesys.py` and the safety tests are ordinary unittest modules. The two tuner scripts are not:
 
