@@ -31,7 +31,7 @@ also stopped for roads that were only drawn again, and it could not see a raised
 * **Data that was held back is kept for 30 days** on the run's page, so that it can be looked at. It is never published from there.
 * **The run's page lists the raised stretches and the longest new roads at 90 or more**, with their positions.
 
-The second and the last two need the matching change to the job itself, in `SoRadGaming/openpilot`.
+The last two need the matching change to the job itself, in `SoRadGaming/openpilot`. The others work without it.
 
 ### What it cannot see
 
