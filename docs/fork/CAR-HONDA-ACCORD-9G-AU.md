@@ -2303,7 +2303,7 @@ The comma 4 runs the small UI. It has no Cruise or Vehicle panel, so neither pag
   (`now_confirm.ComingLimit`, push9 review: a second copy disagreed on 10f/112/129/12a, once opening 'now' with no card on
   screen), and over 22 routes the planner's windows sit on the HUD's to the frame. The key is the way of limit + offset,
   the number the card shows; with `HudApproachingLimit` off nothing arms; a press while the card is hidden by an
-  alert or the lane-block tile still counts (the cluster flash is the feedback then). Replays:
+  alert or the lane-block sign still counts (the cluster flash is the feedback then). Replays:
   `CHANGELOG_SERIAL_STEERING.md`, push9 and sla-flash. (Since 2026-12-27 there is no card: what it said is in the black side
   panel, README, 'The black side panel'.)
 - **One press, one number (limit-1227, 2026-12-27, not car-gated: non-PCM cruise, area SL; branch, not driven).** The

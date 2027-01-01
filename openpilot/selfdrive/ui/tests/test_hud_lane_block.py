@@ -244,8 +244,10 @@ class TestSign(OpenpilotTestCase):
     old, HS.hud_settings.settings, next_ = HS.hud_settings.settings, HS.ALL_ON, HS.hud_settings._next
     HS.hud_settings._next = float("inf")
     try:
-      s = Sign()
-      assert s.run(BLOCKED, 1.0, alert=alert("speedLimitPreActive", text="Press - to confirm speed limit"))[-1][1] == 1.0
+      for a in (alert("speedLimitPreActive", text="Press - to confirm speed limit"), alert("speedLimitChanged", text="Set speed changed")):
+        s = Sign()
+        assert s.run(BLOCKED, 1.0, alert=a)[-1][1] == 1.0
+        assert any(r[2] for r in s.run(NUDGED, 0.5, alert=a)), "a refused nudge flashes it, but has no chime (test_lane_block_alert.py)"
     finally:
       HS.hud_settings.settings, HS.hud_settings._next = old, next_
 
@@ -319,6 +321,20 @@ class TestRoadEdgeLines(OpenpilotTestCase):
     dip = a[90:96]
     assert min(dip) > 140, f"one lost message does not blink it {dip}"
 
+  def test_a_number_the_model_could_not_give(self):
+    """NaN for the lane line: as a line the model sees, which is what upstream's 'line < 0.25' makes of it. For the edge: an edge
+    it does not see. It never raises, and the next good message draws as ever: nothing of it stays in the filter."""
+    nan, inf = float("nan"), float("inf")
+    normal = self.colors([(0.1, 0.2, 2.0)])[-1]
+    assert normal[3] > 170
+    for bad, as_ in (((nan, 0.2), (0.9, 0.2)), ((0.1, nan), (0.1, 1.0)), ((nan, nan), (0.9, 1.0)), ((inf, 0.2), (0.9, 0.2)),
+                     ((-inf, 0.2), (0.1, 0.2)), ((0.1, inf), (0.1, 1.0)), ((0.1, -inf), (0.1, 0.0))):
+      for i in (0, 1):
+        rows, same = (self.colors([(*x, 0.3), (0.1, 0.2, 2.0), (*x, 0.3), (0.1, 0.2, 2.0)], i=i) for x in (bad, as_))
+        assert rows == same, f"{bad} is drawn as {as_}"
+        assert rows[-1] == rows[137] == normal, f"{bad}: the next good message {rows[-1]}"
+      assert self.colors([(*bad, 0.3)], self.sign()) == self.colors([(*as_, 0.3)], self.sign()), bad
+
   def test_white_while_the_sign_says_edge_and_orange_with_its_flashes(self):
     steps = [(0.9, 0.2, 0.3)]
     white = self.colors(steps, self.sign())[-1]
@@ -368,7 +384,7 @@ ar_mod.time = types.SimpleNamespace(monotonic=lambda: clock["t"])   # the turn-s
 rl.set_target_fps(0)   # the clock is the test's: no waiting for 60 frames a second
 LCS, LCD = log.LaneChangeState, log.LaneChangeDirection
 DT = 1 / 60
-TILE_OFF = {**ON, HS.PARAM_LANE_BLOCK: False}
+SIGN_OFF = {**ON, HS.PARAM_LANE_BLOCK: False}
 PANEL, WHEEL, TAB, TAB_MAP = (0, 174, 72, 240), (0, 174, 72, 240), (470, 148, 536, 240), (209, 148, 275, 240)
 PATCH = (10, 174, 82, 240)
 STEER_LEFT = ("preLaneChangeLeft/warning", "Steer Left", "Confirm Lane Change", "mid", "normal")
@@ -688,7 +704,7 @@ for name, (sc, kw) in {"cruise": ({}, {}), "steer left": (dict(alert=STEER_LEFT)
 for name, al in (("setting off", ROAD_EDGE), ("setting off, refused", ROAD_EDGE)):
   imgs = []
   for stock in (False, True):
-    d = Drive(params=TILE_OFF, no_sign=stock, stock_edges=stock)
+    d = Drive(params=SIGN_OFF, no_sign=stock, stock_edges=stock)
     d.say(dict(alert=al), **BLOCK["left"], refused="refused" in name).go(1.5, fps=20)
     imgs.append(d.see(None if stock else name.replace(", ", "_").replace(" ", "_")))
     d.done()
@@ -752,9 +768,10 @@ def edges(name, road_=None, params=ON, **lane_):
 
 out["edges"] = {
   "driving": edges("driving"), "line not seen": edges("line_not_seen", dict(lines=0.1)),
+  "line NaN": edges("line_nan", dict(lines=float("nan"))), "setting off, line NaN": edges("setting_off_line_nan", dict(lines=float("nan")), params=SIGN_OFF),
   "refused left": edges("refused_left", **BLOCK["left"]), "refused right": edges("refused_right", **BLOCK["right"]),
-  "car right": edges("car_right", lc="pre", car=True), "setting off": edges("setting_off", params=TILE_OFF),
-  "setting off, line not seen": edges("setting_off_line_not_seen", dict(lines=0.1), params=TILE_OFF)}
+  "car right": edges("car_right", lc="pre", car=True), "setting off": edges("setting_off", params=SIGN_OFF),
+  "setting off, line not seen": edges("setting_off_line_not_seen", dict(lines=0.1), params=SIGN_OFF)}
 out["overlaps"] = overlaps
 print("RESULT " + json.dumps(out), flush=True)
 '''
@@ -870,6 +887,8 @@ class TestLaneBlockRender(OpenpilotTestCase):
     e = self.r["edges"]
     assert e["driving"] == {"left": [0, None], "right": [0, None]}, "none in normal driving"
     assert e["car right"] == {"left": [0, None], "right": [0, None]}
+    # no number for the lane line: no green edge, as upstream, whose edge is the white one then
+    assert e["line NaN"] == e["driving"] and e["setting off, line NaN"] == e["setting off"], (e["line NaN"], e["setting off, line NaN"])
     for side in ("left", "right"):
       n, (r, g, b) = e["line not seen"][side]
       assert n > 100 and g > 2 * r and g > 2 * b, f"green where it stands in {e['line not seen']}"

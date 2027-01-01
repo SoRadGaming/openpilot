@@ -45,7 +45,7 @@ NUDGE_HOLD_FRAMES = 4
 # FORK(HUD): a refused nudge re-arms once the wheel has been let go for this many model frames (0.2 s, as a light push
 # must be held): route 120 t 487.7-488.4 is one push into a road edge with a single 50 ms dip under steeringPressed
 NUDGE_RELEASE_FRAMES = 4
-# FORK(HUD): and nudge_refused rises (the chime and the tile's flash) at most once in this many model frames (2 s): a hand
+# FORK(HUD): and nudge_refused rises (the chime and the sign's flash) at most once in this many model frames (2 s): a hand
 # that wobbles or pulses on the wheel must not chime on every wobble - route d8 t 452.0-457.3 chimed five times in
 # 5.3 s, two of them 0.4 s apart. A nudge inside it is refused as ever, silently, and must be let go before the next
 # one counts
@@ -82,7 +82,7 @@ NUDGE_REFUSED_GAP_FRAMES = int(2.0 / DT_MDL)
 # As upstream, only the blinker's rising edge arms a change: one switched on
 # below the floor, or still on after its waiting change was dropped under the
 # hysteresis, arms nothing until it is switched on again at the floor. In the
-# band a nudge is not a refused one (no chime, no tile); it waits for the floor.
+# band a nudge is not a refused one (no chime, no sign); it waits for the floor.
 # Both are left for the owner (CAR doc 10.2 rule 3 has the replayed
 # alternatives). Every car not in the table keeps LANE_CHANGE_SPEED_MIN exactly.
 LANE_CHANGE_SPEED_FLOOR = {

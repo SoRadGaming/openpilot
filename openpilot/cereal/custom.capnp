@@ -402,7 +402,7 @@ struct OnroadEventSP @0xda96579883444c35 {
     # FORK(HONDA_ACCORD_9G_AU): stock ACC mode (HondaElesysStockAcc), shown for a few seconds at the start of a drive.
     # Same rule as above if upstream takes this ordinal.
     hondaElesysStockAcc @31;
-    # FORK(HUD): one prompt chime for a lane-change nudge refused by a block, with the comma 4's lane-block tile on
+    # FORK(HUD): one prompt chime for a lane-change nudge refused by a block, with the comma 4's lane-block sign on
     # (HudLaneBlock, lane_block_alert.py). Same rule as above if upstream takes this ordinal.
     laneChangeNudgeRefused @32;
     # FORK(HONDA_ACCORD_9G_AU): the car is left stock on purpose (KTuner, 2026-10-19) - a diagnostic tool talking on the

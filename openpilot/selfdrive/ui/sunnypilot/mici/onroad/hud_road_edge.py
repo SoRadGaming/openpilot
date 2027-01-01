@@ -18,6 +18,8 @@ told the driver nothing. With the setting on:
     and orange in step with the sign's two flashes. It fades with the sign. This goes by the sign of the frame before, as
     the road is drawn first.
 """
+import math
+
 import numpy as np
 import raylib_nb as rl
 
@@ -42,6 +44,10 @@ class RoadEdgeLines:
       return stock
     seen = float(np.clip(1.0 - renderer._road_edge_stds[i], 0.0, 1.0))
     line = float(renderer._lane_line_probs[i + 1])
+    # NaN, a number the model could not give: upstream's 'line < 0.25' is false for it, so the edge stands in for no line; an
+    # edge without one is not seen. It must not get into _green either: that is a filter, and it would stay there for good
+    line = 1.0 if math.isnan(line) else line
+    seen = 0.0 if math.isnan(seen) else seen
     target = min(seen, 0.7) * float(np.clip((LINE_FADES - line) / (LINE_FADES - LINE_GONE), 0.0, 1.0))
     dt, rc = 1 / gui_app.target_fps, IN_S if target > self._green[i] else OUT_S
     self._green[i] += dt / (rc + dt) * (target - self._green[i])

@@ -25,18 +25,23 @@ You picked the black bar and the corner from the sheet of pictures. Both are bui
 * **You signal right:** the same sign on a small black corner, bottom right. The steering wheel stays where it is.
 * **You push the wheel anyway:** the wall flashes orange twice, with the one chime you know. It is never orange otherwise. The
   road edge on that side flashes with it.
+* **Sometimes it flashes without the chime:** while openpilot asks you about a speed limit, and for up to 5 seconds after it says
+  that the set speed has changed. Those messages have their own sound, and it goes before this chime. The sign stays up then.
 * **The steering wheel always comes first.** When something needs the wheel, the sign is gone and the wheel is back in orange on
   that very picture, also in the middle of a flash. After any other alert the plain wheel is back just as quickly.
 * **No white road edge lines any more.** They were up all the time and said nothing. One is there only while the sign says
   'edge', on that side.
 * **The green edge line stays.** It is there where the camera does not see the lane line next to it. It now fades in and out
   slowly, where it used to jump.
-* **The sign does not flicker.** It is up for at least a second, also when the blinker was on for only a moment. It goes at once
-  when the lane change is allowed or begins.
+* **The sign does not flicker.** It is up for at least a second, also when the blinker was on for only a moment. When the lane
+  change is allowed, it waits 0.2 seconds and then fades away in 0.2 seconds. When a lane change begins, it fades away in 0.2
+  seconds, without the wait.
 * **Beside the map** there is no black bar. The left sign stands on its own black patch there, and a new speed limit sits right
   on top of it as one black box.
-* On the right the confidence ball goes away only when it is so low that the two would touch. The close follow mark is away
-  while the sign is up.
+* **On the right the sign hides the confidence ball when the ball is low.** Low means openpilot is not sure: the ball is orange
+  there, or red, and red is when it is least sure. So you do not see that while the sign is up. The ball comes back after the
+  sign, or before that if it climbs well clear of it. A high ball stays where it is. The close follow mark is away while the
+  sign is up.
 
 It is all behind the setting 'No Lane Change Sign' (before: 'Lane Change Block Tile'). With it off you get the white lines and
 the big orange alerts of the original back. When openpilot refuses a lane change has not changed.
@@ -52,9 +57,12 @@ the big orange alerts of the original back. When openpilot refuses a lane change
   than half a second. Now it comes up twice a minute, and never in one step.
 * Day and night, map open and closed, a speed limit question at the same time, and the setting off: that is the original
   picture, pixel for pixel. All of this is the real drawing code on a PC. Nobody has seen it move in the car yet.
+* One fault found in a second check and fixed: if the driving model gave no number for a lane line, the screen program stopped with
+  an error. Now it draws on, without a green edge line there, and the next good number is drawn as always.
 
 `hud_lane_block.py` (`LaneBlockSign`), `hud_road_edge.py` (new), `hud_renderer.py`, `confidence_ball.py`, and small places in the two
-files of upstream's, `augmented_road_view.py` and `model_renderer.py`. Tests: `test_hud_lane_block.py` (39, new for the sign).
+files of upstream's, `augmented_road_view.py` and `model_renderer.py`. Tests: `test_hud_lane_block.py` (40, new for the sign),
+`test_lane_block_alert.py` (16).
 
 ## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
 

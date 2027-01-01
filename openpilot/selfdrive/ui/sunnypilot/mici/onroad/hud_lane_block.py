@@ -19,20 +19,26 @@ into a white wall, with the word 'edge', or into a small white car, with the wor
     where the tab is (ConfidenceBallSP.gives_way), close follow's mark while it is up.
   * A nudge toward the blinker that the block refused (modelDataV2SP.laneChangeNudgeRefused, from DesireHelper) flashes the
     wall, or the car, orange twice, and selfdrived chimes once for it: both on the flag's rising edge, which DesireHelper
-    lets come at most once in 2 s, so the flash and the chime are a pair. Orange only then.
+    lets come at most once in 2 s. An alert that is up can leave out either (below). Orange only then.
   * The road edge on that side is a white line while the sign says 'edge', and flashes with the wall (hud_road_edge.py).
 
 THE WHEEL COMES FIRST. The sign is gone on the frame any alert comes that draws something, the lane-change ones aside, on
 the frame the wheel has a warning to show, whether or not its alert draws anything, and on the frame openpilot stops
 steering - in the middle of a flash too. The wheel is then there, and orange from its first frame for a warning
 (HudRendererSP.set_wheel_critical_icon). Upstream's wheel is drawn on every frame, and the sign over it, so nothing
-about the wheel waits for the sign. A nudge refused while an alert is up is not flashed, nor chimed for where that alert is
-at LOW or above (the chime is Priority.LOWER).
+about the wheel waits for the sign.
+
+A NUDGE REFUSED WHILE AN ALERT IS UP. If the alert draws something the sign is gone, so nothing flashes; if it draws nothing
+over the road the sign is up, and flashes. The chime is Priority.LOWER: it does not play while an alert at LOW or above is up.
+So the wall flashes WITHOUT the chime while the speed limit's question is up, whose box is in the side panel (hud_bar.py), and
+for the 5 s of 'set speed changed' and its like: all LOW, and drawn as nothing (hud_model.COMPACT_LIMIT, with
+HudCompactLimitPrompts on).
 
 NO FLICKER. The sign says what the model's message says now, never a guess, but it does not come and go with every message:
 once up it stays MIN_S if the request is dropped, and until both flashes are over; a block that lets go for less than GAP_S
-leaves it up. When the lane change is allowed it goes after GAP_S, when one starts at once: openpilot is then doing what the
-sign says it will not. It fades in and out in FADE_S: first the black, then what is on it, so it never lies on the wheel.
+leaves it up. When the lane change is allowed it starts to go after GAP_S, when one starts on that frame: openpilot is then
+doing what the sign says it will not. It fades in and out in FADE_S: first the black, then what is on it, so it never lies on
+the wheel. Only what cuts it (above) leaves out the fade.
 """
 from dataclasses import dataclass
 

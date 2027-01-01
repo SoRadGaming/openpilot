@@ -16,11 +16,13 @@ With the sign on, on a comma 4 only:
     NUDGE_FIRM and a stale gateway torque) raises laneChangeNudgeRefused on its rising edge: one size-none alert with
     one 'prompt' chime per refused nudge, never repeated while it is held. DesireHelper lets the flag rise at most once
     in 2 s (NUDGE_REFUSED_GAP_FRAMES) - the limit lives there, not here, because the UI flashes the sign on the same
-    rising edge: one source, so the flash and the chime are always a pair.
-  * with another alert on screen (LOW and up) the chime (Priority.LOWER) does not play and the sign is not drawn: a
-    refused nudge then has no answer, and that alert has the screen and the sound. A banner at LOWER or LOWEST
-    (such as experimental mode switched, bookmark saved, startup, the EPS-latched reminder) is the exception: the chime takes
-    its place for 0.2 s and plays, and the sign stays undrawn.
+    rising edge: one source for the chime and the flash.
+  * with another alert at LOW or above up the chime (Priority.LOWER) does not play: that alert has the sound. If it draws
+    something it has the screen too, the sign is not drawn, and a refused nudge has no answer. The speed limit's question
+    and the set speed notices (speedLimitPreActive / Changed / Active / Pending, all LOW) draw nothing over the road with
+    HudCompactLimitPrompts on: the sign stays, and a refused nudge flashes it without the chime. A banner at LOWER or LOWEST
+    (such as experimental mode switched, bookmark saved, startup, the EPS-latched reminder) is the other way round: the
+    chime takes its place for 0.2 s and plays, and the sign stays undrawn.
 With it off, or on any other device (the comma 3X keeps its own alerts), selfdrived is as upstream.
 """
 from openpilot.cereal import log, custom
@@ -56,7 +58,7 @@ class LaneBlockAlert:
     return [EventNameSP.laneChangeNudgeRefused] if rising else []
 
   def drop_block_alerts(self, alerts: list, alerts_sp: list) -> tuple[list, list]:
-    """selfdrived's update_alerts(): the two block alerts dropped while the tile is on."""
+    """selfdrived's update_alerts(): the two block alerts dropped while the sign is on."""
     if not self.on:
       return alerts, alerts_sp
     return ([a for a in alerts if not a.alert_type.startswith(DROPPED)],
