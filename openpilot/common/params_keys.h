@@ -421,7 +421,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NswZonesStatus", {PERSISTENT, STRING}},
     {"Offroad_OSMUpdateRequired", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_DrivingModelReset", {PERSISTENT, JSON}},  // FORK(MODELS): the picked model was dropped; until one is picked again
-    {"Offroad_NswZonesStale", {CLEAR_ON_MANAGER_START, JSON}},  // FORK(NSW-ZONES): old data / school calendar ending
+    {"Offroad_NswZonesStale", {CLEAR_ON_MANAGER_START, JSON}},  // FORK(NSW-ZONES): data not checked / school calendar ending
     // FORK(SPEED-LIMIT): mapd_manager re-requests the OSM tiles once per boot when offroad, unmetered and a week old.
     {"OsmAutoUpdateWeekly", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"OsmDbUpdatesCheck", {CLEAR_ON_MANAGER_START, BOOL}},  // mapd database update happens with device ON, reset on boot

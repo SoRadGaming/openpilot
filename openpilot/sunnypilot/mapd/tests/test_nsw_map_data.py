@@ -372,11 +372,62 @@ class TestNswMapData(NswMapDataHarness):
     md.data_version = "2026-09-01"
     md.calendar_end = datetime.date(2028, 1, 28)
     assert md.stale_alert(datetime.date(2026, 10, 1)) is None
-    assert "days old" in (md.stale_alert(datetime.date(2026, 12, 1)) or "")
+    assert "for 91 days (data from 2026-09-01)" in (md.stale_alert(datetime.date(2026, 12, 1)) or "")
     assert "calendar ends 2028-01-28" in (md.stale_alert(datetime.date(2027, 12, 1)) or "")
     md.params.values["SpeedLimitNswZones"] = MODE_OFF
     self.tick(md)
     assert md.stale_alert(datetime.date(2027, 12, 1)) is None
+
+  def _status(self, **fields):
+    dl.write_json_atomic(os.path.join(self.dir, dl.STATUS_NAME), fields)
+
+  def test_a_check_clears_the_stale_alert(self):
+    """The owner's case of 2027-01-01: data of 11 October, nothing newer released. Update answered "up to date" and the
+    alert stayed for good."""
+    md = self.make(MODE_LIVE)
+    md.data_version, md.calendar_end = "2026-10-11", datetime.date(2028, 1, 28)
+    day = datetime.date(2027, 1, 1)
+    noon = datetime.datetime(2027, 1, 1, 12, 0).timestamp()
+    assert "82 days" in (md.stale_alert(day) or ""), "never checked"
+    self._status(last_attempt=noon, last_result="no network")
+    assert md.stale_alert(day) is not None, "a check that failed changes nothing"
+    self._status(last_check=noon, last_result="up to date")
+    assert md.stale_alert(day) is None, "checked today: there is nothing more to do"
+    assert md.stale_alert(day + datetime.timedelta(days=nmd.STALE_DATA_DAYS)) is None
+    assert "for 61 days (data from 2026-10-11)" in (md.stale_alert(day + datetime.timedelta(days=61)) or ""), "comes back"
+    # a check never hides the calendar's end
+    assert "calendar ends" in (md.stale_alert(datetime.date(2027, 12, 1)) or "")
+
+  def test_a_bad_check_date_does_not_hide_the_stale_alert(self):
+    md = self.make(MODE_LIVE)
+    md.data_version, md.calendar_end = "2026-10-11", datetime.date(2028, 1, 28)
+    day = datetime.date(2027, 1, 1)
+    for bad in (datetime.datetime(2031, 1, 1).timestamp(), 86400.0, 1e30, -5.0, "soon", None, [1]):
+      self._status(last_check=bad)
+      assert "82 days" in (md.stale_alert(day) or ""), bad
+    with open(os.path.join(self.dir, dl.STATUS_NAME), 'w') as f:
+      f.write("{cut sho")
+    assert "82 days" in (md.stale_alert(day) or "")
+
+  def test_pressing_update_clears_the_alert_end_to_end(self):
+    """The real updater, the real status file, mapd_manager's own alert: 'up to date' and the alert goes."""
+    from openpilot.sunnypilot.mapd import mapd_manager as mm
+    md = self.make(MODE_LIVE)
+    today = datetime.datetime.now().date()
+    md.data_version, md.calendar_end = str(today - datetime.timedelta(days=82)), today + datetime.timedelta(days=400)
+    calls = []
+    with mock.patch.object(mm, "set_offroad_alert", lambda *a: calls.append(a)), \
+         mock.patch("openpilot.common.time_helpers.system_time_valid", lambda: True):
+      shown = mm.update_nsw_alert(md, "")
+      assert "82 days" in shown and calls[-1][1] is True
+      up = dl.NswZonesUpdater(md.params, d=self.dir, sm=SimpleNamespace())
+      up._result, up._forced = dl.FetchResult(False, why="failed: ConnectionError"), True
+      up._finish()
+      shown = mm.update_nsw_alert(md, shown)
+      assert "82 days" in shown and len(calls) == 1
+      up._result, up._forced = dl.FetchResult(True, changed=False, why="up to date", data_version=md.data_version), True
+      up._finish()
+      assert mm.update_nsw_alert(md, shown) == "" and calls[-1] == ("Offroad_NswZonesStale", False, None)
 
   def test_the_offroad_alert_is_written_only_on_a_change(self):
     from openpilot.sunnypilot.mapd import mapd_manager as mm

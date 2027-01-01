@@ -29,7 +29,7 @@ can be switched to log-only or off at any time (see [Modes and params](#modes-an
 | `openpilot/sunnypilot/selfdrive/controls/lib/speed_limit/speed_limit_resolver.py` | Age fix, tunnel pass-through (states 4 and 7), settle window. |
 | `openpilot/cereal/custom.capnp` | `LiveMapDataSP.nswZone @6`. **Merge hazard:** it sits on an upstream struct at the next free ordinal. If upstream sunnypilot ever adds its own `@6` to `LiveMapDataSP`, one side must be renumbered, and routes logged before that decode wrongly with the other schema. Check this on every upstream merge. |
 | `openpilot/common/params_keys.h` | `SpeedLimitNswZones`, `NswZonesAutoUpdate`, `NswZonesUpdateCheck`, `NswZonesVersion`, `NswZonesStatus` (2026-10-09), `Offroad_NswZonesStale`. |
-| `openpilot/selfdrive/selfdrived/alerts_offroad.json` | `Offroad_NswZonesStale`: data over 60 days old, or the school calendar ending within 60 days. |
+| `openpilot/selfdrive/selfdrived/alerts_offroad.json` | `Offroad_NswZonesStale`: data over 60 days old and no check for newer data for as long, or the school calendar ending within 60 days. |
 | `openpilot/selfdrive/ui/sunnypilot/mici/layouts/maps.py` | The "nsw zones" pair on the maps page. |
 | `openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml` | In sunnylink: the OSM pair in Speed Limit Settings; since 2026-10-09 the mode, the NSW pair and two info rows in their own section, "NSW Speed Zones" (before, the mode and the NSW pair sat in Speed Limit Settings too). |
 | `openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py` | Since 2026-10-09 `NswZonesVersion` and `NswZonesStatus` are in `BLOCKED_PARAMS`: the device writes them. |
@@ -388,7 +388,10 @@ The same sequences come out with yaw rate instead of yaw, and with `controlsStat
   dead reckoning the school limit is published). Publishing the base limit there would be the too-high answer.
 - **A date past the calendar** (a lapsed update): every weekday is taken as a school day, so the zone still applies in
   its hours - on holidays too, the safe error. An offroad alert (`Offroad_NswZonesStale`) warns 60 days before the
-  calendar ends, and when the data is more than 60 days old.
+  calendar ends, and when the data is more than 60 days old and nobody has checked for newer data for 60 days. The days
+  count from the last check that got an answer (`last_check` in `status.json`), so pressing update clears it within
+  seconds even when the release has nothing newer (since 2027-01-01; before, it stayed on for good). A release that gets no
+  new data shows as a red weekly run on GitHub and as the data's age on the maps page, not as an alert in the car.
 - **Coverage today** runs to 2028-01-28 (Eastern) and 2028-02-04 (Western).
   - The index carries its own copy of the calendar (`calendar_json`), and the matcher uses whichever copy, the index's
     or the code's, reaches further. A data release can therefore extend the calendar without a software update.

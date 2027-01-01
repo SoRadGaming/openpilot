@@ -15,7 +15,7 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
-## 2027-01-01 — a better check for the NSW speed-zone updates (branch `nsw-0101`, on `next-0101`; not pushed; nothing in the car's own code changes; opendbc, panda and the boards unchanged)
+## 2027-01-01 — a better check for the NSW speed-zone updates (branch `nsw-0101`, on `next-0101`; in the car only a warning changes; opendbc, panda and the boards unchanged)
 
 Once a week GitHub fetches Transport for NSW's speed zones, checks them and publishes them for the car. Since the end of October
 that check has stopped every update, so the car still has the data of 11 October. It is right to stop a limit that goes up, but it
@@ -32,6 +32,13 @@ also stopped for roads that were only drawn again, and it could not see a raised
 * **The run's page lists the raised stretches and the longest new roads at 90 or more**, with their positions.
 
 The last two need the matching change to the job itself, in `SoRadGaming/openpilot`. The others work without it.
+
+### In the car: pressing update clears the warning
+
+"NSW speed zones need attention" came up once the data was 60 days old. Update then answered "up to date", because GitHub had
+nothing newer, and the warning stayed. Now the 60 days count from the last check that got an answer, so the warning goes within
+seconds of a check, also when nothing newer exists. A check that failed (no network) does not clear it. It comes back after 60 days
+without a check, and it still comes 60 days before the school calendar ends. The maps page always shows how old the data is.
 
 ### What it cannot see
 

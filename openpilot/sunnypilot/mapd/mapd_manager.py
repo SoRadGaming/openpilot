@@ -132,10 +132,13 @@ def update_osm_db(request_allowed: bool = True) -> None:
     mem_params.put("LastGPSPosition", b"{}", block=True)
 
 
+NSW_ALERT_EVERY_S = 5  # FORK(NSW-ZONES): main_thread runs at 1 Hz
+
+
 # FORK(NSW-ZONES)
 def update_nsw_alert(nsw_map_sp, shown: str) -> str:
-  """Offroad_NswZonesStale while the data is over 60 days old or the school calendar ends within 60 days. Set only on a
-  change (it is a param write). Never raises. -> the text now shown ('' none)."""
+  """Offroad_NswZonesStale while the data is over 60 days old and was not checked for as long, or the school calendar
+  ends within 60 days. Set only on a change (it is a param write). Never raises. -> the text now shown ('' none)."""
   try:
     from openpilot.common.time_helpers import system_time_valid
     text = (nsw_map_sp.stale_alert(datetime.now().date()) or "") if system_time_valid() else shown
@@ -205,7 +208,8 @@ def main_thread():
     if nsw_updater is not None:
       nsw_updater.update()  # FORK(NSW-ZONES): never raises; the download runs in its own thread
     live_map_sp.tick()
-    if nsw_map_sp is not None and rk.frame % 60 == 0:  # FORK(NSW-ZONES): old data / an expiring school calendar
+    # FORK(NSW-ZONES): unchecked data / an expiring school calendar. Every 5 s, so it goes soon after update is pressed
+    if nsw_map_sp is not None and rk.frame % NSW_ALERT_EVERY_S == 0:
       nsw_alert = update_nsw_alert(nsw_map_sp, nsw_alert)
     rk.keep_time()
 

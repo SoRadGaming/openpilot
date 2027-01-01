@@ -67,7 +67,7 @@
   "Offroad_NswZonesStale": {
     "text": "NSW speed zones need attention. %1",
     "severity": 0,
-    "_comment": "FORK(NSW-ZONES): set by mapd_manager. Extra field: why (old data, or the school-day calendar ending)."
+    "_comment": "FORK(NSW-ZONES): set by mapd_manager. Extra field: why (no check for newer data in 60 days, or the school-day calendar ending)."
   },
   "Offroad_DrivingModelReset": {
     "text": "Driving model reset. %1 does not work with this version, so the default model will drive. Select a model in the models settings: yours again, or the default to clear this alert.",

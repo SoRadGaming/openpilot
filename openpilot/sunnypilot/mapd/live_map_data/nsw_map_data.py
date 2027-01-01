@@ -77,7 +77,7 @@ STATE_DR_ENDED = 7
 DR_STATES = (STATE_DEAD_RECKONING, STATE_DR_ENDED)  # GPS lost: NSW's value or nothing, never OSM's
 
 NO_MATCH_HOLD_S = 3.0  # a no-match this soon after a match keeps the NSW limit
-STALE_DATA_DAYS = 60  # the maps-data offroad alert: data older than this ...
+STALE_DATA_DAYS = 60  # the maps-data offroad alert: data older than this and not checked for as long ...
 CALENDAR_WARN_DAYS = 60  # ... or a school calendar ending within this
 
 GPS_MAX_AGE_S = 1.5
@@ -334,19 +334,38 @@ class NswZoneMapData(OsmMapData):
       return self._nsw_ahead() if self.state == STATE_MATCHED and self._nsw_pub > 0. else (0., 0.)
     return osm
 
+  def _last_check_day(self, today) -> date | None:
+    """The day of the last check that got an answer from the release (status.json), None when there is none. One dated
+    after today was made on a wrong clock: it would hide the alert until that day, so it does not count."""
+    try:
+      ts = float(downloader.read_status(self.dir).get('last_check') or 0.0)
+      day = datetime.fromtimestamp(ts).date() if ts > 0.0 else None
+    except (TypeError, ValueError, OverflowError, OSError):
+      return None
+    return day if day is not None and day <= today else None
+
   def stale_alert(self, today) -> str | None:
-    """Text for the offroad alert when the installed data is old or its school calendar ends soon; None otherwise.
-    today: datetime.date (the caller checks the clock is valid)."""
+    """Text for the offroad alert when nobody has looked for newer data in a while or the school calendar ends soon;
+    None otherwise. today: datetime.date (the caller checks the clock is valid).
+
+    Old data alone is not enough. When the release itself has nothing newer, a check answers "up to date", and an alert
+    that counted from the data's own date could not be cleared by anything the driver does (December 2026: the weekly
+    job had published nothing since 11 October). So the days count from the data's date or the last check that got an
+    answer, whichever is later: pressing update always clears it. A check that failed does not. The maps page shows the
+    data's own age either way."""
     if self.disabled or self.mode == MODE_OFF or self.matcher is None:
       return None
     out = []
     try:
-      age = (today - date.fromisoformat(self.data_version[:10])).days
+      data_day = date.fromisoformat(self.data_version[:10])
     except ValueError:
-      age = None
-    if age is not None and age > STALE_DATA_DAYS:
-      out.append(f"The NSW speed zone data is {age} days old ({self.data_version[:10]}). It updates weekly when parked on "
-                 + "wi-fi: check the nsw zones card on the maps page.")
+      data_day = None
+    if data_day is not None and (today - data_day).days > STALE_DATA_DAYS:
+      age = (today - max(data_day, self._last_check_day(today) or data_day)).days
+      if age > STALE_DATA_DAYS:
+        # the alert's own text comes first: "NSW speed zones need attention."
+        out.append(f"No update check for {age} days (data from {data_day}). Connect to wi-fi and press update under nsw "
+                   + "zones on the maps page.")
     end = self.calendar_end
     if end is not None and (end - today).days < CALENDAR_WARN_DAYS:
       out.append(f"The NSW school-day calendar ends {end}. After it, every weekday is taken as a school day until a "
