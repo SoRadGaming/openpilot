@@ -31,18 +31,23 @@ Until now this only wrote in the log what it would have done. Now it brakes.
   it was clearly harder.
 * **It acts only while the camera sees the car ahead slowing too.** Radar alone is not enough any more. If the camera has lost that
   car, sees another one or sees no braking, your car brakes as it did before.
-* **Your pedals come first.** With your foot on the gas openpilot does not brake, with this or without. If you lift off while the
-  car ahead is still braking, the brake comes at once.
+* **Your pedals come first.** With your foot on the gas openpilot does not brake, with this or without. If you lift off and the
+  helper has seen the car ahead braking, the brake comes at once, without the usual soft start. In the recordings that happened
+  about 1.4 times an hour, with up to 1.1 m/s² more braking than without the helper (openpilot's hardest braking is about 3).
+* **It can be wrong now and then.** That would feel like about one second of firmer braking behind a car that is already slowing,
+  and then it fades. There is one clear case in the 39 hours of recordings, in a stretch you drove yourself. If you feel one, please
+  note the time.
 
 ### How to switch it off
 
 In sunnylink, with the car off: **Vehicle > Honda > "Brake Sooner for a Hard-Braking Car"**. Off, Shadow (log only, as until now) or
 Live. It counts from the next drive.
 
-* Your comma had "Shadow" saved. The update changes that to Live, one time. What you choose after that stays. If you had it on Off,
-  it stays Off.
-* **Before going back to an older version, set it to Shadow or Off.** The older version would also brake, and it still goes by radar
-  alone.
+* Your comma had "Shadow" saved. The update changes that to Live. If you had it on Off, it stays Off. What you choose after that
+  stays, as long as you do not go back to an older version.
+* **Before going back to an older version, set it to Off.** On Live the older version would also brake, and it still goes by radar
+  alone. Do not use Shadow for this: when you come back to this version, Shadow turns into Live again. Off stays Off.
+* If the saved setting is ever damaged, it counts as Shadow: it only logs, and the app shows Shadow.
 
 ### Checked
 
@@ -57,7 +62,9 @@ Live. It counts from the next drive.
 * **How strict the camera check is** was chosen on half of these drives and then tried once on the other half. It keeps 93% of the
   room that radar alone gained. Radar alone acted once on a car that was not braking; with the camera check it did not.
 * **Made-up traffic, 1,560 pairs**: cut-ins, chains of cars, stop and go, radar faults, a blind camera, a foot on the gas. No new
-  contact, 73 contacts fewer. With a blind camera or a radar fault it did nothing at all.
+  contact, 73 contacts fewer. With a blind camera it did nothing, and with a radar fault it did nothing as long as the camera was
+  right. With a radar fault and a wrong camera at the same moment it braked firmly for a short time in 18 of 72 cases: up to
+  1.4 m/s² more, for about 1.5 s, no contact.
 * **Together with the held set speed, the red-light stop, the smaller queue gap and close follow:** the same drives and scenes with all
   of them on. Close follow and this never acted at the same moment, and there was no contact.
 * **One fault was found and fixed on the way:** a touch of the gas just after it had acted could bring the brake back 0.4 s late.
@@ -72,8 +79,8 @@ Live. It counts from the next drive.
   speed of yours. The difference in speed can still be higher then, because the other car has slowed further.
 
 `lead_brake_assist.py` (`cam_only`, `camera_slowing`, `still_braking`), `longitudinal_planner.py`, `params_keys.h`
-(`LeadBrakeAssistMode` "2", `LeadBrakeAssistModeMigrated`), `params_migration.py`, `vehicle.yaml`. Tests:
-`test_lead_brake_assist.py` (44), `test_params_migration.py` (13).
+(`LeadBrakeAssistMode` "2", `LeadBrakeAssistModeMigrated`), `lead_brake_mode.py` (new: how the setting is read),
+`params_migration.py`, `sunnylinkd.py`, `vehicle.yaml`. Tests: `test_lead_brake_assist.py` (46), `test_params_migration.py` (15).
 
 ## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
 

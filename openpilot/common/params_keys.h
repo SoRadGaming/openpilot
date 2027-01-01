@@ -245,7 +245,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // (each drive); sunnylink Vehicle > Honda. Not BACKUP: a sunnylink restore must never change it behind the driver's back.
     {"LeadBrakeAssistMode", {PERSISTENT, INT, "2"}},
     // Set once params_migration has moved this device's stored 1 (the old default, which manager had written) to 2, so a
-    // later choice in the settings sticks. Not BACKUP: it says what this device has done, as ElesysTorqueV0Kept.
+    // later choice in the settings sticks - until an older version has run: it deletes this key, and a stored 1 moves
+    // again. Not BACKUP: it says what this device has done, as ElesysTorqueV0Kept.
     {"LeadBrakeAssistModeMigrated", {PERSISTENT, STRING, "0.0"}},
     // FORK(HUD): the comma 4 HUD, one setting per piece (sunnylink Visuals > HUD). Every piece defaults on; all off, with
     // HudDistanceBars on, is the stock screen. Read by the UI at most once a second. HudApproachingLimit: the coming limit,

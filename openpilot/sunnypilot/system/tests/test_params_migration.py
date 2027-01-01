@@ -111,6 +111,27 @@ class TestLeadBrakeLiveMigration(OpenpilotTestCase):
       for _ in range(2):
         assert self.boot() == choice
 
+  def test_an_older_version_in_between_makes_shadow_live_again(self):
+    # an older version deletes the marker at its start, as every key it does not know (Params::clearAll)
+    for choice, back in ((1, 2), (0, 0), (2, 2)):
+      self.boot()
+      self.params.put(self.MODE, choice, block=True)
+      assert self.boot() == choice
+      self.params.remove(self.DONE)
+      assert self.boot() == back, "the changelog tells the driver: Off before going back, not Shadow"
+
+  def test_a_value_that_cannot_be_read_becomes_shadow_and_not_the_default(self):
+    for raw in (b"", b"\x00", b"garbage", b"1.0", b"7"):
+      for done in (False, True):
+        with self.subTest(raw=raw, done=done):
+          self.params.remove(self.DONE)
+          if done:
+            self.params.put(self.DONE, LEAD_BRAKE_LIVE_MIGRATION_VERSION, block=True)
+          with open(self.params.get_param_path(self.MODE), "wb") as f:
+            f.write(raw)
+          for _ in range(2):
+            assert self.boot() == 1
+
   def test_a_new_device_and_a_second_change_of_default(self):
     assert self.boot() == 2
     self.params.put(self.MODE, 1, block=True)   # Shadow chosen on the first day

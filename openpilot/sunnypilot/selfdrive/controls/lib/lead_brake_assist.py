@@ -41,10 +41,12 @@ WHAT. leadOne's aLeadK and aLeadTau, for the planner's MPC only, from two ports 
 MODES (LeadBrakeAssistMode, read once when plannerd starts; sunnylink Vehicle > Honda, offroad only): 0 off (nothing
 built, upstream's plan bit for bit), 1 shadow (computes, solves the MPC a second time from the planner's own warm start
 while the projection differs, logs customReserved13 and an error-level cloudlog line per episode; the plan is untouched
-- proven bit for bit), 2 live (the default since 2027-01, a trial: params_migration.py moves a stored 1 to 2 once; a
-setting that cannot be read is shadow). Live, for ACTED_S after it acted a touch of the gas does not bring the re-entry
-ramp in front of a car still braking (still_braking()). Shadow's logged difference is one solve on one frame: mode 2's effect on
-the plan lasts longer (the MPC carries it on), so read the shadow logs as a lower bound and the replay as the measure.
+- proven bit for bit), 2 live (the default since 2027-01, a trial: params_migration.py moves a stored 1 to 2 once, and
+once more after an older version has run, which deletes its marker). Nothing stored is the default; a stored value that
+cannot be read, or is none of the three, is shadow (lead_brake_mode.py). Live, for ACTED_S after it acted a touch of the
+gas does not bring the re-entry ramp in front of a car still braking (still_braking()). Shadow's logged difference is one
+solve on one frame: mode 2's effect on the plan lasts longer (the MPC carries it on), so read the shadow logs as a lower
+bound and the replay as the measure.
 customReserved13 goes out on every frame where the projection is active, a raw decel is under its threshold or an
 episode is open, and once a second otherwise; all of them reach the qlog. Episodes that end within LOG_MIN_GAP of the
 last line share the next one (merged = how many), up to LOG_MAX lines a drive.
@@ -68,6 +70,9 @@ lag 0.2 s, 0.1 or 0.4 s delay), the same to the last digit until it acts.
   * Made-up traffic, 1560 pairs: no new contact, 73 fewer. Where the brake cannot be enough (a car ahead braking at 6
     twice, 192 more pairs) contact comes later and at a lower speed of this car, but the closing speed can be higher
     (1.9 m/s at most in the same event), the car ahead having slowed further.
+  * Wrong nudges: one clear one in the 39.4 h, where he drove - about 1 s firmer behind a car already slowing. Made-up
+    radar speed glitches: none of 72 while the camera was right, 18 of 72 with a camera wrong at the same moment (up to
+    1.4 m/s^2 extra for about 1.5 s, no contact).
   * It acted in 92% of the hard-braking situations by day and 89% by night. Rain could not be told from the logs.
 
 REPLAY OF THE RULE BEFORE IT (2026-10, radar alone enough after two samples; radard on the logged radar CAN, then the
@@ -118,12 +123,12 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, N, T_IDXS
 from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import get_t_follow
+# the setting lives in lead_brake_mode.py (light, shared with params_migration.py and sunnylinkd.py); re-exported here
+from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_mode import (MODE_DEFAULT as MODE_DEFAULT, MODE_FALLBACK as MODE_FALLBACK,
+                                                                         MODE_LIVE, MODE_OFF, MODE_SHADOW as MODE_SHADOW,
+                                                                         PARAM as PARAM, read_mode)
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
-MODE_OFF, MODE_SHADOW, MODE_LIVE = 0, 1, 2
-MODE_DEFAULT = MODE_LIVE      # params_keys.h (params_migration moves a stored 1, the default until 2027-01, once)
-MODE_FALLBACK = MODE_SHADOW   # a setting that cannot be read never brakes
-PARAM = "LeadBrakeAssistMode"
 LOG_TAG = "leadbrake"
 
 # why the projection differs from radarState's leadOne (CustomReserved13.reason)
@@ -213,19 +218,6 @@ def lead_brake_applies(CP, CP_SP) -> bool:
     return not (int(getattr(CP_SP, 'flags', 0)) & HondaFlagsSP.ELESYS_STOCK_ACC.value)
   except Exception:
     return False
-
-
-def read_mode(params=None) -> int:
-  """LeadBrakeAssistMode, read once when the planner starts (plannerd runs per drive). Anything unreadable is shadow: what
-  acts on the brake is only ever what the setting says."""
-  try:
-    if params is None:
-      from openpilot.common.params import Params
-      params = Params()
-    mode = int(params.get(PARAM, return_default=True))
-  except Exception:
-    return MODE_FALLBACK
-  return mode if mode in (MODE_OFF, MODE_SHADOW, MODE_LIVE) else MODE_FALLBACK
 
 
 def _ramp(value: float, start: float, full: float) -> float:

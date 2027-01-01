@@ -11,6 +11,7 @@ comparison solve reproduces the planner's own solve exactly and is skipped when 
 candidate, a touch of the gas just after it acted does not bring the re-entry ramp in, radarState's own time is used,
 every episode reaches a log line, every other car / stock ACC / mode 0 builds nothing, and a failure turns the assist off without touching the plan.
 """
+import base64
 import json
 import math
 import os
@@ -501,6 +502,18 @@ class TestProjection(OpenpilotTestCase):
 
 
 class TestModeAndGate(OpenpilotTestCase):
+  # what can stand in the settings file instead of 0, 1 or 2 (empty: cut off while it was written)
+  UNREADABLE = (b"", b"\x00", b"garbage", b"\xff\xfe", b"1.0", b"2.0", b"7", b"-1")
+
+  def _store(self, raw: bytes | None):
+    """The real settings store with these bytes stored for the mode (None: nothing stored)."""
+    params = Params()
+    params.remove(lba.PARAM)
+    if raw is not None:
+      with open(params.get_param_path(lba.PARAM), 'wb') as f:
+        f.write(raw)
+    return params
+
   def _cp(self, fp=CAR.HONDA_ACCORD_9G_AU, oplong=True):
     CP = structs.CarParams()
     CP.brand, CP.carFingerprint, CP.openpilotLongitudinalControl = 'honda', fp, oplong
@@ -517,22 +530,56 @@ class TestModeAndGate(OpenpilotTestCase):
     self.assertFalse(lba.lead_brake_applies(None, None))
 
   def test_the_param(self):
-    params = Params()
-    params.remove(lba.PARAM)
+    params = self._store(None)
     self.assertEqual(lba.read_mode(), lba.MODE_LIVE, "default 2: live, on trial since 2027-01")
     self.assertEqual(params.get_default_value(lba.PARAM), lba.MODE_DEFAULT)
     for m in (0, 1, 2):
       params.put(lba.PARAM, m, block=True)
       self.assertEqual(lba.read_mode(), m)
-    # what cannot be read is shadow, never live: it logs and the brake is as without it
-    self.assertEqual(lba.read_mode(SimpleNamespace(get=lambda *a, **k: 7)), lba.MODE_SHADOW)
-    self.assertEqual(lba.read_mode(SimpleNamespace(get=lambda *a, **k: None)), lba.MODE_SHADOW)
+    # a store that fails is shadow, never live: it logs and the brake is as without it
     self.assertEqual(lba.read_mode(SimpleNamespace(get=mock.Mock(side_effect=RuntimeError))), lba.MODE_SHADOW)
     keys = {k.decode() if isinstance(k, bytes) else k for k in params.all_keys()}
     self.assertTrue(lba.PARAM in keys)
     backed_up = {k.decode() if isinstance(k, bytes) else k for k in params.all_keys(ParamKeyFlag.BACKUP)}
     self.assertFalse({lba.PARAM, lba.PARAM + "Migrated"} & backed_up, "a restore must not change it behind the driver's back")
     params.remove(lba.PARAM)
+
+  def test_a_stored_value_that_cannot_be_read_is_shadow(self):
+    # the real store: get() gives None for it, the same as for a key with nothing stored, and the default - live - for
+    # both with return_default=True
+    for raw in self.UNREADABLE:
+      with self.subTest(raw=raw):
+        params = self._store(raw)
+        self.assertEqual((lba.read_mode(params), lba.read_mode()), (lba.MODE_SHADOW, lba.MODE_SHADOW))
+    path = self._store(None).get_param_path(lba.PARAM)
+    os.mkdir(path)
+    self.assertEqual(lba.read_mode(), lba.MODE_SHADOW, "something is there, and it is no setting")
+    os.rmdir(path)
+    os.symlink(path + "-gone", path)
+    self.assertEqual(lba.read_mode(), lba.MODE_SHADOW)
+    os.unlink(path)
+    self.assertEqual(lba.read_mode(), lba.MODE_LIVE, "nothing stored: the default")
+    with mock.patch.object(os, 'lstat', side_effect=OSError("input/output error")):
+      self.assertEqual(lba.read_mode(), lba.MODE_SHADOW, "the disk cannot say whether something is stored")
+
+  def test_the_planner_its_log_and_the_app_agree(self):
+    from openpilot.sunnypilot.sunnylink.athena import sunnylinkd
+    sp = custom.CarParamsSP.new_message().as_reader()
+    stored = [(None, lba.MODE_LIVE), (b"0", lba.MODE_OFF), (b"1", lba.MODE_SHADOW), (b"2", lba.MODE_LIVE)]
+    for raw, mode in stored + [(raw, lba.MODE_SHADOW) for raw in self.UNREADABLE]:
+      with self.subTest(raw=raw):
+        self._store(raw)
+        planner = lba.lead_brake_planner(self._cp(), sp)
+        if mode == lba.MODE_OFF:
+          self.assertIsNone(planner)
+        else:
+          pm = mock.Mock()
+          planner.frame = 1     # a heartbeat frame
+          planner.publish(pm, True, 0.0)
+          self.assertEqual((planner.mode, pm.send.call_args.args[1].customReserved13.mode), (mode, mode))
+        shown = cast(dict, sunnylinkd.getParams([lba.PARAM]))[lba.PARAM]
+        self.assertEqual(base64.b64decode(shown), str(mode).encode())
+    self._store(None)
 
   def test_sunnylink_can_switch_it(self):
     # no SSH to the car: sunnylink's Vehicle > Honda page sets it, offroad only (plannerd reads it once per drive)

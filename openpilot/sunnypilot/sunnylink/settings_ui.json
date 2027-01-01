@@ -2488,7 +2488,7 @@
           "needs_onroad_cycle": true,
           "title": "Brake Sooner for a Hard-Braking Car",
           "description": "Live (on trial) - when the car ahead brakes hard, openpilot starts braking a little sooner, about 0.1 to 0.3 s. It acts only while the radar and the camera both see that car slowing. The first bite of the brake can be a little firmer. Shadow works out what it would do and logs it for review, changing nothing. Off - nothing runs. 2013-15 Accord (Elesys) with sunnypilot longitudinal only. Applies at the next drive.",
-          "details": "Live is the default. The brake is not made stronger, it only starts earlier. It does nothing while the camera does not see the car ahead slowing, for a car that stands still, for a car beyond 60 m, or without the radar - the car then brakes as with this off.",
+          "details": "Live is the default. It mostly only starts earlier. Now and then the braking is also firmer. It does nothing while the camera does not see the car ahead slowing, for a car that stands still, for a car beyond 60 m, or without the radar - the car then brakes as with this off.",
           "options": [
             {
               "value": 0,

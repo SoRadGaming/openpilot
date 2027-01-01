@@ -84,7 +84,7 @@ sections:
       this leaves that alone, because the start of a red-light stop looks the same. A change takes effect within a few
       seconds, also while driving.
   # FORK(LEAD-BRAKE): LeadBrakeAssistMode, read once when plannerd starts (lead_brake_assist.py), so offroad only.
-  # 0 off, 1 shadow, 2 live (the default since 2027-01, a trial; params_migration moves a stored 1 once). The owner's only
+  # 0 off, 1 shadow, 2 live (the default since 2027-01, a trial; params_migration moves a stored 1). The owner's only
   # switch: there is no SSH to the car.
   - key: LeadBrakeAssistMode
     widget: multiple_button
@@ -94,9 +94,9 @@ sections:
       0.3 s. It acts only while the radar and the camera both see that car slowing. The first bite of the brake can be a
       little firmer. Shadow works out what it would do and logs it for review, changing nothing. Off - nothing runs.
       2013-15 Accord (Elesys) with sunnypilot longitudinal only. Applies at the next drive.
-    details: Live is the default. The brake is not made stronger, it only starts earlier. It does nothing while the camera
-      does not see the car ahead slowing, for a car that stands still, for a car beyond 60 m, or without the radar - the
-      car then brakes as with this off.
+    details: Live is the default. It mostly only starts earlier. Now and then the braking is also firmer. It does nothing
+      while the camera does not see the car ahead slowing, for a car that stands still, for a car beyond 60 m, or without
+      the radar - the car then brakes as with this off.
     options:
     - value: 0
       label: 'Off'
