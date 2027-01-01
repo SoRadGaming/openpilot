@@ -526,13 +526,15 @@ the sunnylink app, under Visuals → HUD. These switches work straight away; the
 ## Keeping the set speed on an open road (January 2027)
 
 openpilot 1.0 lets the speed decay: set to 110, the car was down at 101 after a minute and a half on an empty motorway. Now
-openpilot gives a little more gas when the road is open and the car is under the set speed. On the motorway that brings it
-back to the set speed. At 60 it helps too, but the car will still ease off now and then: the driving model does that where no
-stop follows, and the start of a real red-light stop looks the same, so this leaves both alone.
+openpilot gives more gas when the car is under the set speed, so it stays at the speed you set. It starts at 38 km/h and works in
+full from 45. At 60 the car will still ease off now and then: the driving model does that where no stop follows, and the start of a
+real red-light stop looks the same, so this leaves both alone.
 
-Braking begins at the same moment as before. But the car can arrive at a light at up to the set speed and no longer a few km/h
-under it, so the same stop can be a little firmer. Behind a car further ahead than about 2 seconds it now closes up to about 2
-seconds. More than 15 km/h under the set speed it does nothing.
+Raise the set speed and the car drives up to it, but not while a car is less than 5 seconds ahead. Behind a car it closes up to
+about 2 seconds, or 3 seconds at 50 km/h and under.
+
+**The price:** braking begins at the same place as before, but the car can arrive at a light faster, at worst by about 10 km/h,
+because it held your speed until then. So the same stop can be firmer. Be ready to brake.
 
 **hold set speed** on the comma 4 (Settings → driving) or **Hold the Set Speed** in the sunnylink app (Vehicle → Honda) turns it
 off, also while driving.

@@ -15,6 +15,66 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-02 — the set speed is held better, also below 50 km/h (branch `hold-0102`, on `nsw-0101`; not driven when this was written; opendbc, panda and the boards unchanged)
+
+The first version of 'hold set speed' (in the entry for `speedhold-0101` below) helped, but the car still sagged 2 to 3 km/h, and
+at 60 it was more than 2 km/h too slow for half of the time. This is the second version of the same rule, with the same switch.
+
+### What you will notice
+
+* **The car stays closer to the speed you set.** In replays of your drives with the current driving model it is on average 2.0
+  km/h under at 50 to 69, 0.6 at 70 to 89 and 1.1 at 90 to 115. The version before gave 3.1, 2.3 and 1.6, and the drives
+  themselves about 5.
+* **It now works in town too**, from 38 km/h, and in full from 45. Before, nothing happened below 50.
+* **Raise the set speed and the car drives up to it**, also from 60 to 80 or 90. Before, it did nothing until you were within 15
+  km/h. With a slower car ahead it does not: a raise only counts while no car is nearer than 5 seconds, and the rule takes you no
+  nearer than that. Once that car is gone it still knows, and drives up to the speed you set. It does not count when you go up in
+  single steps of 1 km/h, and a touch of the gas ends it.
+* **A higher limit that the car takes over by itself** (speed limit assist, at 80 km/h and above) counts as a raise too, so the car
+  then drives up to it.
+* **Switching cruise on is no raise**, also when it comes on at 105 while you drive 60. A press in the first quarter of a second
+  after that, or after you let go of the gas, does not count either. The next raise does.
+* **More gas.** Up to 0.50 m/s² on aggressive, 0.25 on standard and 0.17 on relaxed; a fifth less at 70 and under.
+* **Behind a car** it closes up to about 2 seconds, and at 50 and under it stays 3 seconds away. That is about as before.
+  After a small raise, up to about 15 km/h, it does the same: the 5 seconds matter only for a bigger raise.
+
+### The price: you can reach a light faster
+
+Braking begins at the same place as without the rule. But the car now really drives the speed you set until then, so it can arrive
+faster, and the braking can feel later and firmer. In replays that is usually 0 to 3 km/h. At a light the worst was about 10 (69
+instead of 60, 61 instead of 50). At a turn-off it was 16, just after the set speed had been raised: 80 instead of 64. At about
+one slow-down in six the gas is still on shortly before the brakes. **Keep your foot ready at the first lights.** If a stop feels
+late, switch it off, also while driving, and say which light.
+
+### Found while building it
+
+* Raise the set speed from 60 to 90 behind a car that drives 60, and the new rule closed up from 3.5 to 2 seconds. When that car
+  then stopped hard, simulations ended in contacts that the version before did not have: 10 of 60, and 10 of 36 in the second
+  simulator. With the 5 seconds: none.
+* The same happened with that car 7 seconds ahead: the rule let go at 5 seconds, but the car rolled on with the speed it had
+  gained. 9 of 120, and 22 of 96. It now also aims for 5 seconds: none.
+* When the car had slowed for a bend, the rule took the end of the bend for a raised set speed and drove all the way up. That needs the
+  bend rule live or Smart Cruise Control's vision on; in your car one only logs and the other is off. An older test found it. Now only the
+  set speed itself counts.
+* Switching cruise on could count as a raise. The car writes the new set speed, 105, a few thousandths of a second after cruise is
+  on. If the planner looked in between, it saw the old 60 first and then 105, and drove up to 105 by itself: 72 after 10 seconds and
+  105 after 45 in a simulation. In your logs it would have looked in between 4 times of 70. Now it only notes the set speed for the
+  first quarter of a second.
+* **What stays:** raise the set speed on a free road and you come up to slower traffic at that speed, and then follow it at about
+  1.8 seconds, as openpilot does without this rule as well. If that car then stops hard (3 to 5 m/s²), one in five of these
+  simulated cases touched in one simulator and more than half in the other, with the rule as without it.
+
+### Checked
+
+* The car's own planner over the recorded drives, and two simulators written independently of each other. In 523 recorded
+  slow-downs the plan never reaches the point where the brakes come on later than the model asks, and is never weaker below it.
+* With the switch off the plan is that of no rule at all, frame by frame (a unit test, and 31,773 recorded frames).
+* Every text says what it does now, and a test ties the numbers on the comma 4 and in sunnylink to the numbers in the rule.
+* A replay is not a drive. In it the driving model does not notice that the car is faster.
+
+`speed_hold.py`, `test_speed_hold.py` (42 tests), `test_driving_settings.py` (13). The figures are in
+`docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
+
 ## 2027-01-01 — a small 'no lane change there' sign, and no white road edge lines (branches `edge-0101` and `sign-0102`; not driven when this was written; opendbc, panda and the boards unchanged)
 
 You picked the small sign from the sheet of pictures, and then asked for the left one to come out on the right of the steering
@@ -324,7 +384,7 @@ you use now. First try the open motorway, then lights at 60, foot ready.
 
 `speed_hold.py`, `test_speed_hold.py` (23 tests). The figures are in `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
 
-## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2026-12-27 — the black panel, the speed-limit question with the flashing dash, and the stop bar in one branch (`next-1227`: `bar-1227`, `limit-1227` and `stopbar-1227`; not driven when this was written; opendbc, panda and the boards unchanged)
 
 Three pieces of work, now together: the black panel (`bar-1227`, the next entry), the speed-limit question behind it - the
 buttons, the map and the dash (`limit-1227`, the entry after that) - and the white stop bar that is bright only while openpilot
@@ -359,7 +419,7 @@ And one in the buttons, found by driving 65 made-up hours with random faults:
 
 `test_speed_limit_question.py`: `TestAPlanThatStops`.
 
-## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first two parts of `limit-1227`; not pushed, not driven; boards unchanged)
+## 2026-12-27 — the comma 4 screen: a new speed limit and curves in the black panel (branch `bar-1227`: `hud-1226` with the first two parts of `limit-1227`; not driven when this was written; boards unchanged)
 
 The drawing part of the speed-limit question below, as in the picture you were shown. Drawing only: no sound, alert, button,
 steering, braking, panda or board change.
@@ -423,7 +483,7 @@ is the small two-car mark that used to be in `hud_rail.py`, which is gone. The l
 side panel'). `test_hud_bar.py` (new) draws every state, in km/h and mph, over the empty panel, the distance bars, the speed
 dial and navigation, and checks that nothing touches anything else.
 
-## 2026-12-27 — the speed-limit question (branch `limit-1227`: not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2026-12-27 — the speed-limit question (branch `limit-1227`: not driven when this was written; opendbc, panda and the boards unchanged)
 
 One rule for the dash number: **a steady number is the speed you are set to. A flashing number is not set yet, and one
 press takes it.** This is the part behind the screen: the messages, the buttons, the map and the dash. The comma's own
@@ -513,7 +573,7 @@ before it, is still too late to stop it.
 
 The replay cannot show what a driver would press who sees the new dash.
 
-## 2026-12-27 — the comma 4 screen: no stopwatch, openpilot's own stop bar, an empty black panel (branch `hud-1226`, not pushed, not driven; boards unchanged)
+## 2026-12-27 — the comma 4 screen: no stopwatch, openpilot's own stop bar, an empty black panel (branch `hud-1226`, not driven when this was written; boards unchanged)
 
 You looked at the drawings of 2026-12-26 and chose. Drawing only: no sound, alert, priority, steering, braking, panda or
 board change.
@@ -582,7 +642,7 @@ do not run into each other. The three corrections to the white bar are in `selfd
 it has drawn the dark edge), and so is its strength (`StopPoint.update_braking()`, `STOP_FAINT`), with their tests in the same
 file.
 
-## 2026-12-26 — the comma 4 screen after the first openpilot 1.0 drives (branch `hud-1226`, not pushed, not driven; boards unchanged)
+## 2026-12-26 — the comma 4 screen after the first openpilot 1.0 drives (branch `hud-1226`, not driven when this was written; boards unchanged)
 
 You said the driver face, the speed indicator and the steering wheel look wrong outside the black bar, and that the 'take
 control' message is useless: just make the wheel orange. Both were ours. The openpilot 1.0 sync had kept the black bar on

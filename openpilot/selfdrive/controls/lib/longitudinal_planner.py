@@ -111,7 +111,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.stop_gap = StopGap(self.v_ego_stopping, dt) if (self.v_ego_stopping is not None and stop_gap_applies(CP, CP_SP)) else None
 
     # FORK(HONDA_ACCORD_9G_AU): keep the set speed on a free road (speed_hold.py, the ElesysSpeedHold switch): the model's
-    # request is raised a little there, and never while it asks to slow. None on every other car, in stock ACC mode and
+    # request is raised there, never once it asks for a shut pedal or the brakes. None on every other car, in stock ACC mode and
     # with upstream's boost on, which keeps the plan without it bit for bit.
     self.speed_hold = SpeedHold(Params(), dt) if self.accel_boost_off and speed_hold_applies(CP, CP_SP) else None
 
@@ -239,7 +239,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
 
     # FORK(HONDA_ACCORD_9G_AU): the set speed on a free road: raises the e2e candidate only, so the MPC's and the cruise
-    # law's still bound it in the min() below; the model's own request on every frame it asks to slow (speed_hold.py)
+    # law's still bound it in the min() below; the model's own request once it asks for a shut pedal or less (speed_hold.py)
     if self.speed_hold is not None:
       output_a_target_e2e = self.speed_hold.update(sm, output_a_target_e2e, v_cruise, curve_offset, not reset_state)
 

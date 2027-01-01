@@ -63,9 +63,11 @@ class DrivingLayoutMici(NavScroller):
     # openpilot longitudinal only, also in sunnylink Vehicle > Honda. plannerd re-reads it every 3 s, so it may change
     # while driving.
     self._speed_hold_toggle = BigParamControl("hold set speed", "ElesysSpeedHold",
-                                              description="On an open road above 50 km/h, a little more gas while the car is under the set speed.\n" +
-                                                          "Never while openpilot asks to slow down, and never past the set speed.\n" +
-                                                          "Behind a car more than about 2 seconds ahead, it closes up to about 2 seconds.")
+                                              description="Gives more gas when the car is under the set speed.\n" +
+                                                          "Starts at 38 km/h, full from 45. Never past the set speed.\n" +
+                                                          "Lets go before openpilot brakes, so braking starts as usual.\n" +
+                                                          "Closes up to about 2 s behind a car, or 3 s at 50 km/h and less.\n" +
+                                                          "It can reach a light up to about 10 km/h faster. Be ready to brake.")
     self._one_bar = False        # FORK(CLOSE-FOLLOW): sync1207 D10, the 1-bar mode in effect as last seen
     self._one_bar_next = 0.0     # FORK(CLOSE-FOLLOW): when the offroad page next reads it from params
     self._initial_cruise_speed = InitialCruiseSpeedButton()
