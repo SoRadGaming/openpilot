@@ -173,6 +173,107 @@ class TestBuilderCli(unittest.TestCase):
     d = bi.limit_diff(B0['arrays'], B0['arrays'])
     self.assertEqual((d['raised_km'], d['new_km'], d['lowered_km']), (0.0, 0.0, 0.0))
 
+  def redrawn(self, before, after):
+    """The limit diff of two sets of features and the gate's findings on it."""
+    rec = [school_rec(111, 'X', 180, 320, -15, 15)]
+    B0 = bi.build_arrays(before, rec, 1.0, log=lambda s: None, data_version='a')
+    B1 = bi.build_arrays(after, rec, 1.0, log=lambda s: None, data_version='b')
+    p = os.path.join(self.tmp, 'before.npz')
+    bi.write_index(B0['arrays'], p)
+    return bi.limit_raise_gates(p, B1['arrays'])
+
+  def test_a_road_drawn_again_at_the_same_limit_is_no_finding(self):
+    """60 km of a 100 road split up, shifted, drawn the other way and with more points: the old gate called all of it new
+    90+ km/h lines and stopped nine weekly publishes (2026-10..12)."""
+    old = [feat([(0, 0), (60000, 0)], 100), feat([(0, 0), (0, 900)], 50)]
+    new = [
+      feat([(x, 6 + (x // 100 % 2)) for x in range(0, 25001, 100)], 100),
+      feat([(x, -7) for x in range(60000, 24999, -500)], 100),
+      feat([(4, 0), (4, 900)], 50),
+    ]
+    fails, d = self.redrawn(old, new)
+    self.assertEqual(fails, [])
+    self.assertGreater(d['new_fast_km'], bi.REVIEW_NEW_FAST_KM)  # what the old gate looked at
+    r = d['redrawn']
+    self.assertAlmostEqual(r['same_fast_km'], 60.0, delta=0.1)
+    self.assertEqual((r['raised_km'], r['lowered_km'], r['new_road_km']), (0.0, 0.0, 0.0))
+    self.assertAlmostEqual(r['offset_median_m'], 7.0, delta=0.5)
+
+  def test_a_raise_on_a_line_drawn_again_is_found(self):
+    old = [feat([(0, 0), (5000, 0)], 80), feat([(5000, 0), (9000, 0)], 100)]
+    # the 100 zone starts 260 m earlier: the lines differ in shape, so only the position shows it
+    fails, d = self.redrawn(old, [feat([(0, 2), (4740, 2)], 80), feat([(4740, 2), (9000, 2)], 100)])
+    self.assertEqual(d['raised_km'], 0.0)
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 0.26, delta=0.021)
+    self.assertTrue(any('raised to 90+' in f for f in fails), fails)
+    ex = d['redrawn']['raised_examples']
+    self.assertEqual([(x['from'], x['to']) for x in ex], [(80, 100)])
+    # 60 m earlier: the change point moved, reported and not blocked
+    fails, d = self.redrawn(old, [feat([(0, 2), (4940, 2)], 80), feat([(4940, 2), (9000, 2)], 100)])
+    self.assertEqual(fails, [])
+    self.assertAlmostEqual(d['redrawn']['edge_fast_km'], 0.06, delta=0.021)
+    # the whole road raised, in pieces each too short to count alone
+    fails, d = self.redrawn(old, [feat([(x, 2), (x + 80, 2)], 100) for x in range(0, 5000, 80)] + old[1:])
+    self.assertTrue(any('raised to 90+' in f for f in fails), fails)
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 5.0, delta=0.05)
+    # lowered: reported only
+    fails, d = self.redrawn(old, [feat([(0, 2), (9000, 2)], 80)])
+    self.assertEqual(fails, [])
+    self.assertAlmostEqual(d['redrawn']['lowered_km'], 4.0, delta=0.03)
+
+  def test_a_raise_beside_or_across_a_fast_road_is_not_hidden_by_it(self):
+    main, side, cross = feat([(0, 0), (3000, 0)], 100), feat([(0, 12), (3000, 12)], 50), feat([(1490, -900), (1490, 900)], 60)
+    moved = [feat([(0, 2), (1500, 2), (3000, 2)], 100), feat([(0, 13), (1500, 13), (3000, 13)], 50), feat([(1491, -900), (1491, 900)], 60)]
+    fails, d = self.redrawn([main, side, cross], moved)
+    self.assertEqual((fails, d['redrawn']['raised_km']), ([], 0.0))
+    # moved 12 m, the slower road it crosses is nearer than its own old line: still not compared with it
+    _, d = self.redrawn([main, cross], [feat([(0, 12), (1500, 12), (3000, 12)], 100), moved[2]])
+    self.assertEqual((d['redrawn']['raised_km'], d['redrawn']['edge_km']), (0.0, 0.0))
+    fails, d = self.redrawn([main, side, cross], [moved[0], feat([(0, 13), (1500, 13), (3000, 13)], 100), moved[2]])
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 3.0, delta=0.03)  # the service road
+    self.assertTrue(fails)
+    fails, d = self.redrawn([main, side, cross], moved[:2] + [feat([(1491, -900), (1491, 900)], 110)])
+    self.assertAlmostEqual(d['redrawn']['raised_fast_km'], 1.8, delta=0.03)  # the cross road, not compared with the main one
+    # a second, faster line on or close beside a road that is still there
+    for y in (13, 22):
+      fails, d = self.redrawn([side], [side, feat([(0, y), (1500, y), (3000, y)], 90)])
+      self.assertTrue(any('raised to 90+' in f for f in fails), (y, fails))
+
+  def test_a_road_moved_further_is_compared_with_the_line_that_went(self):
+    for y, km in ((30, (3.0, 0.0)), (60, (0.0, 3.0))):  # 30 m: the same road drawn more exactly; 60 m: a new one
+      _, d = self.redrawn([feat([(0, 0), (3000, 0)], 100)], [feat([(0, y), (1500, y), (3000, y)], 100)])
+      r = d['redrawn']
+      self.assertEqual((round(r['same_km'], 1), round(r['new_road_km'], 1)), km, y)
+
+  def test_new_fast_roads_need_a_person_above_the_limit(self):
+    old = [feat([(0, 0), (1000, 0)], 100)]
+    fails, d = self.redrawn(old, old + [feat([(0, 300), (40000, 300)], 110)])
+    self.assertEqual(fails, [])
+    self.assertAlmostEqual(d['redrawn']['new_road_fast_km'], 40.0, delta=0.05)
+    fails, d = self.redrawn(old, old + [feat([(0, 300), (52000, 300)], 110)])
+    self.assertTrue(any('no road' in f for f in fails), fails)
+
+  def test_only_an_index_held_back_for_review_is_kept_for_the_person_who_looks(self):
+    self.assertEqual(self.main('--data-version', '2026-09-22'), 0)
+    prev = os.path.join(self.tmp, 'prev')
+    shutil.copytree(self.out, prev)
+    pi = os.path.join(prev, nzi.INDEX_NAME)
+    held = os.path.join(self.out, bi.REVIEW_DIR, nzi.INDEX_NAME)
+    fast = FEATS[:1] + [feat([(500, 3), (750, 3), (1000, 3)], 100, 'Ordinary Permanent')] + FEATS[2:]
+    self.write_geojson(fast)
+    shutil.rmtree(self.out)
+    self.assertEqual(self.main('--previous-index', pi), 2)
+    self.assertEqual(sorted(os.listdir(self.out)), ['build_report.json', bi.REVIEW_DIR])  # no release file, no manifest
+    self.assertIn(100, nzi.load_index(held)['b_part_speed'])
+    with open(os.path.join(self.out, 'build_report.json'), encoding='utf-8') as f:
+      rep = json.load(f)
+    self.assertTrue(any('raised, re-drawn: Ordinary Permanent 80 -> 100' in m for m in rep['log']), rep['log'])
+    # any other gate: nothing is kept
+    self.write_geojson(fast + [feat([(0, 900), (100, 900)], 50, 'Hover Car Lane')])
+    shutil.rmtree(self.out)
+    self.assertEqual(self.main('--previous-index', pi), 2)
+    self.assertEqual(os.listdir(self.out), ['build_report.json'])
+
   def test_feature_count_gate_function(self):
     self.assertTrue(bi.feature_count_gate(100, None)[0])
     tmp = os.path.join(self.tmp, 'p.json')

@@ -136,9 +136,23 @@ started by hand. The comment at the top of the file is the full reference. In sh
      features cannot see:
      - school zones, or School lines, more than ±5 % from the previous release;
      - any change in the number of Variable lines (each one drawn over a lower static zone publishes the higher value);
-     - base lines whose limit went **up**: more than 20 km in total, or any at all to 90+ km/h (lines are matched by
-       identical geometry against the previous release's index);
-     - more than 50 km of new or re-drawn 90+ km/h lines.
+     - base lines whose limit went **up**: more than 20 km in total, or any at all to 90+ km/h;
+     - more than 50 km of 90+ km/h lines on roads the previous release did not have;
+     - more than 5 km of short pieces (each under 100 m) that are now 90+ km/h where the limit was lower.
+
+     A line drawn exactly as before is compared with itself. A **re-drawn** line is compared by position and direction
+     (`redrawn_diff`): every 20 m, with the old line that ran the same way there - first one that is gone from the new
+     data within 15 m, then any within 15 m, then one that is gone within 40 m. So a road that TfNSW only drew again,
+     at the limit it had, is no finding. A higher limit counts as raised when it holds for 100 m of a line, or when
+     shorter pieces add up to 200 m close together; less than that is the place where the limit changes having moved.
+     Until 2027-01 every re-drawn 90+ line counted as new, which stopped nine weekly publishes (October to
+     December 2026), and a raise on a re-drawn line did not count as one: 0.88 km that went from 80 to 100 in the
+     2026-10-04 release passed unseen.
+
+     An index held back **only** by REVIEW gates is kept in the run as the artifact `nsw-review` (30 days), with the
+     build report, so it can be compared with the published one; the publish job never takes it. The raised stretches
+     are also printed in the build log. TfNSW rebuilds its data every day at about 18:40 UTC and a forced run downloads
+     it again, so publish on the same day as the run that was reviewed.
 
      A weekly run never publishes past them. Read the review section of the run summary (it lists the raised lines
      with their location); if the change is right, run the Action by hand with `force=true`, which lets them through
