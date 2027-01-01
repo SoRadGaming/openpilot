@@ -53,8 +53,9 @@ PARAM_COMPACT_LIMIT = "HudCompactLimitPrompts"  # the speed-limit prompts: the s
 PARAM_COMPACT_DISENGAGE = "HudCompactDisengage"  # 'cruise off' / 'lane centering off' as a banner
 PARAM_COMPACT_TURN = "HudCompactTurn"       # 'turning left / right' as a banner
 PARAM_APPROACHING_LIMIT = "HudApproachingLimit"  # the coming limit (lower or higher) in the side panel, before it changes
-# a refused lane change as a tile on the blinker side, silent until a nudge is refused (hud_lane_block.py); selfdrived
-# reads it too, to drop the two block alerts and chime on the refused nudge (lane_block_alert.py)
+# a refused lane change as a small sign on the blinker side, silent until a nudge is refused (hud_lane_block.py), and no road
+# edge line in normal driving (hud_road_edge.py); selfdrived reads it too, to drop the two block alerts and chime on the
+# refused nudge (lane_block_alert.py)
 PARAM_LANE_BLOCK = "HudLaneBlock"
 PARAM_RADAR_DOTS = "HudRadarDots"           # every radar track as a dot on the road (radar_dots.py); defaults OFF
 PARAM_DISTANCE_BARS = "HudDistanceBars"     # upstream's car and distance bars in the side panel; defaults OFF: hidden

@@ -4,48 +4,45 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): the comma 4's lane-block tile (selfdrive/ui/sunnypilot/mici/onroad/hud_lane_block.py; HudLaneBlock).
+FORK(HUD): the comma 4's 'no lane change there' sign and the road edges (hud_lane_block.py, hud_road_edge.py; HudLaneBlock).
 
-The rules without a window: which block it shows (selfdrived's own order: a car in the blind spot, then a road edge;
-only while the change waits), the flash's timing, the fades, what cuts it, the hand-over, one flash per refused nudge,
-one step a frame however many times it is asked.
+Without a window: which block it shows (selfdrived's own order: a car in the blind spot, then a road edge; only while the
+change waits), how long it stays and what ends it, one flash a refused nudge, and that whatever needs the wheel cuts it in
+every state it can be in; the road edges' colors over time.
 
-Then the real AugmentedRoadView in a headless raylib window (a child process, as test_hud_render.py; skipped where no
-window opens; HUD_RENDER_OUT=<dir> keeps the PNGs), each frame against the same view with the tile neutralised - the
-stock drawing. The camera view is x 72..536, right of the side panel, and the right tile's edge is at 536 - 8. (Until
-sync1207 the turn-intent arrow over the wheel was kept up under the tile; upstream removed that arrow with the side
-panel's move, commaai #39317.)
-  * the tile on the blinker's side - right or left - and only there; EDGE and CAR differ only in the word;
-  * a right tile has the top right, as upstream's lane-change alert does: the confidence ball is hidden while it is up, and
-    the driving-personality popup, whose words are wide enough to reach it, makes way;
-  * a left tile has the top left: the stock MAX number makes way; the coming limit and its question, in the side panel
-    (hud_bar.py), stay up beside either tile; the confirm, an alert, cuts the tile;
-  * a refused nudge flashes the rim twice, then the rim is still;
-  * when the block clears the tile goes on the frame the stock 'steer right' alert comes (never a struck-through arrow
-    over its green one), that alert and its green arrow take the corner, and the screen is then the stock one pixel for
-    pixel; a change that starts straight from a block gets the green arrow on the model's side;
-  * every state without a block, and the setting off with a block, is the stock screen pixel for pixel.
+Then the real AugmentedRoadView in a headless raylib window (a child process on test_hud_road.py's harness, with a road
+under the HUD; skipped where no window opens; HUD_RENDER_OUT=<dir> keeps the PNGs):
+  * THE WHEEL IS BACK, ORANGE, ON THE WARNING'S OWN FRAME, pixel for pixel the wheel of a warning that has been up for a
+    while: for each of selfdrived's alerts that colors it, in the middle of a flash, and for some of them in every state of
+    the sign, on both sides, with the map open, whatever openpilot's status. Any other alert: the wheel, without the sign;
+  * left the sign is in the black panel and nowhere else, right in its tab, by day as by night, and nothing is orange but
+    the two flashes, in which the road edge on that side joins;
+  * a refusal of 0.2 s and one of 7 s: it comes once and goes once;
+  * beside the map it stands on its own black patch, and touches neither the face, the new limit's box nor the wheel;
+  * the MAX number, the popup and the ball stay where they are; the ball makes way only low in its strip;
+  * no white road edge in normal driving, the green one where the lane line is not seen; the setting off: upstream's.
 """
 import itertools
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+
 from openpilot.cereal import log
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.selfdrive.ui.tests.test_hud_render import run_child
+from openpilot.selfdrive.ui.tests.test_hud_road import ROAD_CHILD
 
 LCS, LCD = log.LaneChangeState, log.LaneChangeDirection
-REPO = Path(__file__).resolve().parents[4]
-HUD_RENDERER_SP = REPO / "openpilot/selfdrive/ui/sunnypilot/mici/onroad/hud_renderer.py"
-ALERTS = REPO / "openpilot/selfdrive/ui/mici/onroad/alert_renderer.py"
+UI = Path(__file__).resolve().parents[1]
+ROAD_VIEW = UI / "mici/onroad/augmented_road_view.py"
+MODEL_RENDERER = UI / "mici/onroad/model_renderer.py"
+ALERTS = UI / "mici/onroad/alert_renderer.py"
+DT = 1 / 60
 
 
 class FakeSM:
   def __init__(self, lc=LCS.preLaneChange, side=LCD.right, edge=False, car=False, refused=False, fresh=True):
-    self.frame = 10
     self.recv_frame = {"modelV2": 5 if fresh else 0, "modelDataV2SP": 5 if fresh else 0, "carState": 5}
     right = side == LCD.right
     self.data = {
@@ -59,9 +56,41 @@ class FakeSM:
     return self.data[k]
 
 
-def alert(kind: str, status=log.SelfdriveState.AlertStatus.normal, size=log.SelfdriveState.AlertSize.small):
+BLOCKED = FakeSM(edge=True)
+NUDGED = FakeSM(edge=True, refused=True)
+ALLOWED = FakeSM()
+STARTED = FakeSM(lc=LCS.laneChangeStarting)
+OFF = FakeSM(lc=LCS.off, side=LCD.none)
+
+
+def alert(kind: str, status=log.SelfdriveState.AlertStatus.normal, text="x"):
   from openpilot.selfdrive.ui.mici.onroad.alert_renderer import Alert
-  return Alert(text1="x", text2="", size=size, status=status, alert_type=f"{kind}/warning")
+  return Alert(text1=text, text2="", size=log.SelfdriveState.AlertSize.small, status=status, alert_type=f"{kind}/warning")
+
+
+class Sign:
+  """A LaneBlockSign on a 60 Hz clock."""
+  def __init__(self):
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockSign
+    self.s, self.t = LaneBlockSign(), 100.0
+
+  def run(self, sm, seconds, on=True, **kw) -> list:
+    """Per frame: (the side it is up on, how strongly, lit)"""
+    rows = []
+    for _ in range(round(seconds / DT)):
+      self.t += DT
+      self.s.update(sm, on, self.t, 1, **kw)
+      rows.append((self.s.side(), self.s.alpha, self.s.lit))
+    return rows
+
+
+def showings(rows) -> int:
+  up = [False] + [r[0] is not None for r in rows]
+  return sum(b and not a for a, b in itertools.pairwise(up))
+
+
+def up_for(rows) -> float:
+  return sum(r[0] is not None for r in rows) * DT
 
 
 class TestWhichBlock(OpenpilotTestCase):
@@ -92,131 +121,236 @@ class TestWhichBlock(OpenpilotTestCase):
     assert lane_block(sm, 1) is None, "a road edge from before this drive"
 
 
-class TestTile(OpenpilotTestCase):
-  def tile(self):
-    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockTile
-    return LaneBlockTile()
+class TestSign(OpenpilotTestCase):
+  def test_it_comes_in_and_goes_out_softly(self):
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import FADE_S
+    s = Sign()
+    a = [r[1] for r in s.run(BLOCKED, 1.5)]
+    assert a[2] > 0.0 and a[round(FADE_S / DT) + 1] == 1.0 and a[-1] == 1.0, a[:20]
+    a += [r[1] for r in s.run(OFF, 0.5)]
+    assert max(abs(y - x) for x, y in itertools.pairwise(a)) < 1.5 * DT / FADE_S, "never in one step"
+    assert a[-1] == 0.0 and s.s.side() is None
 
-  def run_tile(self, t, frames, sm, a=None, t0=100.0, dt=0.05, on=True, a_out=False):
-    alphas = []
-    for i in range(frames):
-      sm.frame += 1
-      t.update(sm, on, a, t0 + i * dt, 1, a_out)
-      alphas.append(t.alpha)
-    return alphas
+  def test_a_refusal_of_0_2_s_is_up_for_a_second_once(self):
+    s = Sign()
+    rows = s.run(BLOCKED, 0.2) + s.run(OFF, 3.0)   # the blinker was on for a moment
+    assert showings(rows) == 1 and 1.0 <= up_for(rows) < 1.3, (showings(rows), up_for(rows))
+    s = Sign()
+    rows = s.run(BLOCKED, 0.05) + s.run(OFF, 3.0)   # the shortest in the logs: one model frame
+    assert showings(rows) == 1 and 1.0 <= up_for(rows) < 1.3, (showings(rows), up_for(rows))
 
-  def test_fades_in_like_the_max_number_and_out_in_0_15_s(self):
-    t = self.tile()
-    up = self.run_tile(t, 60, FakeSM(edge=True))
-    assert 0.1 < up[0] < 0.6 and up[-1] > 0.99 and all(b >= a for a, b in itertools.pairwise(up)), up
-    down = self.run_tile(t, 5, FakeSM(), t0=103.0)   # 0.05 s after the last frame above
-    assert down[0] > down[1] > down[2] == 0.0 and t.side() is None, f"linear, gone in 0.15 s: {down}"
+  def test_a_refusal_of_7_s_is_up_all_the_way_once(self):
+    s = Sign()
+    rows = s.run(BLOCKED, 7.0)
+    assert showings(rows) == 1 and min(r[1] for r in rows[20:]) == 1.0
+    rows += s.run(OFF, 1.0)
+    assert showings(rows) == 1 and up_for(rows) < 7.3, up_for(rows)
 
-  def test_an_alert_cuts_it_at_once_but_the_lane_change_ones_do_not(self):
-    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import cuts_tile
-    assert cuts_tile(alert("steerSaturated", status=log.SelfdriveState.AlertStatus.userPrompt))
-    assert cuts_tile(alert("controlsMismatchLateral", status=log.SelfdriveState.AlertStatus.critical))
+  def test_it_goes_when_the_change_is_allowed_and_at_once_when_it_starts(self):
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import FADE_S, GAP_S
+    for first in (0.3, 3.0):   # no minimum time then: it would say the opposite of what openpilot does
+      s = Sign()
+      s.run(BLOCKED, first)
+      assert GAP_S <= up_for(s.run(ALLOWED, 2.0)) < GAP_S + FADE_S + 0.05, first
+      s = Sign()
+      s.run(BLOCKED, first)
+      assert up_for(s.run(STARTED, 2.0)) < FADE_S + 0.01, first
+
+  def test_a_signal_that_drops_out_does_not_make_it_flicker(self):
+    s, rows = Sign(), []
+    car = FakeSM(car=True)
+    for _ in range(20):
+      rows += s.run(car, 0.1) + s.run(ALLOWED, 0.15)
+    assert showings(rows) == 1 and min(r[1] for r in rows[20:]) == 1.0
+
+  def test_the_other_blinker_is_another_sign(self):
+    s = Sign()
+    s.run(FakeSM(side=LCD.left, edge=True), 1.0)
+    rows = s.run(FakeSM(side=LCD.right, edge=True), 0.5)
+    assert "left" not in {r[0] for r in rows} and rows[1][1] < 0.3 and rows[-1][:2] == ("right", 1.0), "it comes up anew"
+    s = Sign()
+    s.run(FakeSM(side=LCD.left, edge=True), 0.2)
+    assert up_for(s.run(FakeSM(side=LCD.right), 1.0)) < 0.25, "a change to the other side is allowed: no minimum time"
+
+  def test_two_orange_flashes_a_refused_nudge(self):
+    s = Sign()
+    assert not any(r[2] for r in s.run(BLOCKED, 1.0))
+    rows = s.run(NUDGED, 3.0)   # the flag holds as long as the hand does
+    lit = [False] + [r[2] for r in rows]
+    starts = [i for i in range(1, len(lit)) if lit[i] and not lit[i - 1]]
+    assert len(starts) == 2 and starts[0] == 1 and sum(lit) * DT < 0.4 and not any(lit[round(0.6 / DT):]), starts
+    assert not any(r[2] for r in s.run(BLOCKED, 1.0))
+    assert s.run(NUDGED, 0.1)[0][2], "the next refused nudge flashes again"
+
+  def test_a_nudge_as_it_comes_up_flashes_at_full_strength(self):
+    s = Sign()
+    assert s.run(NUDGED, DT) == [("right", 1.0, True)]
+
+  def test_both_flashes_are_seen_to_the_end(self):
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import FLASH_S
+    s = Sign()
+    s.run(BLOCKED, 2.0)
+    rows = s.run(NUDGED, 0.1) + s.run(OFF, 2.0)   # he pushes, and takes the blinker off
+    assert sum(r[2] and r[1] == 1.0 for r in rows) * DT > 2 * FLASH_S - 0.05 and up_for(rows) < 1.0
+    s = Sign()
+    s.run(BLOCKED, 2.0)
+    rows = s.run(NUDGED, 0.1) + s.run(STARTED, 2.0)
+    assert up_for(rows) < 0.35, "but not over a lane change that has started"
+
+  def states(self):
+    """Every state the sign can be in: name -> a Sign in it, and the messages that go on."""
+    def at(*steps):
+      s = Sign()
+      for sm, seconds in steps:
+        s.run(sm, seconds)
+      assert s.s.side() is not None
+      return s, steps[-1][0]
+    return {"coming in": at((BLOCKED, 0.08)), "up": at((BLOCKED, 2.0)), "first flash": at((BLOCKED, 1.0), (NUDGED, 0.1)),
+            "between the flashes": at((BLOCKED, 1.0), (NUDGED, 0.27)), "second flash": at((BLOCKED, 1.0), (NUDGED, 0.45)),
+            "nudged on its first frame": at((NUDGED, DT)), "kept up for its second": at((BLOCKED, 0.2), (OFF, 0.3)),
+            "kept up over a gap": at((BLOCKED, 2.0), (ALLOWED, 0.1)), "kept up for its flashes": at((BLOCKED, 2.0), (NUDGED, 0.1), (OFF, 0.1)),
+            "going out": at((BLOCKED, 2.0), (OFF, 0.1))}
+
+  def test_whatever_needs_the_wheel_cuts_it_on_the_frame_in_every_state(self):
+    prompt, critical = log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertStatus.critical
+    cuts = {"take control": {"alert": alert("steerSaturated", prompt), "warned": True}, "critical": {"alert": alert("x", critical), "warned": True},
+            "a warning whose alert draws nothing": {"warned": True}, "any other alert": {"alert": alert("speedTooLow")},
+            "an alert of no name": {"alert": alert("").__class__(text1="x")},
+            "not steering": {"steering": False}, "the setting off": {"on": False}}
+    for cut, kw in cuts.items():
+      for name, (s, sm) in self.states().items():
+        assert s.run(sm, DT, **kw) == [(None, 0.0, False)], f"{name}, {cut}"
+        assert s.s.edge(0) == s.s.edge(1) == 0.0
+        assert not any(r[0] for r in s.run(sm, 0.5, **kw)), f"{name}, {cut}: and it stays away"
+
+  def test_after_the_alert_it_comes_back_without_an_old_flash(self):
+    s = Sign()
+    s.run(BLOCKED, 1.0)
+    s.run(NUDGED, 0.1)
+    s.run(NUDGED, 0.1, warned=True)
+    rows = s.run(NUDGED, 1.0)
+    assert rows[-1][:2] == ("right", 1.0) and not any(r[2] for r in rows)
+    # a nudge that is first refused while the alert is up: no flash, then or later (nor a chime, lane_block_alert.py)
+    s = Sign()
+    s.run(BLOCKED, 1.0, warned=True)
+    s.run(NUDGED, 0.2, warned=True)
+    assert not any(r[2] for r in s.run(NUDGED, 1.0))
+
+  def test_the_lane_changes_own_alerts_and_those_drawn_as_nothing_leave_it(self):
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_settings as HS
     for kind in ("preLaneChangeLeft", "preLaneChangeRight", "laneChange"):
-      assert not cuts_tile(alert(kind)), kind
-    assert not cuts_tile(None)
-    t = self.tile()
-    self.run_tile(t, 20, FakeSM(edge=True))
-    self.run_tile(t, 1, FakeSM(edge=True), a=alert("steerSaturated", status=log.SelfdriveState.AlertStatus.userPrompt),
-                  t0=101.0)
-    assert t.alpha == 0.0 and t.side() is None
+      s = Sign()
+      assert s.run(BLOCKED, 1.0, alert=alert(kind))[-1][1] == 1.0, kind
+    old, HS.hud_settings.settings, next_ = HS.hud_settings.settings, HS.ALL_ON, HS.hud_settings._next
+    HS.hud_settings._next = float("inf")
+    try:
+      s = Sign()
+      assert s.run(BLOCKED, 1.0, alert=alert("speedLimitPreActive", text="Press - to confirm speed limit"))[-1][1] == 1.0
+    finally:
+      HS.hud_settings.settings, HS.hud_settings._next = old, next_
 
-  def test_it_hands_over_to_the_green_arrow_on_the_frame(self):
-    """The block clears and 'steer right' (or 'changing lanes') is up: gone at once, no struck arrow over the green one.
-    The same alert still fading out from before the block is no hand-over: the tile fades as usual."""
-    for kind in ("preLaneChangeRight", "laneChange"):
-      t = self.tile()
-      self.run_tile(t, 20, FakeSM(edge=True))
-      self.run_tile(t, 1, FakeSM(), a=alert(kind), t0=101.0)
-      assert t.alpha == 0.0 and t.side() is None, kind
-    t = self.tile()
-    self.run_tile(t, 20, FakeSM(edge=True))
-    self.run_tile(t, 1, FakeSM(), a=alert("preLaneChangeRight"), a_out=True, t0=101.0)
-    assert 0.0 < t.alpha < 1.0 and t.side() == "right"
-    t = self.tile()
-    self.run_tile(t, 60, FakeSM(edge=True), a=alert("preLaneChangeRight"))
-    assert t.alpha > 0.99, "while the block holds, the tile stays: selfdrived drops 'steer right' then"
+  def test_a_view_not_drawn_for_a_while_shows_no_old_sign(self):
+    s = Sign()
+    s.run(BLOCKED, 0.3)
+    s.t += 0.6
+    assert not any(r[0] for r in s.run(OFF, 0.5))
 
-  def test_the_setting_off_shows_nothing(self):
-    t = self.tile()
-    assert max(self.run_tile(t, 20, FakeSM(edge=True), on=False)) == 0.0 and t.block is None
+  def test_the_road_edge_it_speaks_of(self):
+    for side, i in ((LCD.left, 0), (LCD.right, 1)):
+      s = Sign()
+      s.run(FakeSM(side=side, edge=True), 1.0)
+      assert s.s.edge(i) == 1.0 and s.s.edge(1 - i) == 0.0
+      s = Sign()
+      s.run(FakeSM(side=side, car=True), 1.0)
+      assert s.s.edge(0) == s.s.edge(1) == 0.0, "'car' is not about the edge"
 
-  def test_one_flash_per_refused_nudge(self):
-    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import flash_lit, FLASH_S
-    lit = [flash_lit(i * 0.05) for i in range(20)]
-    starts = [i for i in range(len(lit)) if lit[i] and (i == 0 or not lit[i - 1])]
-    assert len(starts) == 2 and not any(lit[15:]), lit
-    assert flash_lit(0.0) and not flash_lit(FLASH_S + 0.01) and flash_lit(2 * FLASH_S + 0.01)
-    t = self.tile()
-    self.run_tile(t, 10, FakeSM(edge=True))
-    assert t._flash_t0 is None
-    self.run_tile(t, 10, FakeSM(edge=True, refused=True), t0=101.0)
-    assert t._flash_t0 == 101.0, "from the first frame of the refusal, once"
-    self.run_tile(t, 5, FakeSM(edge=True), t0=102.0)
-    self.run_tile(t, 2, FakeSM(edge=True, refused=True), t0=103.0)
-    assert t._flash_t0 == 103.0, "the next refused nudge flashes again"
 
-  def test_once_a_frame(self):
-    """The face, the MAX number's gate, the HUD's state, the box and the coming limit all ask in one frame, on a clock
-    that runs between them (rl.get_time()): one step, at the frame's first time."""
-    from openpilot.system.ui.lib.application import gui_app
-    alphas = {}
-    for calls in (1, 6):
-      t, sm, now, alphas[calls] = self.tile(), FakeSM(edge=True), 100.0, []
-      for _ in range(8):
-        sm.frame += 1
-        for c in range(calls):
-          t.update(sm, True, None, now + c * 0.0005, 1)
-        alphas[calls].append(t.alpha)
-        assert t._t == now
-        now += 1 / gui_app.target_fps
-    assert alphas[6] == alphas[1] and alphas[1][0] < 0.3, alphas
+class TestRoadEdgeLines(OpenpilotTestCase):
+  STOCK = (1, 2, 3, 4)
 
-  def test_render_ends_the_frame(self):
-    """A sim that advances neither gui_app's nor the SubMaster's frame (as hud_alerts.FrameAlert): the render ends it."""
+  def setUp(self):
+    super().setUp()
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_settings as HS
+    self.reader, self.was, self.settings = HS.hud_settings, (HS.hud_settings.settings, HS.hud_settings._next), HS
+    self.reader.settings, self.reader._next = HS.ALL_ON, float("inf")
+
+  def tearDown(self):
+    self.reader.settings, self.reader._next = self.was
+    super().tearDown()
+
+  def colors(self, steps, sign=None, i=1, visible=1.0):
+    """steps = [(the lane line's probability, the edge's std, seconds)]: the edge's color on each frame, (r, g, b, a)"""
     import raylib_nb as rl
-    t, sm = self.tile(), FakeSM(edge=True)
-    t.update(sm, True, None, 100.0, 1)
-    a = t.alpha
-    t.update(sm, True, None, 100.05, 1)
-    assert t.alpha == a and t._t == 100.0
-    t._shown = None   # nothing to draw: render() only ends the frame, no window needed
-    t.render(rl.Rectangle(0, 0, 536, 240))
-    t.update(sm, True, None, 100.05, 1)
-    assert t.alpha > a and t._t == 100.05
+    from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_road_edge import RoadEdgeLines
+    lines, rows = RoadEdgeLines(), []
+    lines.sign = sign
+    r = SimpleNamespace(_visible=visible, _get_ll_color=lambda p, adjacent, left: rl.Color(0, 255, 64, int(min(p, 0.7) * 255)))
+    for prob, std, seconds in steps:
+      r._lane_line_probs, r._road_edge_stds = np.array([0.5, prob, prob, 0.5]), np.array([std, std])
+      for _ in range(round(seconds / DT)):
+        c = lines.color(r, i, rl.Color(*self.STOCK))
+        rows.append((c.r, c.g, c.b, c.a))
+    return rows
 
-  def test_the_other_blinker_is_a_new_tile(self):
-    t = self.tile()
-    self.run_tile(t, 20, FakeSM(edge=True))
-    self.run_tile(t, 1, FakeSM(side=LCD.left, edge=True), t0=101.0)
-    assert t.side() == "left" and t.alpha < 0.6
+  def sign(self, side=LCD.right, lit=False, **kw):
+    s = Sign()
+    s.run(FakeSM(side=side, **(kw or {"edge": True})), 1.0)
+    if lit:
+      s.run(FakeSM(side=side, edge=True, refused=True), 0.05)
+    return s.s
+
+  def test_the_setting_off_is_upstreams_drawing(self):
+    self.reader.settings = self.settings.ALL_OFF
+    assert set(self.colors([(0.9, 0.2, 0.2), (0.1, 0.2, 0.2)], self.sign())) == {self.STOCK}
+
+  def test_none_while_the_lane_line_is_seen(self):
+    assert {c[3] for c in self.colors([(0.9, 0.0, 1.0), (0.55, 0.3, 1.0), (0.1, 1.0, 1.0)])} == {0}
+
+  def test_green_where_it_stands_in_for_the_lane_line(self):
+    c = self.colors([(0.1, 0.2, 2.0)])[-1]
+    assert c[:3] == (0, 255, 64) and 170 <= c[3] <= 179, f"as strong as upstream's {c}"
+    c = self.colors([(0.1, 0.6, 2.0)])[-1]
+    assert 95 <= c[3] <= 102, "an edge the model is less sure of is fainter, as upstream's"
+
+  def test_it_comes_and_goes_softly(self):
+    # the lane line gone from one message to the next and back, and an edge the model loses for a frame
+    a = [c[3] for c in self.colors([(0.9, 0.2, 0.5), (0.1, 0.2, 1.0), (0.1, 1.0, 0.05), (0.1, 0.2, 0.5), (0.9, 0.2, 2.5)])]
+    assert max(a) > 170 and a[-1] <= 2 and max(abs(y - x) for x, y in itertools.pairwise(a)) <= 15, a
+    dip = a[90:96]
+    assert min(dip) > 140, f"one lost message does not blink it {dip}"
+
+  def test_white_while_the_sign_says_edge_and_orange_with_its_flashes(self):
+    steps = [(0.9, 0.2, 0.3)]
+    white = self.colors(steps, self.sign())[-1]
+    assert white == (255, 255, 255, round(0.78 * 255)), white
+    assert self.colors(steps, self.sign(lit=True))[-1] == (255, 115, 0, round(0.78 * 255))
+    assert self.colors(steps, self.sign(side=LCD.left))[-1][3] == 0, "the other side's edge is not meant"
+    assert self.colors(steps, self.sign(car=True))[-1][3] == 0
+    assert self.colors([(0.1, 0.2, 1.0)], self.sign())[-1] == white, "also where the green one is"
+    assert self.colors(steps, self.sign(), visible=0.5)[-1][3] == round(0.39 * 255), "it fades with the road"
+
+  def test_green_and_white_cross_without_a_hole(self):
+    s = Sign()
+    s.run(BLOCKED, 0.1)   # half way in
+    c = self.colors([(0.1, 0.2, 1.5)], s.s)[-1]
+    assert 0 < c[0] < 255 and c[1] == 255 and c[3] > 170, c
 
 
 class TestHooks(OpenpilotTestCase):
-  def test_the_hud_renderer_hooks_are_marked(self):
-    src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    for needle in ("hud_lane_block import LaneBlockTile  # FORK(HUD)",
-                   "self._lane_block_now()  # FORK(HUD)",
-                   "self._lane_block.render(rect)  # FORK(HUD)",
-                   "return super().drawing_top_icons() or self._lane_block_left()",
-                   "popup_cut = self._show_personality and self._lane_block.covers_right()",
-                   "can_draw_top_icons and not self._lane_block_left()"):
-      assert needle in src, needle
-    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): a left lane-block tile counts as a top icon")]
-    assert render.index("self._draw_camera(rect)") < render.index("self._lane_block.render(") < \
-      render.index("hud_alerts.frame_alert.clear()"), "drawn last of the top items, before the frame's alert is forgotten"
-    # sync1207: the road view (its left column, while navigation has the panel) asks drawing_top_icons() after the HUD has
-    # drawn; it gets the frame's answer, taken before the tile's render ends the frame - no second step of the tile
-    assert render.index("self._drawn_top_icons = self.drawing_top_icons()") < render.index("self._lane_block.render(")
-    top = src[src.index("  def drawing_top_icons"):src.index("  def _update_one_bar")]
-    assert top.index("if self._drawn_top_icons is not None:") < top.index("self._lane_block_left()")
-    for start in ("  def _update_state", "  def set_can_draw_top_icons"):
-      body = src[src.index(start):]
-      assert body[:body.index("\n  def ", 1)].count("self._drawn_top_icons = None") == 1, start
+  def test_the_wheel_knows_of_the_warning_before_the_sign_is_drawn(self):
+    """The order the same-frame rule hangs on: the road view says what the wheel has to warn of, then the HUD decides about the
+    sign, then the wheel is drawn."""
+    src = ROAD_VIEW.read_text(encoding="utf-8")
+    onroad = src[src.index("    self._switch_stream_if_needed(ui_state.sm)\n"):src.index("  def _render_offroad_text")]
+    order = ["self._hud_renderer.set_wheel_critical_icon(", "hud_alerts.before_alerts(", "self._hud_renderer.render(self._content_rect)",
+             "self._render_left_panel(show_navigation)"]
+    at = [onroad.index(x) for x in order]
+    assert at == sorted(at) and all(onroad.count(x) == 1 for x in order)
+
+  def test_little_of_it_is_in_upstreams_model_renderer(self):
+    lines = MODEL_RENDERER.read_text(encoding="utf-8").splitlines()
+    ours = [ln for ln in lines if "road_edge_lines" in ln or "hud_road_edge" in ln]
+    assert len(ours) == 3 and all("# FORK(HUD)" in ln for ln in ours), ours
 
   def test_the_lane_change_arrow_takes_its_side_from_the_model(self):
     src = ALERTS.read_text(encoding="utf-8")
@@ -226,350 +360,402 @@ class TestHooks(OpenpilotTestCase):
 
 
 # ------------------------------------------------------------------------------------------- the real view
-CHILD = r'''
-import json, os, types
-import numpy as np
-import raylib_nb as rl
-from openpilot.system.ui.lib.application import gui_app
-gui_app.init_window("lane-block-test")
-print("INIT_OK", flush=True)
-
-from openpilot.cereal import messaging, log
-from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_settings as HS
+CHILD = ROAD_CHILD.split("\nV60 = dict(", maxsplit=1)[0] + r'''
+import types
+from openpilot.cereal import custom, log
 import openpilot.selfdrive.ui.mici.onroad.alert_renderer as ar_mod
-
-W, H = 536, 240
-OUT = os.environ.get("HUD_RENDER_OUT")
-clock = {"t": 100.0}
-rl.get_time = lambda: clock["t"]
 ar_mod.time = types.SimpleNamespace(monotonic=lambda: clock["t"])   # the turn-signal arrow's blink on the same clock
-ON = dict.fromkeys(HS.ALL_PARAMS, True)
+rl.set_target_fps(0)   # the clock is the test's: no waiting for 60 frames a second
+LCS, LCD = log.LaneChangeState, log.LaneChangeDirection
+DT = 1 / 60
 TILE_OFF = {**ON, HS.PARAM_LANE_BLOCK: False}
-LCS, LCD, EN = log.LaneChangeState, log.LaneChangeDirection, log.OnroadEvent.EventName
-
-
-class FakeParams:
-  def __init__(self):
-    self.v = dict(ON)
-  def get(self, key, block=False, return_default=False):
-    return self.v.get(key)
-  def get_bool(self, key, block=False):
-    return bool(self.v.get(key))
-
-
-ui_state.params = FakeParams()
-from opendbc.car.honda.values import HONDA_ELESYS
-from opendbc.car.structs import car
-ui_state.CP = car.CarParams.new_message(carFingerprint=sorted(HONDA_ELESYS)[0])
-ui_state.started = True
-ui_state._started_frame = 1   # (private since sync1207, commaai #39385; the HUD reads it via hud_alerts)
-ui_state.is_metric = True
-ui_state.status = UIStatus.ENGAGED
-sm = ui_state.sm
-SERVICES = ("carState", "selfdriveState", "controlsState", "modelV2", "modelDataV2SP", "onroadEvents", "carControl",
-            "longitudinalPlan", "longitudinalPlanSP", "liveMapDataSP", "radarState")
-
-STEER_RIGHT = ("preLaneChangeRight/warning", "Steer Right", "Confirm Lane Change", "mid", "normal")
+PANEL, WHEEL, TAB, TAB_MAP = (0, 174, 72, 240), (0, 174, 72, 240), (470, 148, 536, 240), (209, 148, 275, 240)
+PATCH = (10, 174, 82, 240)
 STEER_LEFT = ("preLaneChangeLeft/warning", "Steer Left", "Confirm Lane Change", "mid", "normal")
+STEER_RIGHT = ("preLaneChangeRight/warning", "Steer Right", "Confirm Lane Change", "mid", "normal")
 CHANGING = ("laneChange/warning", "Changing Lanes", "", "small", "normal")
 ROAD_EDGE = ("laneChangeRoadEdge/warning", "Lane Change Unavailable: Road Edge", "", "small", "userPrompt")
-SATURATED = ("steerSaturated/warning", "TAKE CONTROL", "Turn Exceeds Steering Limit", "mid", "userPrompt")
-CONFIRM = ("speedLimitPreActive/warning", "Press - to confirm speed limit", "", "small", "normal")
+BASE = dict(v=60 / KPH, limit=60, set_kph=60, face=True)
 
 
-def put(svc, fill, frame=5):
-  m = messaging.new_message(svc)
-  fill(getattr(m, svc))
-  sm.data[svc] = getattr(m, svc)
-  sm.seen[svc] = sm.alive[svc] = sm.valid[svc] = sm.updated[svc] = True
-  sm.recv_frame[svc] = frame
-
-
-def scene(lc=None, side="right", edge=False, car=False, refused=False, alert=None, events=(), blinker=None, limit=None,
-          ahead=0, ahead_dist=0.0, assist="active", set_kph=110, ask=(0, 0), personality="aggressive"):
-  """lc: None (off) | 'pre' | 'starting'. The blinker follows lc unless given. limit: the resolver's map limit (and mapd's
-  look-ahead, `ahead` km/h in `ahead_dist` m: the coming limit), none unless given. ask: the planner's (askKey, askTarget)."""
-  for svc in SERVICES:
-    sm.seen[svc] = sm.alive[svc] = sm.updated[svc] = False
-    sm.recv_frame[svc] = 0
-    sm.data[svc] = getattr(messaging.new_message(svc), svc) if svc != "onroadEvents" else \
-      messaging.new_message("onroadEvents", 0).onroadEvents
+def lane(lc=None, side="right", edge=False, car=False, refused=False, blinker=None, sure=True):
+  """After scene() and road(): a lane change's messages. sure: how sure the model is of itself, so how high the ball is."""
   left = side == "left"
+  meta = sm["modelV2"].meta
+  meta.laneChangeState = {None: LCS.off, "pre": LCS.preLaneChange, "starting": LCS.laneChangeStarting}[lc]
+  meta.laneChangeDirection = LCD.none if lc is None else (LCD.left if left else LCD.right)
+  p = 0.05 if sure else 0.9
+  meta.disengagePredictions.brakeDisengageProbs = meta.disengagePredictions.steerOverrideProbs = [p] * 6
+  cs = sm["carState"]
   blink = (lc is not None) if blinker is None else blinker
-
-  def car_(c):
-    c.vEgo = c.vEgoCluster = 60 / 3.6
-    c.vCruiseCluster = set_kph
-    c.leftBlinker, c.rightBlinker = blink and left, blink and not left
-    c.leftBlindspot, c.rightBlindspot = car and left, car and not left
-  put("carState", car_)
-
-  def ss(s):
-    s.enabled = True
-    s.state = "enabled"
-    s.personality = personality
-    if alert is not None:
-      s.alertType, s.alertText1, s.alertText2, s.alertSize, s.alertStatus = alert
-  put("selfdriveState", ss)
-  put("controlsState", lambda c: None)
-
-  def mv(m):
-    m.meta.laneChangeState = {None: LCS.off, "pre": LCS.preLaneChange, "starting": LCS.laneChangeStarting}[lc]
-    m.meta.laneChangeDirection = LCD.none if lc is None else (LCD.left if left else LCD.right)
-  put("modelV2", mv)
+  cs.leftBlinker, cs.rightBlinker, cs.leftBlindspot, cs.rightBlindspot = blink and left, blink and not left, car and left, car and not left
 
   def md(d):
-    d.leftLaneChangeEdgeBlock, d.rightLaneChangeEdgeBlock = edge and left, edge and not left
-    d.laneChangeNudgeRefused = refused
+    d.leftLaneChangeEdgeBlock, d.rightLaneChangeEdgeBlock, d.laneChangeNudgeRefused = edge and left, edge and not left, refused
   put("modelDataV2SP", md)
-  m = messaging.new_message("onroadEvents", len(events))
-  for i, e in enumerate(events):
-    m.onroadEvents[i].name = e
-    m.onroadEvents[i].warning = True
-  sm.data["onroadEvents"] = m.onroadEvents
-  sm.seen["onroadEvents"] = sm.alive["onroadEvents"] = sm.valid["onroadEvents"] = sm.updated["onroadEvents"] = True
-  sm.recv_frame["onroadEvents"] = 5
-  if limit is not None:
-    def plan(p):
-      r = p.speedLimit.resolver
-      r.speedLimit = r.speedLimitLast = r.speedLimitFinal = r.speedLimitFinalLast = limit / 3.6
-      r.speedLimitValid = r.speedLimitLastValid = True
-      r.source = "map"
-      p.speedLimit.assist.state = assist
-      p.speedLimit.assist.askKey, p.speedLimit.assist.askTarget = ask
-    put("longitudinalPlanSP", plan)
-
-    def lmd(d):
-      d.speedLimitValid, d.speedLimit = True, limit / 3.6
-      d.speedLimitAheadValid, d.speedLimitAhead, d.speedLimitAheadDistance = ahead > 0, ahead / 3.6, ahead_dist
-      d.nswZone.mode, d.nswZone.state, d.nswZone.speedLimit = 2, 2, limit / 3.6
-    put("liveMapDataSP", lmd)
 
 
-rect = rl.Rectangle(0, 0, W, H)
+class Drive:
+  """One view, driven frame by frame: at the screen's 60 Hz, or 20 where nothing but time has to pass."""
+  def __init__(self, params=ON, nav=False, status="ENGAGED", stock_edges=False, no_sign=False):
+    ui_state.params.v = dict(params)
+    HS.hud_settings.get(force=True)
+    ui_state.status = UIStatus[status]
+    self.view, self.nav = AugmentedRoadView(), nav
+    self.view.set_rect(rect)
+    self.hr = self.view._hud_renderer
+    self.t = clock["t"] = 100.0
+    ui_state.navigation_enabled = ui_state.nav_destination_set = nav
+    if no_sign:
+      self.hr.lane_sign.update = lambda *a, **k: None
+    self.view._confidence_ball._confidence_filter.x = 1.0   # as after a while, not rising through red from the bottom
+    if stock_edges:
+      self.view._model_renderer.road_edge_lines.color = lambda r, i, stock: stock
+
+  def say(self, scene_=None, road_=None, **lane_):
+    scene(**{**BASE, **(scene_ or {})})
+    road(**{"v0": 16.0, **(road_ or {})})
+    lane(**lane_)
+    return self
+
+  def go(self, seconds=DT, each=None, fps=60):
+    rows = []
+    for _ in range(max(1, round(seconds * fps))):
+      self.t += 1 / fps
+      clock["t"] = self.t
+      frame_once(self.view, "sign")
+      if each is not None:
+        rows.append(each(self))
+    return rows
+
+  def see(self, name=None):
+    a = grab()
+    if name:
+      save(a, "sign_" + name)
+    return a
+
+  def done(self):
+    self.view.close()
+    ui_state.navigation_enabled = ui_state.nav_destination_set = False
+    ui_state.status = UIStatus.ENGAGED
 
 
-def frame(view):
-  # sync1207: the UI draws on the CPU into the screen (raylib_nb); the screen is read back after the frame
-  rl.begin_drawing()
-  rl.clear_background(rl.BLACK)
-  view.render(rect)
-  rl.end_drawing()
+def off_by(a, b, where):
+  return int(np.abs(box(a, *where) - box(b, *where)).max())
 
 
-def grab():
-  scr = rl.cpu.screen()   # rows bottom-up
-  k = scr.shape[1] // W
-  arr = scr[::-1, :, :3][::k, ::k].astype(int).copy()
-  assert arr.shape[:2] == (H, W), arr.shape
-  return arr
+def wheel_off(a, ref, where=(0, 174, 72, 240)):
+  """How far the wheel in a is from the one in ref, over ref's orange pixels (beside the map the road shows through it)."""
+  p, q = box(a, *where), box(ref, *where)
+  m = (q[..., 0] >= 250) & (q[..., 2] < 0.6 * q[..., 0])
+  assert m.sum() > 600, int(m.sum())
+  return int(np.abs(p - q).max(axis=2)[m].max())
 
 
-def neutralise(view):
-  """The tile's hooks off: what the unchanged drawing shows (no tile, the top left free)."""
-  hr = view._hud_renderer
-  hr._lane_block.render = lambda *a, **k: None
-  hr._lane_block_left = lambda: False
-
-
-def run(params, steps, stock=False):
-  """ONE view through phases: steps = [(scene kwargs, frames, name)]; the last frame of each phase, and the tile's
-  alpha on every frame."""
-  ui_state.params.v = dict(params)
-  HS.hud_settings.get(force=True)
-  view = AugmentedRoadView()
-  view.set_rect(rect)
-  if stock:
-    neutralise(view)
-  grabs, alphas, tops, t = [], [], [], 100.0
-  for kw, frames, name in steps:
-    scene(**kw)
-    for _ in range(frames):
-      clock["t"] = t
-      t += 0.05
-      frame(view)
-      alphas.append(round(view._hud_renderer._lane_block.alpha, 3))
-    grabs.append(grab())
-    tops.append(bool(view._hud_renderer.drawing_top_icons()))
-    if OUT:
-      from PIL import Image
-      Image.fromarray(grabs[-1].astype(np.uint8)).save(os.path.join(OUT, f"lb_{name}{'_stock' if stock else ''}.png"))
-  view.close()
-  return grabs, alphas, tops
-
-
-def mask(arr, kind):
-  r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
-  if kind == "orange":
-    return (r > 200) & (g > 70) & (g < 160) & (b < 60)
-  if kind == "white":
-    return (r > 200) & (g > 200) & (b > 200)
-  if kind == "grey":    # the ball of a model with no confidence yet
-    return (abs(r - g) < 12) & (abs(g - b) < 12) & (r > 50) & (r < 180)
-  if kind == "green":   # the turn-signal arrow, at any point of its blink
-    return (g > 30) & (g > 2 * r) & (g > 1.5 * b)
-  raise KeyError(kind)
-
-
-def count(arr, box, kind):
-  x0, y0, x1, y1 = box
-  return int(mask(arr[y0:y1, x0:x1], kind).sum())
-
-
-def diff_px(a, b):
-  return int((np.abs(a - b).max(axis=2) > 0).sum())
-
-
-def diff_outside(a, b, boxes):
+def px(a, b, outside=()):
   d = np.abs(a - b).max(axis=2) > 0
-  for x0, y0, x1, y1 in boxes:
+  for x0, y0, x1, y1 in outside:
     d[y0:y1, x0:x1] = False
   return int(d.sum())
 
 
-X0, CONTENT_R = 72, 536                 # the camera view, right of the side panel
-TILE_R = (CONTENT_R - 8 - 92, 8, CONTENT_R - 8, 108)
-TILE_L = (X0 + 8, 8, X0 + 100, 108)
-ARROW_SLOT_R = (CONTENT_R - 106, 5, CONTENT_R - 2, 101)
-LEFT_TOP = (X0, 0, X0 + 200, 170)       # the stock MAX number: the top left
-STRIP = (464, 0, 536, 240)              # the confidence ball's, under a right tile
-HALO_R = (CONTENT_R - 114, 0, CONTENT_R, 122)
+def orange(a, where=(0, 0, W, H)):
+  """The sign's, the wheel's and the edge line's warning color, also where that line lets the road through."""
+  p = box(a, *where)
+  r, g, b = p[..., 0], p[..., 1], p[..., 2]
+  return int(((r > 110) & (g > 0.3 * r) & (g < 0.62 * r) & (b < 0.3 * r)).sum())
+
+
 out = {}
+BLOCK = {side: dict(lc="pre", side=side, edge=True) for side in ("left", "right")}
 
-# the tile, each side and each word, against the same frame with the tile neutralised
-for name, kw in {"edge_right": dict(lc="pre", edge=True), "edge_left": dict(lc="pre", side="left", edge=True),
-                 "car_right": dict(lc="pre", car=True), "car_left": dict(lc="pre", side="left", car=True)}.items():
-  (on,), _, (top,) = run(ON, [(kw, 100, name)])
-  (st,), _, (stock_top,) = run(ON, [(kw, 100, name)], stock=True)
-  tile = TILE_L if kw.get("side") == "left" else TILE_R
-  other = TILE_R if tile is TILE_L else TILE_L
-  # on the left the stock MAX number makes way, on the right the ball: their place too
-  out[name] = {"outside": diff_outside(on, st, [tile, LEFT_TOP if tile is TILE_L else STRIP]),
-               "ball": count(on, STRIP, "grey"), "stock_ball": count(st, STRIP, "grey"),
-               "tile_orange": count(on, tile, "orange"), "other_orange": count(on, other, "orange"),
-               "tile_white": count(on, tile, "white"), "top_icons": top, "stock_top_icons": stock_top}
-  out[name + "_img"] = on.tolist() if name in ("edge_right", "car_right") else None
-edge, car_ = np.array(out.pop("edge_right_img")), np.array(out.pop("car_right_img"))
-out.pop("edge_left_img"); out.pop("car_left_img")
-ys = np.nonzero((np.abs(edge - car_).max(axis=2) > 0).any(axis=1))[0]
-xs = np.nonzero((np.abs(edge - car_).max(axis=2) > 0).any(axis=0))[0]
-out["edge_vs_car_box"] = [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())] if len(xs) else None
-
-# a left tile takes the top left from the stock MAX number (the first 2.5 s after engaging)
-(on,), _, _ = run(ON, [(dict(lc="pre", side="left", edge=True), 20, "max_left")])
-(st,), _, _ = run(ON, [(dict(lc="pre", side="left", edge=True), 20, "max_left")], stock=True)
-MAX_RIGHT = (X0 + 100, 0, X0 + 200, 140)   # right of the tile
-out["max"] = {"on": count(on, MAX_RIGHT, "white"), "stock": count(st, MAX_RIGHT, "white")}
-
-# a refused nudge: the rim flashes twice, then is still
-steps = [(dict(lc="pre", edge=True), 40, "flash_before")] + \
-        [(dict(lc="pre", edge=True, refused=True), 1, f"flash_{i:02d}") for i in range(24)]
-grabs, _, _ = run(ON, steps)
-halo = [count(g, HALO_R, "orange") - count(g, TILE_R, "orange") for g in grabs]
-x0, y0, x1, y1 = HALO_R
-out["flash"] = {"halo": halo, "still": diff_px(grabs[-1][y0:y1, x0:x1], grabs[0][y0:y1, x0:x1])}
-
-# the block clears: the tile goes in 0.15 s, the stock 'steer right' and its green arrow take the corner, and the
-# screen is then the stock one; then the change starts
-seq = [(dict(lc="pre", edge=True), 60, "seq_block"),
-       (dict(lc="pre", alert=STEER_RIGHT, events=(EN.preLaneChangeRight,)), 1, "seq_clear_1"),
-       (dict(lc="pre", alert=STEER_RIGHT, events=(EN.preLaneChangeRight,)), 1, "seq_clear_2"),
-       (dict(lc="pre", alert=STEER_RIGHT, events=(EN.preLaneChangeRight,)), 1, "seq_clear_3"),
-       (dict(lc="pre", alert=STEER_RIGHT, events=(EN.preLaneChangeRight,)), 57, "seq_steer"),
-       (dict(lc="starting", alert=CHANGING, events=(EN.laneChange,)), 60, "seq_changing")]
-g_on, a_on, _ = run(ON, seq)
-g_st, _, _ = run(ON, seq, stock=True)
-out["seq"] = {"alpha": a_on[58:66], "vs_stock": [diff_px(a, b) for a, b in zip(g_on, g_st)],
-              "tile_orange": [count(g, TILE_R, "orange") for g in g_on],
-              "arrow_green": [count(g, ARROW_SLOT_R, "green") for g in g_on]}
-
-# a change that starts straight from a block (the nudge held as the edge clears): no 'steer right' before it
-g, _, _ = run(ON, [(dict(lc="pre", edge=True), 60, "direct_block"),
-                   (dict(lc="starting", alert=CHANGING, events=(EN.laneChange,)), 12, "direct_changing")])
-out["direct"] = {"arrow_green": count(g[-1], ARROW_SLOT_R, "green"), "tile_orange": count(g[-1], TILE_R, "orange")}
-
-# an alert cuts the tile on the frame
-g, a, _ = run(ON, [(dict(lc="pre", edge=True), 60, "cut_block"), (dict(lc="pre", edge=True, alert=SATURATED), 1, "cut")])
-out["cut"] = {"alpha": a[-1]}
-
-# the tile meets the rest: the coming limit (the limit 80, mapd's 60 in 200 m) and its question, both in the side panel; the
-# driving-personality popup, top left with words that reach past a right tile's left edge; the confirm, an alert that draws
-# nothing over the road. Per frame: what the panel shows, the popup, the MAX number, and any two places that touch
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_draw
+# ---- 1. the wheel a warning that has been up for a while has: the reference, in the panel, and beside the map
+_settled = {}
 
 
+def settled(alert, status="ENGAGED", nav=False):
+  if (alert, status, nav) not in _settled:
+    d = Drive(nav=nav, status=status).say(dict(alert=alert), lc=None)
+    d.go(4.5, fps=20)
+    _settled[alert, status, nav] = d.see()
+    d.done()
+  return _settled[alert, status, nav]
+
+
+orange_wheel = settled(SATURATED)
+out["reference"] = [orange(orange_wheel, WHEEL), orange(settled(None), WHEEL)]
+
+# ---- 2. every alert selfdrived has, on a frame in the middle of the first flash, hands on the wheel
+from openpilot.selfdrive.selfdrived.events import EVENTS, Alert, ET
+from openpilot.sunnypilot.selfdrive.selfdrived.events import EVENTS_SP
+from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import DM_ALERTS, UNCOLORED_ALERTS
+from opendbc.car.structs import car as car_st
+NAMES = {v: k for k, v in log.OnroadEvent.EventName.schema.enumerants.items()}, {v: k for k, v in custom.OnroadEventSP.EventName.schema.enumerants.items()}
+alerts = {}
+for table, names in zip((EVENTS, EVENTS_SP), NAMES, strict=True):
+  for e, types_ in table.items():
+    for et, al in types_.items():
+      if not isinstance(al, Alert):
+        try:
+          al = al(ui_state.CP, sm["carState"], sm, True, 0, log.LongitudinalPersonality.standard)
+        except Exception:
+          continue
+      if al.alert_size == log.SelfdriveState.AlertSize.none:
+        continue
+      name = names[int(e)]
+      if name in ("laneChangeBlocked", "laneChangeRoadEdge", "preLaneChangeLeft", "preLaneChangeRight", "laneChange"):
+        continue   # the lane change's own
+      alerts[f"{name}/{et}"] = (f"{name}/{et}", al.alert_text_1, al.alert_text_2, al.alert_size, al.alert_status, al.visual_alert)
+
+
+def warns(a):
+  """What augmented_road_view colors the wheel for."""
+  st, event = a[4], a[0].split("/")[0]
+  return event not in UNCOLORED_ALERTS and event not in DM_ALERTS and \
+    (int(st) != 0 or int(a[5]) == int(car_st.CarControl.HUDControl.VisualAlert.steerRequired))
+
+
+def hit(d, status, alert, name=None, say=None):
+  """One frame with the alert, from whatever the sign is at: how far the wheel is from the settled orange one, the sign's side."""
+  before = d.hr.lane_sign.side(), round(d.hr.lane_sign.alpha, 2), d.hr.lane_sign.lit
+  ui_state.status = UIStatus[status]
+  d.say(dict(alert=alert, enabled=status != "DISENGAGED"), **(say or {}))
+  d.go()
+  a = d.see(name)
+  return before, a, d.hr.lane_sign.side()
+
+
+d = Drive(status="OVERRIDE")
+every = {}
+for name, al in alerts.items():
+  d.say(None, **BLOCK["left"]).go(0.3, fps=20)
+  d.say(None, **BLOCK["left"], refused=True).go(0.05, fps=20)
+  before, a, side = hit(d, "OVERRIDE", al, say=dict(BLOCK["left"], refused=True))
+  every[name] = dict(before=before, side=side, warns=warns(al), wheel=wheel_off(a, orange_wheel), orange=orange(a, WHEEL),
+                     drawn=not hud_alerts.frees_top_icons(ar_mod.get_alert(sm)))
+  # the next one on a screen that has long forgotten this one
+  ui_state.status = UIStatus.OVERRIDE
+  d.view._alert_renderer._prev_alert, d.view._alert_renderer._alpha_filter.x, d.hr._wheel_critical_filter.x = None, 0.0, 0.0
+  d.say(None, lc=None).go(0.1, fps=20)
+d.done()
+out["every"] = every
+
+# ---- 3. some of them in every state of the sign, both sides, the map open too, every status
+STATES = {"coming in": [(0.08, {})], "black, no sign yet": [(0.05, {})], "up": [(1.2, {})], "first flash": [(0.4, {}), (0.08, dict(refused=True))],
+          "between": [(0.4, {}), (0.25, dict(refused=True))], "second flash": [(0.4, {}), (0.42, dict(refused=True))],
+          "kept up": [(0.3, {}), (0.3, None)], "going out": [(1.2, {}), (0.1, None)]}
+cases, pics = [], 0
+for nav in (False, True):
+  for side in ("left", "right"):
+    for state, steps in STATES.items():
+      for al, status in ((SATURATED, "OVERRIDE"), (CRITICAL, "DISENGAGED"), (FULL_PROMPT, "ENGAGED"), (STOPPED, "LAT_ONLY"), (DISENGAGE, "ENGAGED")):
+        if nav and state not in ("up", "first flash", "between"):
+          continue
+        d = Drive(nav=nav, status="OVERRIDE").say(None, lc=None)
+        d.go(1.0, fps=20)
+        for seconds, lane_ in steps:
+          last_lane = dict(lc=None) if lane_ is None else {**BLOCK[side], **lane_}
+          d.say(None, **last_lane).go(seconds, fps=20 if seconds > 1 else 60)
+        name = f"cut_{side}_{state.replace(' ', '_').replace(',', '')}{'_map' if nav else ''}_{al[0].split('/')[0]}"
+        before, a, side_after = hit(d, status, al, name, last_lane)
+        # the map closes for an alert that draws something: the wheel is in the panel then, else still in the map's column
+        map_up = nav and al is STOPPED
+        where = (20, 178, 72, 230) if map_up else WHEEL
+        ref = settled(al, nav=True) if map_up else orange_wheel
+        cases.append(dict(name=name, before=before, side=side_after, wheel=wheel_off(a, ref, where), orange=orange(a, where), colors=al is not DISENGAGE))
+        d.done()
+out["cases"] = cases
+
+# ---- 4. where the sign is: left and right, 'edge' and 'car', by day and by night, without and with the map
+places = {}
+for word in ("edge", "car"):
+  for side in ("left", "right"):
+    for light, rgb in (("night", 0), ("day", 235)):
+      for nav in (False, True):
+        ground[0] = rl.Color(rgb, rgb, rgb, 255)
+        kw = dict(lc="pre", side=side, **{word: True})
+        imgs = []
+        for no_sign in (False, True):
+          d = Drive(nav=nav, no_sign=no_sign)
+          d.view._model_renderer.road_edge_lines.sign = None   # the edge's line has its own test
+          d.say(None, **kw).go(1.5, fps=20)
+          imgs.append(d.see(f"{word}_{side}_{light}{'_map' if nav else ''}{'_without' if no_sign else ''}"))
+          d.done()
+        where = (PATCH if nav else PANEL) if side == "left" else (TAB_MAP if nav else TAB)
+        on = imgs[0]
+        places[f"{word} {side} {light}{' map' if nav else ''}"] = dict(
+          outside=px(*imgs, [where]), inside=px(*imgs) - px(*imgs, [where]), orange=orange(on), white=count(on, where, "white"),
+          green=count(on, where, "green"), img=box(on, *where)[16:, 16:-16].tolist() if nav is False else None)
+ground[0] = rl.BLACK
+for word in ("edge", "car"):
+  for side in ("left", "right"):
+    a, b = (places[f"{word} {side} {light}"].pop("img") for light in ("night", "day"))
+    out[f"day_night {word} {side}"] = int(np.abs(np.array(a) - np.array(b)).max())
+for p in places.values():
+  p.pop("img", None)
+out["places"] = places
+
+# ---- 5. a refused nudge through the real view: the orange pixels per frame, in the sign and on the road
+for side in ("left", "right"):
+  d = Drive()
+  rows = []
+  where = PANEL if side == "left" else TAB
+  look = lambda d: rows.append([orange(a := d.see(), where), orange(a) - orange(a, where), d.hr.lane_sign.lit])
+  d.say(None, lc=None).go(1.0, fps=20)
+  d.say(None, **BLOCK[side]).go(0.8, look)
+  n = len(rows)
+  d.say(None, **BLOCK[side], refused=True).go(0.1)
+  d.see(f"flash_{side}")
+  rows.append([orange(a := d.see(), where), orange(a) - orange(a, where), d.hr.lane_sign.lit])
+  d.go(1.4, look)
+  d.done()
+  out[f"flash {side}"] = dict(before=rows[:n], after=rows[n:])
+
+# ---- 6. 0.2 s and 7 s
+for name, seconds in (("0.2 s", 0.2), ("7 s", 7.0)):
+  for side in ("left", "right"):
+    d, where = Drive(), (16, 180, 20, 212) if side == "left" else (519, 168, 522, 200)   # the wall
+    d.say(None, lc=None).go(0.5)
+    look = lambda d: int(np.median(box(d.see(), *where)))
+    fps = 60 if seconds < 1 else 20
+    rows = d.say(None, **BLOCK[side]).go(seconds, look, fps) + d.say(None, lc=None).go(2.0, look, fps)
+    d.done()
+    up = [False] + [v > 150 for v in rows]
+    out[f"{name} {side}"] = [sum(b and not a for a, b in zip(up, up[1:], strict=False)), round(sum(up) / fps, 2)]
+
+# ---- 7. with the rest of the HUD: nothing touches (frame_once's check_overlaps, each frame above too)
 def meets(a, b):
   return a[0] < b[2] - 0.5 and b[0] < a[2] - 0.5 and a[1] < b[3] - 0.5 and b[1] < a[3] - 0.5
 
 
-def run_meet(steps):
-  ui_state.params.v = dict(ON)
-  HS.hud_settings.get(force=True)
-  view = AugmentedRoadView()
-  view.set_rect(rect)
-  hr = view._hud_renderer
-  phases, t = {}, 100.0
-  for kw, frames, name in steps:
-    scene(**kw)
-    rows = []
-    for _ in range(frames):
-      clock["t"] = t
-      t += 0.05
-      frame(view)
-      p = [[round(v, 1) for v in q] for q in hud_draw.occupied._now]
-      rows.append({"bar": hr.bar.item.kind if hr.bar.rect else None, "alpha": round(hr._lane_block.alpha, 3), "side": hr._lane_block.side(),
-                   "popup": hr._personality_alpha_filter.x > 1e-2, "max": hr._set_speed_alpha_filter.x > 1e-2,
-                   "touch": [[a, b] for i, a in enumerate(p) for b in p[i + 1:] if meets(a, b)]})
-    phases[name] = {"rows": rows, "img": grab()}
-    if OUT:
-      from PIL import Image
-      Image.fromarray(phases[name]["img"].astype(np.uint8)).save(os.path.join(OUT, f"lb_meet_{name}.png"))
-  view.close()
-  return phases
+rest = {}
+ASK = dict(limit=50, set_kph=60, ask=(-1, 50), alert=CONFIRM)
+COMING = dict(ahead=50, ahead_dist=180.0)
+for nav in (False, True):
+  for side in ("left", "right"):
+    for name, sc in (("ask", ASK), ("coming", COMING), ("close follow", dict(cf=(True, True)))):
+      d = Drive(nav=nav)
+      d.say(sc, dict(lead_d=14.0), **BLOCK[side])
+      d.go(0.2)
+      max_up = d.hr._set_speed_alpha_filter.x > 0.5
+      d.go(4.0, fps=20)   # past the MAX number's 2.5 s
+      a = d.see(f"rest_{name.replace(' ', '_')}_{side}{'_map' if nav else ''}")
+      col = 92 if nav else 72
+      face, wheel = (col / 2 - 26, 8, col / 2 + 26, 66), (col / 2 - 26, 178, col / 2 + 26, 230)
+      sign = (PATCH if nav else PANEL) if side == "left" else d.hr.lane_sign.tab
+      others = {"face": face, **({"bar": d.hr.bar.rect} if d.hr.bar.rect else {}), **({"wheel": wheel} if side == "right" else {}),
+                **({"ball": d.view._confidence_ball.hud_box} if d.view._confidence_ball.hud_box else {})}
+      rest[f"{name} {side}{' map' if nav else ''}"] = dict(
+        side=d.hr.lane_sign.side(), bar=d.hr.bar.item.kind if d.hr.bar.rect else None, max=max_up, mark=d.view._close_follow_mark.rect_drawn,
+        ball="ball" in others, meets=[k for k, o in others.items() if meets(sign, o)], green=count(a, [int(v) for v in wheel], "green"),
+        face=count(a, [int(v) for v in face], "white"))
+      d.done()
+out["rest"] = rest
+
+# the patch and the new limit's box over it are one black column: no road between them
+ground[0] = rl.Color(235, 235, 235, 255)
+d = Drive(nav=True)
+d.say(ASK, **BLOCK["left"]).go(4.0, fps=20)
+a = d.see("joined_map_day")
+d.done()
+ground[0] = rl.BLACK
+out["joined"] = [int(box(a, 10, 160, 12, 190).max()), int(box(a, 80, 160, 82, 190).max())]
+
+# the ball: it makes way for the tab only low in its strip, and is back once it is well clear
+d = Drive()
+ball = {}
+for name, sure, lane_ in (("high", True, BLOCK["right"]), ("low", False, BLOCK["right"]), ("left sign", False, BLOCK["left"]), ("back", True, BLOCK["right"])):
+  d.say(None, sure=sure, **lane_).go(6.0, fps=20)
+  ball[name] = d.view._confidence_ball.hud_box is not None
+  a = d.see(f"ball_{name.replace(' ', '_')}")
+d.say(None, sure=False, lc=None).go(6.0, fps=20)
+ball["low, no sign"] = d.view._confidence_ball.hud_box is not None
+d.done()
+out["ball"] = ball
+
+# ---- 8. without a block: the screen without the sign, pixel for pixel; and the setting off: upstream's, edges and all
+same_ = {}
+for name, (sc, kw) in {"cruise": ({}, {}), "steer left": (dict(alert=STEER_LEFT), dict(lc="pre", side="left")),
+                       "steer right": (dict(alert=STEER_RIGHT), dict(lc="pre")), "changing": (dict(alert=CHANGING), dict(lc="starting")),
+                       "edge, no blinker": ({}, dict(edge=True)), "car, no blinker": ({}, dict(car=True))}.items():
+  imgs = []
+  for no_sign in (False, True):
+    d = Drive(no_sign=no_sign)
+    d.say(sc, **kw).go(1.5, fps=20)
+    imgs.append(d.see())
+    d.done()
+  same_[name] = px(*imgs)
+for name, al in (("setting off", ROAD_EDGE), ("setting off, refused", ROAD_EDGE)):
+  imgs = []
+  for stock in (False, True):
+    d = Drive(params=TILE_OFF, no_sign=stock, stock_edges=stock)
+    d.say(dict(alert=al), **BLOCK["left"], refused="refused" in name).go(1.5, fps=20)
+    imgs.append(d.see(None if stock else name.replace(", ", "_").replace(" ", "_")))
+    d.done()
+  same_[name] = px(*imgs)
+out["same"] = same_
+
+# 'steer right' takes over when the change is allowed; the sign goes and the wheel was there all along
+d = Drive()
+d.say(None, **BLOCK["left"]).go(2.0, fps=20)
+d.say(dict(alert=STEER_LEFT), lc="pre", side="left").go(0.1)
+first = d.hr.lane_sign.side()
+d.go(0.5)
+out["allowed"] = [first, d.hr.lane_sign.side(), count(d.see("allowed"), WHEEL, "green")]
+d.done()
+
+# ---- 9. parked with the sign up: the panel shows the wheel, not an old sign
+d = Drive()
+d.say(None, **BLOCK["left"]).go(1.0)
+ui_state.started = False
+d.go(0.1)
+a = d.see("parked")
+ui_state.started, ui_state.status = True, UIStatus.ENGAGED
+d.done()
+d = Drive(no_sign=True)
+d.say(None, lc=None).go(1.0)
+ui_state.started = False
+d.go(0.1)
+b = d.see()
+ui_state.started = True
+d.done()
+out["parked"] = off_by(a, b, WHEEL)
+
+# ---- 10. the road edges: what of the picture is theirs, by the same frame without them
+def edges(name, road_=None, params=ON, **lane_):
+  imgs = []
+  for without in (False, True):
+    d = Drive(params=params)
+    if without:
+      m = d.view._model_renderer
+      draw = m._draw_lane_lines
+      def no_edges(m=m, draw=draw):
+        kept, m._road_edges = m._road_edges, []
+        draw()
+        m._road_edges = kept
+      m._draw_lane_lines = no_edges
+      d.hr.lane_sign.draw_tab = lambda r, d=d: None   # (the tab lies over the end of the right one)
+    else:
+      d.hr.lane_sign.draw_tab = lambda r, d=d: None
+    d.say(None, road_, **lane_).go(3.0, fps=20)
+    imgs.append(d.see(None if without else "edges_" + name))
+    d.done()
+  a, b = imgs
+  diff = np.abs(a - b).max(axis=2) > 8
+  diff[:, :72] = False
+  found = {}
+  for side, part in (("left", diff[:, :304]), ("right", diff[:, 304:])):
+    im = a[:, :304] if side == "left" else a[:, 304:]
+    found[side] = [int(part.sum()), [int(v) for v in np.median(im[part], axis=0)] if part.sum() else None]
+  return found
 
 
-mode0 = ui_state.speed_limit_mode
-ui_state.speed_limit_mode = 1   # Speed Limit on: the coming limit needs it
-COMING = dict(limit=80, ahead=60, ahead_dist=200.0, set_kph=80)
-ASKED = dict(limit=60, set_kph=80, ask=(-1, 60))
-BLOCK_L, BLOCK_R = dict(lc="pre", side="left", edge=True), dict(lc="pre", side="right", edge=True)
-ph = run_meet([(COMING, 100, "coming"), (dict(COMING, **BLOCK_L), 20, "left"), (dict(COMING, **BLOCK_R), 20, "right"),
-               (dict(ASKED, **BLOCK_R), 20, "right_asked"), (dict(ASKED, assist="preActive", alert=CONFIRM, **BLOCK_R), 5, "confirm"),
-               (dict(limit=60, set_kph=60), 60, "after"),
-               (dict(limit=60, set_kph=60, personality="relaxed"), 20, "popup"),
-               (dict(limit=60, set_kph=60, personality="relaxed", **BLOCK_R), 18, "popup_right_tile"),
-               (dict(limit=60, set_kph=60, personality="relaxed"), 6, "popup_back"),
-               (dict(limit=60, set_kph=60, personality="aggressive", **BLOCK_R), 20, "popup_due_under_right"),
-               (dict(limit=60, set_kph=60, personality="aggressive", **BLOCK_L), 5, "popup_left_tile")])
-ref = run_meet([(dict(limit=80, set_kph=80), 100, "ref_1"), (dict(limit=80, set_kph=80, **BLOCK_L), 20, "ref_left"),
-                (dict(limit=80, set_kph=80, **BLOCK_R), 20, "ref_right")])
-out["meet"] = {"rows": {k: v["rows"] for k, v in ph.items()},
-               "road": [diff_px(ph[n]["img"][:, X0:], ref[f"ref_{n}"]["img"][:, X0:]) for n in ("left", "right")],
-               "orange": [count(ph["left"]["img"], TILE_L, "orange"), count(ph["right"]["img"], TILE_R, "orange"),
-                          count(ph["popup_right_tile"]["img"], TILE_R, "orange")],
-               "popup_white": [count(ph[n]["img"], (X0, 0, 430, 140), "white") for n in ("popup", "popup_right_tile", "popup_back")]}
-ui_state.speed_limit_mode = mode0
-
-# every state without a block, and the setting off with a block (selfdrived then raises the stock alert): stock
-same = {}
-for name, (params, kw) in {
-    "cruise": (ON, dict()),
-    "steer_right": (ON, dict(lc="pre", alert=STEER_RIGHT, events=(EN.preLaneChangeRight,))),
-    "steer_left": (ON, dict(lc="pre", side="left", alert=STEER_LEFT, events=(EN.preLaneChangeLeft,))),
-    "changing": (ON, dict(lc="starting", alert=CHANGING, events=(EN.laneChange,))),
-    "edge_no_blinker": (ON, dict(edge=True)),
-    "car_no_blinker": (ON, dict(car=True)),
-    "tile_off_edge": (TILE_OFF, dict(lc="pre", edge=True, alert=ROAD_EDGE)),
-    "tile_off_refused": (TILE_OFF, dict(lc="pre", edge=True, refused=True, alert=ROAD_EDGE)),
-}.items():
-  (on,), _, _ = run(params, [(kw, 60, f"same_{name}")])
-  (st,), _, _ = run(params, [(kw, 60, f"same_{name}")], stock=True)
-  same[name] = diff_px(on, st)
-out["same"] = same
-
+out["edges"] = {
+  "driving": edges("driving"), "line not seen": edges("line_not_seen", dict(lines=0.1)),
+  "refused left": edges("refused_left", **BLOCK["left"]), "refused right": edges("refused_right", **BLOCK["right"]),
+  "car right": edges("car_right", lc="pre", car=True), "setting off": edges("setting_off", params=TILE_OFF),
+  "setting off, line not seen": edges("setting_off_line_not_seen", dict(lines=0.1), params=TILE_OFF)}
+out["overlaps"] = overlaps
 print("RESULT " + json.dumps(out), flush=True)
 '''
 
@@ -581,11 +767,7 @@ class TestLaneBlockRender(OpenpilotTestCase):
 
   @classmethod
   def setup_class(cls):
-    env = {**os.environ, "RAYLIB_BACKEND": "headless", "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-    p = subprocess.run([sys.executable, "-c", CHILD], env=env, capture_output=True, text=True, timeout=900)
-    cls.stdout, cls.stderr, cls.returncode = p.stdout, p.stderr, p.returncode
-    lines = [ln for ln in p.stdout.splitlines() if ln.startswith("RESULT ")]
-    cls.r = json.loads(lines[-1][len("RESULT "):]) if lines else {}
+    cls.r, cls.stdout, cls.stderr, cls.returncode = run_child(CHILD)
 
   def setUp(self):
     super().setUp()
@@ -593,75 +775,106 @@ class TestLaneBlockRender(OpenpilotTestCase):
       self.skipTest(f"no headless raylib window here: {self.stderr[-300:]}")
     assert self.returncode == 0 and self.r, self.stderr[-3000:]
 
-  def test_the_tile_is_on_the_blinker_side_and_only_there(self):
-    for name in ("edge_right", "edge_left", "car_right", "car_left"):
-      r = self.r[name]
-      assert r["outside"] == 0, f"{name}: nothing drawn outside the tile {r}"
-      assert r["tile_orange"] > 400 and r["other_orange"] == 0, f"{name}: the orange rim on its side only {r}"
-      assert r["tile_white"] > 150, f"{name}: the word {r}"
+  # the wheel comes first
+  def test_SAFETY_every_warning_has_the_orange_wheel_back_on_its_first_frame_mid_flash(self):
+    settled, none = self.r["reference"]
+    assert settled > 600 and none == 0, self.r["reference"]
+    every = self.r["every"]
+    warn = {k: v for k, v in every.items() if v["warns"]}
+    assert len(warn) > 50 and len(every) - len(warn) > 50, (len(warn), len(every))
+    for name, v in every.items():
+      assert v["before"] == ["left", 1.0, True], f"{name}: the sign was up and lit {v}"
+      if v["warns"]:
+        assert v["side"] is None and v["wheel"] <= 2, f"{name}: the orange wheel, at once {v}"
+      elif v["drawn"]:
+        assert v["side"] is None and v["orange"] == 0, f"{name}: the wheel, without a warning {v}"
+      else:
+        assert v["side"] == "left", f"{name}: nothing is drawn for it, so the sign stays {v}"
+    for name in ("steerSaturated/warning", "controlsMismatchLateral/immediateDisable", "manualRestart/warning", "fcw/permanent"):
+      assert name in warn, name
 
-  def test_edge_and_car_differ_only_in_the_word(self):
-    x0, y0, x1, y1 = self.r["edge_vs_car_box"]
-    assert 536 - 8 - 92 <= x0 and x1 < 536 - 8 and y0 >= 8 + 60 and y1 < 108, self.r["edge_vs_car_box"]
+  def test_SAFETY_in_every_state_of_the_sign_on_both_sides_and_beside_the_map(self):
+    cases = self.r["cases"]
+    assert len(cases) == (8 + 3) * 2 * 5
+    for c in cases:
+      assert c["before"][0] is not None and c["side"] is None, c
+      if c["colors"]:
+        assert c["orange"] > 500 and c["wheel"] <= 2, c
+      else:
+        assert c["orange"] == 0, c
 
-  def test_a_left_tile_has_the_top_left(self):
-    left, right = self.r["edge_left"], self.r["edge_right"]
-    assert left["top_icons"] and not left["stock_top_icons"], f"the face makes way on the left {left}"
-    assert right["top_icons"] == right["stock_top_icons"], f"not for a right tile {right}"
-    m = self.r["max"]
-    assert m["stock"] > 300 and m["on"] == 0, f"the stock MAX number makes way {m}"
+  def test_parked_it_is_the_wheel(self):
+    assert self.r["parked"] == 0
 
-  def test_a_refused_nudge_flashes_the_rim_twice(self):
-    f = self.r["flash"]
-    halo = f["halo"][1:]
-    lit = [h > 300 for h in halo]
-    starts = [i for i in range(len(lit)) if lit[i] and (i == 0 or not lit[i - 1])]
-    assert f["halo"][0] <= 0 and len(starts) == 2 and starts[0] == 0, f
-    assert not any(lit[16:]) and f["still"] == 0, f"then the tile as it was {f}"
+  # where it is, and what it looks like
+  def test_the_sign_is_in_its_place_and_nowhere_else(self):
+    places = self.r["places"]
+    assert len(places) == 16
+    for name, p in places.items():
+      assert p["outside"] == 0 and p["inside"] > 800 and p["white"] > 150, f"{name}: {p}"
+      assert p["orange"] == 0, f"{name}: no orange {p}"
+      assert p["green"] == 0 or "right" in name, f"{name}: no wheel under it (on the right a lane line passes the tab's round corner) {p}"
 
-  def test_when_allowed_the_tile_hands_over_to_the_green_arrow(self):
-    s = self.r["seq"]
-    _block, c1, _c2, c3, steer, changing = range(6)
-    assert s["alpha"][1] > 0.95 and s["alpha"][2] < s["alpha"][1] and s["alpha"][4] == 0.0, f"gone in 0.15 s {s}"
-    assert s["alpha"][2] == 0.0 and s["tile_orange"][c1] == 0, f"gone on the frame 'steer right' comes {s}"
-    assert s["tile_orange"][c3] == 0 and s["arrow_green"][steer] > 300, f"the green arrow in the corner {s}"
-    assert s["vs_stock"][steer] == 0 and s["vs_stock"][changing] == 0, f"then the stock screen {s}"
+  def test_it_looks_the_same_by_day_and_by_night(self):
+    for word in ("edge", "car"):
+      for side in ("left", "right"):
+        assert self.r[f"day_night {word} {side}"] == 0, (word, side)
 
-  def test_a_change_straight_from_a_block_gets_its_green_arrow(self):
-    d = self.r["direct"]
-    assert d["arrow_green"] > 300 and d["tile_orange"] == 0, d
+  def test_a_refused_nudge_flashes_the_wall_and_the_edge_twice_in_orange(self):
+    for side in ("left", "right"):
+      f = self.r[f"flash {side}"]
+      assert all(w == r == 0 and not lit for w, r, lit in f["before"]), f"{side}: nothing orange before {f['before']}"
+      wall = [w > 100 for w, _, _ in f["after"]]
+      assert [w for w, _, _ in f["after"]][0] > 100 and all((w > 100) == lit and (w > 100 or w == 0) for w, _, lit in f["after"]), f
+      assert sum(b and not a for a, b in itertools.pairwise(wall)) == 1 and sum(wall) < 24, f"{side}: two flashes {wall}"
+      edge = [r > 50 for _, r, _ in f["after"]]
+      assert edge[1:] == wall[:-1], f"{side}: the road edge with it, a frame later {f['after']}"
 
-  def test_an_alert_cuts_it(self):
-    assert self.r["cut"]["alpha"] == 0.0
+  def test_0_2_s_and_7_s_come_once_and_go_once(self):
+    for side in ("left", "right"):
+      times, seconds = self.r[f"0.2 s {side}"]
+      assert times == 1 and 0.8 < seconds < 1.3, self.r[f"0.2 s {side}"]
+      times, seconds = self.r[f"7 s {side}"]
+      assert times == 1 and 6.7 < seconds < 7.3, self.r[f"7 s {side}"]
 
-  def test_every_other_state_is_the_stock_screen(self):
-    for name, px in self.r["same"].items():
-      assert px == 0, f"{name}: {px} pixels differ from the stock drawing"
+  def test_when_the_change_is_allowed_the_wheel_is_back(self):
+    first, then, green = self.r["allowed"]
+    assert first == "left" and then is None and green > 500, self.r["allowed"]
 
-  # the tile and the rest of the HUD
-  def test_the_side_panel_stays_up_beside_either_tile(self):
-    m = self.r["meet"]
-    assert m["orange"][0] > 400 and m["orange"][1] > 400
-    for name, side, kind in (("left", "left", "ahead"), ("right", "right", "ahead"), ("right_asked", "right", "ask")):
-      rows = m["rows"][name]
-      assert all(r["bar"] == kind for r in rows) and all(r["side"] == side for r in rows[1:]), f"{name}: {rows}"
-    assert m["road"] == [0, 0], f"and the road view is the tile's alone, with or without a limit on its way: {m['road']}"
+  # with the rest of the screen
+  def test_it_touches_nothing(self):
+    assert self.r["overlaps"] == {}, self.r["overlaps"]
+    for name, r in self.r["rest"].items():
+      assert r["side"] is not None and r["meets"] == [], f"{name}: {r}"
+      assert r["face"] > 150 or ("map" in name and r["max"]), f"{name}: the face, or beside the map the MAX number in its place {r}"
+      if "right" in name:
+        assert r["green"] > 500, f"{name}: the wheel {r}"
+      if name.startswith(("ask", "coming")):
+        assert r["bar"] == name.split()[0].replace("coming", "ahead"), f"{name}: the new limit's box beside it {r}"
+      assert r["max"] == (not name.startswith("ask") or "map" not in name), f"{name}: the MAX number stays {r}"
+      assert r["ball"] == ("map" not in name), f"{name}: and the ball {r}"
+      if name == "close follow right":
+        assert r["mark"] is None, "close follow's mark is where the tab is"
 
-  def test_the_confirm_leaves_the_tile_up_and_the_panel_asks(self):
-    # since 2026-12-27 the confirm draws nothing over the road (hud_alerts.py): nothing for the tile to make way for
-    conf = self.r["meet"]["rows"]["confirm"]
-    assert all(r["alpha"] > 0.9 and r["side"] == "right" and r["bar"] == "ask" for r in conf), conf
+  def test_beside_the_map_sign_and_limit_are_one_black_column(self):
+    assert max(self.r["joined"]) <= 2, self.r["joined"]
 
-  def test_the_popup_makes_way_for_a_right_tile(self):
-    # found by a review (2026-12-27): 'driving personality' reaches past the tile's left edge, and the two were drawn over
-    # each other
-    rows, white = self.r["meet"]["rows"], self.r["meet"]["popup_white"]
-    assert all(r["popup"] for r in rows["popup"][1:]) and white[0] > 1500, (white, rows["popup"])
-    for name in ("popup_right_tile", "popup_due_under_right"):
-      assert not any(r["popup"] or r["max"] for r in rows[name]), f"{name}: gone on the tile's first frame, no MAX in its place {rows[name]}"
-    assert self.r["meet"]["orange"][2] > 400 and white[1] == 0, white
-    assert rows["popup_back"][-1]["popup"] and not rows["popup_left_tile"][-1]["popup"], "back once the tile has gone, for what is left of its 2.5 s"
+  def test_the_ball_makes_way_only_where_the_tab_is(self):
+    assert self.r["ball"] == {"high": True, "low": False, "left sign": True, "back": True, "low, no sign": True}
 
-  def test_no_two_parts_ever_touch(self):
-    for name, rows in self.r["meet"]["rows"].items():
-      assert all(r["touch"] == [] for r in rows), f"{name}: {[r['touch'] for r in rows if r['touch']]}"
+  def test_without_a_block_it_changes_nothing_and_off_is_upstreams(self):
+    assert self.r["same"] == dict.fromkeys(self.r["same"], 0) and len(self.r["same"]) == 8, self.r["same"]
+
+  # the road edges
+  def test_the_road_edges(self):
+    e = self.r["edges"]
+    assert e["driving"] == {"left": [0, None], "right": [0, None]}, "none in normal driving"
+    assert e["car right"] == {"left": [0, None], "right": [0, None]}
+    for side in ("left", "right"):
+      n, (r, g, b) = e["line not seen"][side]
+      assert n > 100 and g > 2 * r and g > 2 * b, f"green where it stands in {e['line not seen']}"
+      n, (r, g, b) = e[f"refused {side}"][side]
+      assert n > 100 and r == g == b and r > 120, f"white on the refused side {e[f'refused {side}']}"
+      assert e[f"refused {side}"]["right" if side == "left" else "left"][0] == 0, "on that side only"
+      assert e["setting off"][side][0] > 100 and len(set(e["setting off"][side][1])) == 1, "upstream's white one"
+      assert e["setting off, line not seen"][side][1][1] > 2 * e["setting off, line not seen"][side][1][0]

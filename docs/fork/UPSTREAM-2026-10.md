@@ -784,7 +784,7 @@ These come in addition to README Step 7, which still applies in full.
 6. **card.** The new never-reset `cumLagMs` slope is about 0 at 100 Hz, and check16 reads the card residual as
    before.
 7. **Lateral and lane change.**
-   - A nudge into a detected edge at 52 km/h or above is refused with the chime and tile (`laneChangeNudgeRefused` @10
+   - A nudge into a detected edge at 52 km/h or above is refused with the chime and sign (`laneChangeNudgeRefused` @10
      and event @32).
    - Below 52 nothing starts.
    - The first seconds after a gateway pause resume show no step in `0x0E4` (C10).

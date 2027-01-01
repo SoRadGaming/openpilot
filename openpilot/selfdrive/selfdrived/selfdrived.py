@@ -204,7 +204,7 @@ class SelfdriveD:
     self.vsa_fault_alert = VsaFaultAlert()  # FORK(HONDA_ACCORD_9G_AU): name the VSA's own fault; no engagement while it holds one
     self.vsa_off_alert = VsaOffAlert()  # FORK(HONDA_ACCORD_9G_AU) push20: the driver's confirmed VSA OFF switch, said calmly
     self.car_state_mono_time = 0  # FORK(HONDA_ACCORD_9G_AU) push20: logMonoTime of the carState being processed (data_sample)
-    self.lane_block_alert = LaneBlockAlert()  # FORK(HUD): the comma 4's lane-block tile: no block alerts, a refused nudge chimes
+    self.lane_block_alert = LaneBlockAlert()  # FORK(HUD): the comma 4's lane-block sign: no block alerts, a refused nudge chimes
     self.car_stock_alert = CarStockAlert(self.CP)  # FORK(HONDA_ACCORD_9G_AU): KTuner - stock on purpose is not a fault
     # FORK(CLOSE-FOLLOW): the Elesys Accord's four dash bars - the distance button steps 4 -> 3 -> 2 -> 1 -> 4, 1 bar is
     # aggressive with close follow live (distance_bars.py); every other car upstream's three steps. A press writes through
@@ -677,7 +677,7 @@ class SelfdriveD:
     alerts, alerts_sp = self.vsa_off_alert.adjust_alerts(alerts, alerts_sp, self.AM, self.sm.frame)
     # FORK(HONDA_ACCORD_9G_AU): KTuner - our texts for stock on purpose, also when the reason arrives after the disengagement
     alerts, alerts_sp = self.car_stock_alert.adjust_alerts(alerts, alerts_sp, self.AM, self.sm.frame, callback_args)
-    alerts, alerts_sp = self.lane_block_alert.drop_block_alerts(alerts, alerts_sp)  # FORK(HUD): the tile shows the block
+    alerts, alerts_sp = self.lane_block_alert.drop_block_alerts(alerts, alerts_sp)  # FORK(HUD): the sign shows the block
 
     self.AM.add_many(self.sm.frame, alerts + alerts_sp)
     self.AM.process_alerts(self.sm.frame, clear_event_types)

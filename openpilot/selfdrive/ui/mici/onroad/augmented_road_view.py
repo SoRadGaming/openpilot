@@ -191,6 +191,8 @@ class AugmentedRoadView(CameraView):
     self._confidence_ball = ConfidenceBall()
     # FORK(HUD): it asks this frame's alert what it leaves free
     self._hud_renderer.alert_renderer = self._alert_renderer  # ty: ignore[missing-attribute] (HudRendererSP)
+    # FORK(HUD): the road edge on the side its 'no lane change there' sign is about (hud_road_edge.py)
+    self._model_renderer.road_edge_lines.sign = self._hud_renderer.lane_sign  # ty: ignore[missing-attribute] (HudRendererSP)
     self._close_follow_mark = CloseFollowMark(self._confidence_ball)  # FORK(CLOSE-FOLLOW): bottom right, under the ball
     self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
                                        text_color=rl.Color(255, 255, 255, 255),
@@ -295,12 +297,12 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer.render(self._content_rect)
 
     # FORK(HUD): an alert drawn small, or as nothing, leaves the top right free: the ball stays. Any other hides it, as
-    # upstream does (hud_alerts.covers_road); so does a lane-change tile in that corner (hud_lane_block.py)
+    # upstream does (hud_alerts.covers_road); so does the 'no lane change there' sign's tab where it has the ball's place
     covered = hud_alerts.covers_road(alert_to_render)
-    tile_right = self._hud_renderer.lane_block_right()  # ty: ignore[missing-attribute] (HudRendererSP)
-    ball_hidden = show_navigation or (covered and not not_animating_out) or tile_right
+    sign = self._hud_renderer.lane_sign  # ty: ignore[missing-attribute] (HudRendererSP)
+    ball_hidden = self._confidence_ball.gives_way(sign) or show_navigation or (covered and not not_animating_out)
     # FORK(CLOSE-FOLLOW): its mark, at the foot of the ball's strip
-    if show_navigation or covered or tile_right:
+    if show_navigation or covered or sign.tab is not None:
       self._close_follow_mark.hide()
     else:
       self._close_follow_mark.render(self._content_rect)

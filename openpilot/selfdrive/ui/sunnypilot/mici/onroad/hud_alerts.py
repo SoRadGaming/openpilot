@@ -67,7 +67,7 @@ ball_strip = BallStrip()
 
 class FrameAlert:
   """This frame's (alert, animating_out), as AlertRenderer.will_render() gives it, looked up ONCE a frame for every
-  FORK(HUD) question: the lane-block tile's, the wheel's, the MAX number's and the camera's. They all see the answer as
+  FORK(HUD) question: the lane-block sign's, the wheel's, the MAX number's and the camera's. They all see the answer as
   it was BEFORE the alert renderer drew this frame (before_alerts; its render clears
   its previous alert once the fade has ended): one decision, never two that disagree on the frame an alert finishes
   fading. A new frame is a new gui_app frame or SubMaster frame, a new selfdriveState message, or

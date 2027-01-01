@@ -16,7 +16,7 @@ from openpilot.selfdrive.ui.sunnypilot.mici.onroad import hud_alerts, hud_draw  
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_bar import HudBar  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_model import CameraState  # FORK(NSW-CAMERAS)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_settings import hud_settings  # FORK(HUD)
-from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockTile  # FORK(HUD)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_lane_block import LaneBlockSign  # FORK(HUD)
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 
@@ -35,14 +35,19 @@ class PromptStatus:
   """FORK(HUD): the status upstream's wheel is drawn with under a small take-control prompt (_draw_steering_wheel). Upstream
   colors its warning only as strongly as openpilot is steering (ENGAGED, LAT_ONLY): with lane centering off or the driver
   overriding the wheel stays white, which is no loss there - the prompt covers the screen. Drawn small, the wheel is what
-  says it, so whatever is up but steering counts too, as far as the warning has faded in (amount)."""
-  def __init__(self, status, amount: float):
+  says it, so whatever is up but steering counts too, as far as the warning has faded in (amount). over_sign: the warning
+  took the wheel's place back from the 'no lane change there' sign (hud_lane_block.py), mostly with the driver's hands on
+  the wheel, which is OVERRIDE: that wheel is orange whatever openpilot's status, and not dimmed as one disengaged is."""
+  def __init__(self, status, amount: float, over_sign: bool = False):
     self._status, self._amount = status, amount
+    self._others = (UIStatus.LONG_ONLY, UIStatus.OVERRIDE) + ((UIStatus.DISENGAGED,) if over_sign else ())
 
   def weight(self, status: UIStatus) -> float:
     w = self._status.weight(status)
     if status == UIStatus.ENGAGED:
-      w += self._amount * (self._status.weight(UIStatus.LONG_ONLY) + self._status.weight(UIStatus.OVERRIDE))
+      w += self._amount * sum(self._status.weight(s) for s in self._others)
+    elif status == UIStatus.DISENGAGED and status in self._others:
+      w *= 1 - self._amount
     return w
 
   def color(self, colors: dict) -> rl.Color:
@@ -55,10 +60,11 @@ class HudRendererSP(HudRenderer):
     self.blind_spot_indicators = BlindSpotIndicators()
     self.alert_renderer = None  # set by the road view: this frame's alert, for drawing_top_icons
     self._wheel_prompt = False  # the wheel's warning is a take-control prompt drawn small (PromptStatus)
+    self._wheel_over_sign = False  # the wheel's warning came while the 'no lane change there' sign was up (PromptStatus)
     # FORK(HUD): the middle of the black side panel: a new speed limit, the curve (the road view updates and renders it)
     self.bar = HudBar()
-    # FORK(HUD): a refused lane change as a tile on the blinker side (hud_lane_block.py)
-    self._lane_block = LaneBlockTile()
+    # FORK(HUD): 'no lane change there': a sign in the wheel's place, or in the bottom right corner (hud_lane_block.py)
+    self.lane_sign = LaneBlockSign()
     # FORK(NSW-CAMERAS): the camera ahead (hud_model.CameraState), right of the MAX number's place
     self._camera = CameraState()
     self._camera_alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -68,14 +74,15 @@ class HudRendererSP(HudRenderer):
     self._sp_engaged: bool = False
     # FORK(CLOSE-FOLLOW): sync1207 D10 - selfdriveStateSP.closeFollowOneBar as last seen this drive (None: not yet)
     self._one_bar_seen: bool | None = None
-    self._drawn_top_icons: bool | None = None  # FORK(HUD): this frame's drawing_top_icons() once it is drawn (None: not yet)
 
   def _update_state(self) -> None:
-    self._drawn_top_icons = None  # FORK(HUD): a new frame
     super()._update_state()
     self._update_one_bar()  # FORK(CLOSE-FOLLOW)
     self.blind_spot_indicators.update()
-    self._lane_block_now()  # FORK(HUD): this frame's tile, before the face and the MAX number's gate ask
+    # FORK(HUD): the sign, which any alert and any warning on the wheel cuts on the frame: the road view has set both by now
+    self.lane_sign.update(ui_state.sm, hud_settings.get().lane_block, rl.get_time(), hud_alerts.started_frame(),
+                          alert=self._frame_alert()[0], warned=self._show_wheel_critical,
+                          steering=ui_state.status not in (UIStatus.DISENGAGED, UIStatus.LONG_ONLY))
 
     sp_engaged = ui_state.engaged
     if sp_engaged != self._sp_engaged:
@@ -85,18 +92,9 @@ class HudRendererSP(HudRenderer):
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
     self._draw_camera(rect)  # FORK(NSW-CAMERAS)
-    self._drawn_top_icons = self.drawing_top_icons()  # FORK(HUD): the frame's answer, before the tile's render ends it
-    self._lane_block.render(rect)  # FORK(HUD): over the top-left items, which make way for it
+    self.lane_sign.draw_tab(rect)  # FORK(HUD)
     self.blind_spot_indicators.render(rect)
     hud_alerts.frame_alert.clear()  # FORK(HUD): the last to ask this frame
-
-  # FORK(HUD): a left lane-block tile counts as a top icon, as the stock MAX number does
-  def drawing_top_icons(self) -> bool:
-    # Asked again once the frame is drawn - since sync1207 by the road view, for the left column navigation uses - it is
-    # the frame's answer: a second ask would step the lane-block tile again, and the next frame would start from that.
-    if self._drawn_top_icons is not None:
-      return self._drawn_top_icons
-    return super().drawing_top_icons() or self._lane_block_left()
 
   def _update_one_bar(self) -> None:
     """FORK(CLOSE-FOLLOW): sync1207 D10. Upstream's driving-personality popup opens when the personality changes; the
@@ -113,32 +111,41 @@ class HudRendererSP(HudRenderer):
     self._one_bar_seen = one_bar
 
   def set_wheel_critical_icon(self, critical: bool) -> None:  # FORK(HUD)
+    came = critical and not self._show_wheel_critical
     super().set_wheel_critical_icon(critical)
+    if came:
+      # the sign of the frame before: it goes this frame (_update_state), and the wheel in its place has nothing to fade
+      # from. It is orange at once
+      self._wheel_over_sign = self.lane_sign.side() is not None
+      if self._wheel_over_sign:
+        self._wheel_critical_filter.x = 1.0
     if critical:   # (kept while it fades out)
-      self._wheel_prompt = hud_alerts.small_prompt(self._frame_alert()[0])
+      self._wheel_prompt = hud_alerts.small_prompt(self._frame_alert()[0]) or self._wheel_over_sign
 
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:  # FORK(HUD)
-    """Upstream's wheel - orange for a small take-control prompt in LONG_ONLY and OVERRIDE too (PromptStatus)."""
+    """Upstream's wheel - orange for a small take-control prompt in LONG_ONLY and OVERRIDE too (PromptStatus) - and over it,
+    while a lane change to the left is refused, the sign that says so."""
     status = self._status
     if self._wheel_prompt:
-      self._status = PromptStatus(status, self._wheel_critical_filter.x)
+      self._status = PromptStatus(status, self._wheel_critical_filter.x, self._wheel_over_sign)
     try:
       super()._draw_steering_wheel(rect)
     finally:
       self._status = status
+    if ui_state.started:
+      self.lane_sign.draw_in_panel(rect, joined=self.bar.rect is not None)
+    else:
+      self.lane_sign.clear()   # (the wheel is drawn parked too, where nothing updates the sign)
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:  # FORK(HUD)
     """Upstream's MAX number, or its driving-personality popup, but gone at once - no fade - under what takes the place: a
-    banner, a question in navigation's column (hud_bar.py) and, for the popup alone, whose words are wider than the MAX
-    number, a right-hand lane-block tile."""
-    popup_cut = self._show_personality and self._lane_block.covers_right()
-    if popup_cut or self.bar.takes_max() or hud_alerts.banner_up(self._frame_alert()[0]):
+    banner, or a question in navigation's column (hud_bar.py)."""
+    if self.bar.takes_max() or hud_alerts.banner_up(self._frame_alert()[0]):
       self._set_speed_alpha_filter.x = self._personality_alpha_filter.x = 0.0
     # FORK(CLOSE-FOLLOW): sync1207 D10 - the popup names bar 1 "close follow" while its 1-bar mode is in effect
     # (the mode implies aggressive); upstream's drawing, only its label - and the size that fits it - swapped for
     # this call
-    can_draw, personality, sizes = self._can_draw_top_icons, self._personality, stock_hud.FONT_SIZES
-    self._can_draw_top_icons = can_draw and not popup_cut
+    personality, sizes = self._personality, stock_hud.FONT_SIZES
     if self._one_bar_seen:
       self._personality = "close follow"
       stock_hud.FONT_SIZES = dataclasses.replace(sizes, personality=CLOSE_FOLLOW_SIZE)
@@ -146,7 +153,7 @@ class HudRendererSP(HudRenderer):
       super()._draw_set_speed(rect)
       self._occupy_max(rect)
     finally:
-      self._can_draw_top_icons, self._personality, stock_hud.FONT_SIZES = can_draw, personality, sizes
+      self._personality, stock_hud.FONT_SIZES = personality, sizes
 
   def _popup_due(self) -> bool:  # FORK(HUD)
     """Upstream's personality popup is up, or upstream's _draw_set_speed would bring it up now."""
@@ -155,11 +162,6 @@ class HudRendererSP(HudRenderer):
     return self._personality_alpha_filter.x > 1e-2 or \
       (self._show_personality and self._can_draw_top_icons and
        0 < rl.get_time() - self._set_speed_changed_time < stock_hud.SET_SPEED_PERSISTENCE)
-
-  def lane_block_right(self) -> bool:  # FORK(HUD)
-    """A lane-block tile has the top right on the frame just drawn: the confidence ball, close follow's mark and the
-    camera make way (augmented_road_view asks after render(), so this does not step the tile)."""
-    return self._lane_block.covers_right()
 
   def _occupy_max(self, rect: rl.Rectangle) -> None:  # FORK(HUD)
     """Where the stock MAX number, or the popup in its place, was drawn: no radar dot there."""
@@ -174,20 +176,8 @@ class HudRendererSP(HudRenderer):
       w, _, x0, y0 = hud_draw.ink(text, stock_hud.FONT_SIZES.set_speed, w=FontWeight.DISPLAY)
       hud_draw.occupied.add(rect.x + 17 + x0, rect.y - 4 + y0, rect.x + 17 + x0 + w, rect.y + 112 - 3 + stock_hud.FONT_SIZES.max_speed)
 
-  # FORK(HUD): the lane-block tile (hud_lane_block.py)
-  def _lane_block_now(self) -> LaneBlockTile:
-    """This frame's tile, decided once a frame - by whoever asks first: the face, the MAX number's gate or the render."""
-    alert, out = self._frame_alert() if self.alert_renderer is not None else (None, False)
-    self._lane_block.update(ui_state.sm, hud_settings.get().lane_block, alert, rl.get_time(), hud_alerts.started_frame(), out)
-    return self._lane_block
-
-  def _lane_block_left(self) -> bool:  # FORK(HUD)
-    """A left tile has the top left: the stock MAX number makes way, and in navigation's column all else that is there."""
-    return self._lane_block_now().covers_left()
-
   def set_can_draw_top_icons(self, can_draw_top_icons: bool):  # FORK(HUD)
-    self._drawn_top_icons = None  # the road view sets this before the HUD draws: a new frame
-    super().set_can_draw_top_icons(can_draw_top_icons and not self._lane_block_left() and not self.bar.takes_max())
+    super().set_can_draw_top_icons(can_draw_top_icons and not self.bar.takes_max())
 
   def _frame_alert(self) -> tuple:  # FORK(HUD)
     """This frame's (alert, animating_out), looked up once a frame (hud_alerts.FrameAlert)."""
@@ -196,13 +186,13 @@ class HudRendererSP(HudRenderer):
   def _draw_camera(self, rect: rl.Rectangle) -> None:  # FORK(NSW-CAMERAS)
     """'camera (map)' before a camera on the road ahead (hud_model.CameraState), where there is room for it
     (_camera_place). Fades in and out (0.1 s); goes at once while an alert has the screen - any alert but those that draw
-    nothing - and is never drawn over one, nor over the personality popup or a lane-block tile in the top right. Not a top
-    icon: the driver-monitoring face is never in its way."""
+    nothing - and is never drawn over one, nor over the personality popup. Not a top icon: the driver-monitoring face is
+    never in its way."""
     self.camera_rect = None
     cam = self._camera.update(ui_state.sm, hud_settings.get(), started_frame=hud_alerts.started_frame(), now=rl.get_time())
     now = rl.get_time()
     alert = self._frame_alert()[0] if self.alert_renderer is not None else None
-    blocked = (alert is not None and not hud_alerts.frees_top_icons(alert)) or self._popup_due() or self._lane_block.covers_right()
+    blocked = (alert is not None and not hud_alerts.frees_top_icons(alert)) or self._popup_due()
     from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
     ahead = cam if cam is not None else self._camera_shown
     text, place = "", None
@@ -226,8 +216,7 @@ class HudRendererSP(HudRenderer):
 
   def _camera_place(self, rect: rl.Rectangle, w: float, h: float) -> tuple[float, float] | None:  # FORK(NSW-CAMERAS)
     """The top left for a w x h camera: at the top, right of the MAX number's place and short of the ball's strip. Under
-    navigation the picture is too narrow for both: it goes against the right edge, and waits while the MAX number, or a
-    lane-block tile, is up."""
+    navigation the picture is too narrow for both: it goes against the right edge, and waits while the MAX number is up."""
     x = min(rect.x + CAMERA_X, hud_alerts.ball_strip.left + CAMERA_INTO_STRIP - w, rect.x + rect.width - CAMERA_MARGIN - w)
     if x < rect.x + CAMERA_X and self.drawing_top_icons():
       return None

@@ -4,7 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-FORK(HUD): selfdrived's side of the comma 4 lane-block tile (lane_block_alert.py). With HudLaneBlock on, on a comma 4,
+FORK(HUD): selfdrived's side of the comma 4 lane-block sign (lane_block_alert.py). With HudLaneBlock on, on a comma 4,
 a refused lane change draws no alert and is silent when it appears; a nudge the block refused chimes once. Off, or on
 any other device: upstream's alerts, sounds and events.
 """
@@ -119,7 +119,7 @@ class TestTileOn(OpenpilotTestCase):
     assert chimes(out) == 0
 
   def test_it_never_takes_the_place_of_an_alert_on_screen(self):
-    """Priority.LOWER: with another alert up the nudge has no answer - no chime here, and the tile is not drawn either
+    """Priority.LOWER: with another alert up the nudge has no answer - no chime here, and the sign is not drawn either
     (test_hud_lane_block.py): that alert has the screen and the sound."""
     frames = seconds(0.5, edge=True) + seconds(0.5, edge=True, refused=True)
     out = drive(helper(), frames, other=EN.steerSaturated)

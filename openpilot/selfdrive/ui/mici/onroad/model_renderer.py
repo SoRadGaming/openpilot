@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer as BaseMo
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.polygon import Gradient, draw_polygon
 from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import real_lead  # FORK(HONDA_ACCORD_9G_AU)
+from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_road_edge import RoadEdgeLines  # FORK(HUD)
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.radar_dots import RadarDots  # FORK(HUD)
 
 from openpilot.selfdrive.ui.sunnypilot.mici.onroad.model_renderer import LANE_LINE_COLORS_SP, ModelRendererSP
@@ -131,6 +132,7 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
     self._visible = 0.0
     self.radar_dots = RadarDots()  # FORK(HUD): the radar's tracks as dots, off unless HudRadarDots (radar_dots.py)
     self._stop_bar_laid_out = False  # FORK(HUD): this frame has a stop bar for draw_stop_bar
+    self.road_edge_lines = RoadEdgeLines()  # FORK(HUD): which road edges show, and how (hud_road_edge.py)
 
   def _draw_offset(self) -> np.ndarray:
     # car space transform maps to rect-origin space
@@ -298,6 +300,9 @@ class ModelRenderer(BaseModelRenderer, ModelRendererSP):
 
       # if closest lane lines are not confident, make road edges green
       color = self._get_ll_color(float(1.0 - self._road_edge_stds[i]), float(self._lane_line_probs[i + 1]) < 0.25, i == 0)
+      color = self.road_edge_lines.color(self, i, color)  # FORK(HUD)
+      if not color.a:  # FORK(HUD)
+        continue
       draw_polygon(self._rect, road_edge.projected_points + offset, color)
 
   def _draw_path(self):

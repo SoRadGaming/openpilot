@@ -676,9 +676,10 @@ class TestCurveRules(OpenpilotTestCase):
     src = MODEL_VIEW.read_text(encoding="utf-8")
     assert "_stop_bar_hidden" not in src and "HONDA_ELESYS" not in src
     forks = [line for line in src.splitlines() if "FORK(HUD)" in line and "radar" not in line.lower()]
-    ours = ("STOP_HOLD_SPEED", "red light", "at the path", "bar stays up", "openpilot brakes for", "STOP_BRAKE_HOLD", "draw_stop_bar", "fade")
-    assert len(forks) == 12 and all(any(word in f for word in ours) for f in forks), \
-      f"the radar dots and the stop bar's three corrections and strength are all of the HUD there: {forks}"
+    ours = ("STOP_HOLD_SPEED", "red light", "at the path", "bar stays up", "openpilot brakes for", "STOP_BRAKE_HOLD", "draw_stop_bar", "fade",
+            "road_edge", "if not color.a")
+    assert len(forks) == 16 and all(any(word in f for word in ours) for f in forks), \
+      f"the radar dots and the stop bar's three corrections and strength, and the road edges, are all of the HUD there: {forks}"
     assert "visible = available and planning_stop and d_stop < MAX_DRAW_DISTANCE and len(lane) > 0\n    # FORK(HUD): brighter" in src
     # drawn once a frame, over the fade and under everything else: the dots, the alerts, the HUD
     marked(ROAD_VIEW, ("self._model_renderer.draw_stop_bar()",), window=0)
@@ -1207,7 +1208,8 @@ class TestUpstreamHunks(OpenpilotTestCase):
     marked(ROAD_VIEW, ("import hud_alerts", "(alert_to_render is None or hud_alerts.frees_top_icons(alert_to_render))",
 "set_can_draw_top_icons(", "set_show_under_alerts(","radar_dots.draw(hud_draw.occupied.turn())",
                        "self._hud_renderer.alert_renderer = self._alert_renderer", "hud_alerts.before_alerts(",
-                       "hud_alerts.covers_road(", "self._hud_renderer.lane_block_right()",
+                       "hud_alerts.covers_road(", "sign = self._hud_renderer.lane_sign", "self._confidence_ball.gives_way(",
+                       "self._model_renderer.road_edge_lines.sign = self._hud_renderer.lane_sign",
                        "self._hud_renderer.bar.update(show_navigation)", "column = rl.Rectangle(", "self._hud_renderer.bar.render(column",
                        "hud_draw.occupied.add("), window=4)
     marked(ROAD_VIEW, ("hud_close_follow import CloseFollowMark", "self._close_follow_mark = CloseFollowMark(",
@@ -1219,8 +1221,9 @@ class TestUpstreamHunks(OpenpilotTestCase):
     marked(MICI_SETTINGS, ("import cloudlog", "def gateway_icon():", "icons_mici/gateway.png", "gateway_icon())"), window=5)
     marked(REPO / ".gitattributes", ("icons_mici/gateway.png -filter",))
     marked(HUD_RENDERER_SP, ("import hud_alerts, hud_draw", "hud_bar import HudBar", "self.bar = HudBar()",
-                             "def drawing_top_icons", "def lane_block_right", "def _popup_due", "def _occupy_max",
-                             "def set_can_draw_top_icons", "def _frame_alert", "def _lane_block_left",
+                             "import LaneBlockSign", "self.lane_sign = LaneBlockSign()", "self.lane_sign.update(",
+                             "self.lane_sign.draw_tab(", "def _popup_due", "def _occupy_max",
+                             "def set_can_draw_top_icons", "def _frame_alert",
                              "def _draw_set_speed", "def set_wheel_critical_icon", "def _draw_steering_wheel"))
     marked(HUD_RENDERER_SP, ("def _draw_camera", "def _camera_place"), marker="FORK(NSW-CAMERAS)")
 
@@ -1297,7 +1300,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     # the HUD renderer - the last to ask - has drawn
     assert "will_render(" not in src, "through hud_alerts.frame_alert"
     assert HUD_ALERTS.read_text(encoding="utf-8").count("ar.will_render()") == 1
-    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): a left lane-block tile counts as a top icon")]
+    render = src[src.index("  def _render(self"):src.index("  def _update_one_bar(self)")]
     assert render.rstrip().endswith("hud_alerts.frame_alert.clear()  # FORK(HUD): the last to ask this frame")
 
   def test_the_frame_alert_is_looked_up_once_a_frame(self):
@@ -1344,13 +1347,11 @@ class TestUpstreamHunks(OpenpilotTestCase):
   def test_the_side_panels_item_is_drawn_by_the_sunnypilot_subclass(self):
     assert "FORK" not in HUD_RENDERER.read_text(encoding="utf-8"), "upstream's HUD renderer is untouched"
     src = HUD_RENDERER_SP.read_text(encoding="utf-8")
-    render = src[src.index("  def _render(self"):src.index("  # FORK(HUD): a left lane-block tile counts as a top icon")]
-    assert render.index("super()._render(rect)") < render.index("self._draw_camera(rect)") < render.index("self._lane_block.render(rect)")
-    # only a lane-block tile adds to upstream's top icons; what the side panel shows is none (it is not over the road), and
-    # under navigation it takes the MAX number's place through set_can_draw_top_icons
-    tops = src[src.index("  def drawing_top_icons"):src.index("  def _update_one_bar")]
-    assert "super().drawing_top_icons() or self._lane_block_left()" in tops
-    assert "can_draw_top_icons and not self._lane_block_left() and not self.bar.takes_max()" in src
+    render = src[src.index("  def _render(self"):src.index("  def _update_one_bar(self)")]
+    assert render.index("super()._render(rect)") < render.index("self._draw_camera(rect)") < render.index("self.lane_sign.draw_tab(rect)")
+    # nothing of ours adds to upstream's top icons (drawing_top_icons); under navigation the panel's item takes the MAX
+    # number's place through set_can_draw_top_icons
+    assert "def drawing_top_icons" not in src and "can_draw_top_icons and not self.bar.takes_max()" in src
     # no second state machine: the panel's item is worked out from the plan, ApproachState and CurveState every frame
     bar = HUD_BAR.read_text(encoding="utf-8")
     item = bar[bar.index("def bar_item("):bar.index("class HudBar:")]
@@ -1384,7 +1385,7 @@ class TestUpstreamHunks(OpenpilotTestCase):
     assert "personality: int = " in up and "FONT_SIZES.personality" in up and "SET_SPEED_PERSISTENCE" in up
     speed = src[src.index("  def _draw_set_speed"):src.index("  def _popup_due")]
     assert "dataclasses.replace(sizes, personality=CLOSE_FOLLOW_SIZE)" in speed and \
-      "self._can_draw_top_icons, self._personality, stock_hud.FONT_SIZES = can_draw, personality, sizes" in speed[speed.index("finally:"):]
+      "self._personality, stock_hud.FONT_SIZES = personality, sizes" in speed[speed.index("finally:"):]
 
 
 # ------------------------------------------------------------------------------------------- the gateway icon

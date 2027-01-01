@@ -130,6 +130,8 @@ def road_render(name, params, wide=False, stock=False, without=None, watch=None)
       view._switch_stream_if_needed, view._stream_type = (lambda sm: None), WIDE_CAM
     if without is not None:
       setattr(m, without, lambda *a, **k: None)
+    if params[HS.PARAM_LANE_BLOCK]:   # upstream's road edges on these roads: what that setting makes of them, test_hud_lane_block.py
+      m.road_edge_lines.color = lambda renderer, i, stock: stock
     if watch is None:
       return
     watch.update(over=[], dots=[], frames=0)

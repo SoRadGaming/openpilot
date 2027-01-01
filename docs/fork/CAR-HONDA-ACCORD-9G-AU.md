@@ -1892,7 +1892,7 @@ is back over the floor and the board has the wheel - after an intersection turn 
   is already making, and whether the model finishes it or takes it as a second lane change cannot be told offline.
   Re-arming only a hold first armed at or above 52 would give the 3 back without the merges.
 - Between 51 and 52 km/h a waiting change keeps its prompt, but a nudge there is not a refused nudge (no chime, no
-  lane-block tile: those are for a blind spot or a road edge). It starts the change only if it is still held when the
+  lane-block sign: those are for a blind spot or a road edge). It starts the change only if it is still held when the
   car reaches 52 (d3 977.25, below); a nudge let go in the band is gone. Starting down to 51 a change armed at 52 or
   above that has not been under 51 since is the other choice, also left for the owner. The start test is the floor and
   not the drop speed so that no change starts where the board may not be steering.

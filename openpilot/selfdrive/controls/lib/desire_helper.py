@@ -114,7 +114,7 @@ class DesireHelper:
     self.lane_change_speed_min = LANE_CHANGE_SPEED_MIN if floor is None else max(floor, LANE_CHANGE_SPEED_MIN)
     self.lane_change_speed_drop = LANE_CHANGE_SPEED_MIN if floor is None else max(floor - LANE_CHANGE_FLOOR_HYST, LANE_CHANGE_SPEED_MIN)
     self.edge_hard_block = car_fingerprint in EDGE_HARD_BLOCK  # FORK(HONDA_ACCORD_9G_AU): see EDGE_HARD_BLOCK
-    # FORK(HUD): a nudge refused by a block, for the comma 4's lane-block tile and its chime (see update())
+    # FORK(HUD): a nudge refused by a block, for the comma 4's lane-block sign and its chime (see update())
     self.nudge_refused = False
     self.refusal_armed = True
     self.release_frames = NUDGE_RELEASE_FRAMES

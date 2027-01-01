@@ -291,6 +291,7 @@ def make_stock(view):
   hud_alerts.small_prompt = lambda *a: False                     # the wheel as upstream colors it
   view._hud_renderer.bar.render, view._hud_renderer.bar.takes_max = (lambda *a, **k: None), (lambda: False)
   view._close_follow_mark.render = view._close_follow_mark.hide = lambda *a, **k: None
+  view._model_renderer.road_edge_lines.color = lambda renderer, i, stock: stock
   return saved
 
 
