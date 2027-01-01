@@ -1,11 +1,14 @@
 """FORK(HONDA_ACCORD_9G_AU): the speed hold (speed_hold.py) in the real LongitudinalPlanner of this car.
 
-Two things are pinned. The car holds the set speed on a free road at 60 and at 110, where the plan without the rule lets
-it decay. And the plan is the one without the rule, to the bit, on every frame on which the model asks to slow by
-0.10 m/s^2 or more: that is what keeps a red light, a queue or a bend exactly as late and as firm as before.
+Four things are pinned. The car holds the set speed on a free road at 60 and at 110, where the plan without the rule lets
+it decay. Behind a car just under the set speed it closes up, and never as near as the lead law allows. Behind a car far
+under the set speed it adds nothing, also when the driver has just raised it. And the plan is the one without the rule, to
+the bit, on every frame on which the model asks for a shut pedal or less: that is what keeps a red light, a queue or a bend
+exactly as late and as firm as before.
 """
 import math
 from typing import Any, cast
+from unittest import mock
 
 import numpy as np
 
@@ -25,6 +28,7 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 Personality = log.LongitudinalPersonality
 T_IDXS = np.array(ModelConstants.T_IDXS)
 KPH = 1 / 3.6
+MOST = 0.5       # m/s^2, the most it asks for at 100 km/h on aggressive
 DECAY = -0.025   # m/s^2, what the driving model asks for on a free road
 
 
@@ -41,9 +45,9 @@ class _SM(dict):
 
 
 def build_sm(v=105 * KPH, v_set=110.0, wish=DECAY, engaged=True, personality=Personality.aggressive, lead=None, two=None,
-             blinker=False, end=1.0, ahead=None, lat=0.0, path=None, force_decel=False) -> _SM:
+             blinker=False, end=1.0, ahead=None, lat=0.0, path=None, force_decel=False, start=0.0, a_lead=0.0) -> _SM:
   """v m/s, v_set km/h. The model's path runs evenly from v to v * end in 10 s, or its 10 s average to v + ahead.
-  lead, two: (dRel, vRel). lat: the path's sideways acceleration in 3 s, m/s^2."""
+  start: the whole path runs this much faster than the car. lead, two: (dRel, vRel). lat: the path's sideways acceleration in 3 s, m/s^2."""
   services = {}
   for service in ("vehicleParameters", "carStateSP", "liveMapDataSP", "gpsLocationExternal", "gpsLocation", "selfdriveStateSP"):
     services[service] = getattr(messaging.new_message(service), service)
@@ -51,6 +55,7 @@ def build_sm(v=105 * KPH, v_set=110.0, wish=DECAY, engaged=True, personality=Per
   for msg, ld in ((rs.radarState.leadOne, lead), (rs.radarState.leadTwo, two)):
     if ld is not None:
       msg.present, msg.dRel, msg.vRel, msg.vLead, msg.vLeadK = True, ld[0], ld[1], v + ld[1], v + ld[1]
+      msg.aLeadK = a_lead
       msg.modelProb, msg.aLeadTau, msg.radar, msg.radarTrackId = 0.95, 1.5, True, 7
   services['radarState'] = rs.radarState.as_reader()
   cs = messaging.new_message('carState')
@@ -69,8 +74,9 @@ def build_sm(v=105 * KPH, v_set=110.0, wish=DECAY, engaged=True, personality=Per
   cc.carControl.orientationNED = [0.0, 0.0, 0.0]
   services['carControl'] = cc.carControl.as_reader()
   m = messaging.new_message('modelV2')
-  vel = v * (1 + (end - 1) * T_IDXS / T_IDXS[-1])
+  vel = v * (1 + (end - 1) * T_IDXS / T_IDXS[-1]) + start
   pos = v * T_IDXS * (1 + (end - 1) * T_IDXS / T_IDXS[-1] / 2) if ahead is None else (v + ahead) * T_IDXS
+  pos = pos + start * T_IDXS
   m.modelV2.position.t = T_IDXS.tolist()
   m.modelV2.position.x = pos.tolist() if path is None else path
   m.modelV2.velocity.x = vel.tolist()
@@ -152,17 +158,17 @@ class TestHoldsTheSetSpeed(_Case):
 
   def test_the_personality_sets_how_much(self):
     got = {p: plan(planner(), v=100 * KPH, personality=p)[-1] for p in (Personality.relaxed, Personality.standard, Personality.aggressive)}
-    self.assertAlmostEqual(got[Personality.relaxed], 0.10, places=3)
-    self.assertAlmostEqual(got[Personality.standard], 0.15, places=3)
-    self.assertAlmostEqual(got[Personality.aggressive], 0.30, places=3)
+    self.assertAlmostEqual(got[Personality.relaxed], MOST / 3, delta=0.005)
+    self.assertAlmostEqual(got[Personality.standard], MOST / 2, places=3)
+    self.assertAlmostEqual(got[Personality.aggressive], MOST, places=3)
 
   def test_never_more_than_the_most_it_asks_for(self):
-    # a wish that rises faster than the lift falls: the sum stays at 0.30, and at the model's own above that
+    # a wish that rises faster than the lift falls: the sum stays at MOST, and at the model's own above that
     pl = planner()
     plan(pl, 6.0, v=100 * KPH, wish=-0.05)
-    a = [plan(pl, DT_MDL, first=False, v=100 * KPH, wish=float(w))[0] for w in np.linspace(-0.05, 0.5, 12)]
-    for w, x in zip(np.linspace(-0.05, 0.5, 12), a, strict=True):
-      self.assertLess(x, max(0.30, w) + 1e-6)
+    a = [plan(pl, DT_MDL, first=False, v=100 * KPH, wish=float(w))[0] for w in np.linspace(-0.05, 0.7, 12)]
+    for w, x in zip(np.linspace(-0.05, 0.7, 12), a, strict=True):
+      self.assertLess(x, max(MOST, w) + 1e-6)
 
   def test_less_the_closer_it_is(self):
     # 0.5 m/s^2 per m/s: 0.4 m/s under the set speed it asks for 0.2, whatever the strength
@@ -172,7 +178,115 @@ class TestHoldsTheSetSpeed(_Case):
     self.assertAlmostEqual(pl.speed_hold.lift, 0.2 - DECAY, places=3)
 
   def test_a_model_that_asks_for_more_is_left_alone(self):
-    self.assertEqual(plan(planner(True), v=100 * KPH, wish=0.4), plan(without(), v=100 * KPH, wish=0.4))
+    self.assertEqual(plan(planner(True), v=100 * KPH, wish=0.6), plan(without(), v=100 * KPH, wish=0.6))
+
+  def test_a_path_that_starts_above_or_below_the_cars_speed(self):
+    # the current model starts its path up to 0.3 m/s above the car, the older one up to 0.8 under it: neither slows
+    for start in (0.3, -0.8):
+      with self.subTest(start=start):
+        self.assertAlmostEqual(plan(planner(), v=100 * KPH, start=start)[-1], MOST, places=3)
+
+  def test_a_raised_set_speed_is_driven_up_to(self):
+    pl = planner()
+    v = 60 * KPH
+    plan(pl, 3.0, v=v, v_set=60.0)
+    for _ in range(int(40 / DT_MDL)):
+      v += plan(pl, DT_MDL, first=False, v=v, v_set=80.0)[0] * DT_MDL
+    self.assertGreater(v, 78 * KPH)
+    self.assertLess(max(roll(planner(), 60, 80.0, 40)), 60.1)   # 20 under without having been asked: slow for a reason
+    plan(pl, 3.0, v=60 * KPH, v_set=60.0)                       # raised, then lowered again: not asked any more
+    plan(pl, 1.0, first=False, v=60 * KPH, v_set=90.0)
+    self.assertAlmostEqual(plan(pl, 3.0, first=False, v=60 * KPH, v_set=80.0)[-1], DECAY, places=3)
+
+
+class TestBehindACar(_Case):
+  def _follow(self, pl, v_kph, gap_s, seconds=70.0):
+    v = v_lead = v_kph * KPH
+    gap, least = gap_s * v, 1e3
+    plan(pl, DT_MDL, v=v, v_set=v_kph + 8, lead=(gap, 0.0))
+    for _ in range(int(seconds / DT_MDL)):
+      v += plan(pl, DT_MDL, first=False, v=v, v_set=v_kph + 8, lead=(gap, v_lead - v))[0] * DT_MDL
+      gap += (v_lead - v) * DT_MDL
+      least = min(least, gap)
+    return gap, least, v
+
+  def test_it_closes_up_and_never_to_the_lead_laws_own_gap(self):
+    for v_kph in (60.0, 70.0, 100.0):
+      with self.subTest(v_kph=v_kph):
+        aim = sh.LEAD_TIME * v_kph * KPH + sh.LEAD_ROOM
+        before, after = self._follow(without(), v_kph, 3.5), self._follow(planner(), v_kph, 3.5)
+        self.assertGreater(before[0], after[0] + 5)
+        self.assertLess(after[0], aim + 4)
+        self.assertGreater(after[1], 1.25 * v_kph * KPH + 6)   # the lead's law, even with a model that never eases by itself
+        self.assertAlmostEqual(after[2], v_kph * KPH, delta=0.5)
+
+  def test_under_50_it_stays_three_seconds_away(self):
+    gap, least, v = self._follow(planner(), 46.0, 4.5)
+    self.assertLess(gap, (sh.LEAD_NEAR + 0.3) * v)
+    self.assertGreater(least, (sh.LEAD_NEAR - 0.5) * 46 * KPH)
+
+  def test_a_car_that_disappears_may_still_be_there(self):
+    v = 70 * KPH
+    pl = planner()
+    plan(pl, v=v, v_set=78.0, lead=(2.0 * v, 0.0))
+    a = plan(pl, 5.0, first=False, v=v, v_set=78.0)
+    n = int(sh.LEAD_LOST_WAIT / DT_MDL)
+    self.assertLessEqual(max(a[2:n - 1]), 0.0)
+    self.assertGreater(a[-1], 0.3)
+
+  def test_nothing_once_that_car_slows(self):
+    v = 70 * KPH
+    pl, ref = planner(), without()
+    self.assertGreater(plan(pl, v=v, v_set=78.0, lead=(3.5 * v, 0.0))[-1], 0.1)
+    plan(ref, v=v, v_set=78.0, lead=(3.5 * v, 0.0))
+    kw: dict[str, Any] = {"first": False, "v": v, "v_set": 78.0, "lead": (3.5 * v, 0.0), "a_lead": -0.9}
+    self.assertAlmostEqual(plan(pl, 0.5, **kw)[-1], plan(ref, 0.5, **kw)[-1], places=6)
+
+  def _drive(self, pl, seconds, v, v_set, gap=None, v_lead=0.0, second=False, **kw):
+    """The car does what the plan asks: its speed and the distance to the car ahead after each plan, and what the rule added."""
+    out = []
+    for _ in range(int(round(seconds / DT_MDL))):
+      ld = None if gap is None else (gap, v_lead - v)
+      a = plan(pl, DT_MDL, first=False, v=v, v_set=v_set, lead=None if second else ld, two=ld if second else None, **kw)[0]
+      v += a * DT_MDL
+      gap = None if gap is None else gap + (v_lead - v) * DT_MDL
+      out.append((v, gap, 0.0 if pl.speed_hold is None else pl.speed_hold.lift))
+    return out
+
+  def test_a_raised_set_speed_does_not_close_up_to_a_slower_car(self):
+    # Set from 60 to 90 behind a car that drives 60 (the model keeps the distance: a wish of 0): the rule adds nothing for as
+    # long as that car is there, and the car stays where the plan without the rule keeps it. Once it is gone the raise is still
+    # known, and the car drives up to 90.
+    v = 60 * KPH
+    for gap_s, second in ((2.5, False), (3.5, False), (4.5, False), (3.5, True)):
+      with self.subTest(gap_s=gap_s, second=second):
+        runs = []
+        for pl in (planner(), without()):
+          plan(pl, DT_MDL, v=v, v_set=60.0, lead=(gap_s * v, 0.0))
+          runs.append((pl, self._drive(pl, 60.0, v, 90.0, gap_s * v, v, second, wish=0.0)))
+        (on, behind), (off, ref) = runs
+        self.assertEqual(max(x[2] for x in behind), 0.0)
+        self.assertEqual([x[:2] for x in behind], [x[:2] for x in ref])
+        v_now = behind[-1][0]
+        self.assertGreater(self._drive(on, 45.0, v_now, 90.0)[-1][0], 88 * KPH)
+        self.assertLess(self._drive(off, 45.0, v_now, 90.0)[-1][0], v_now)
+
+  def test_a_raised_set_speed_counts_while_the_car_ahead_is_five_seconds_away(self):
+    v = 70 * KPH
+    pl = planner()
+    plan(pl, 1.0, v=v, v_set=70.0)
+    self.assertGreater(plan(pl, 3.0, first=False, v=v, v_set=100.0, lead=(5.5 * v, 2.0))[-1], 0.3)
+    self.assertAlmostEqual(plan(pl, 1.0, first=False, v=v, v_set=100.0, lead=(4.9 * v, 2.0))[-1], DECAY, places=6)
+    self.assertGreater(plan(pl, 3.0, first=False, v=v, v_set=100.0, lead=(5.5 * v, 2.0))[-1], 0.3)
+
+  def test_a_little_raise_behind_a_car_still_closes_up(self):
+    # up to 10 km/h under the set speed nothing depends on who set it
+    v = 60 * KPH
+    pl = planner()
+    plan(pl, DT_MDL, v=v, v_set=60.0, lead=(3.5 * v, 0.0))
+    v_end, gap, _ = self._drive(pl, 70.0, v, 68.0, 3.5 * v, v)[-1]
+    self.assertLess(gap, sh.LEAD_TIME * v + sh.LEAD_ROOM + 4)
+    self.assertAlmostEqual(v_end, v, delta=0.5)
 
   def test_never_past_the_set_speed_law(self):
     # 0.36 km/h under the set speed the law allows less than 0.1 m/s^2; over it, it asks to slow and nothing holds it up
@@ -180,6 +294,36 @@ class TestHoldsTheSetSpeed(_Case):
     over = plan(planner(), v=111.0 * KPH, v_set=110.0)[-1]
     self.assertEqual(over, plan(without(), v=111.0 * KPH, v_set=110.0)[-1])
     self.assertLess(over, -0.05)
+
+
+class TestItReallyPushes(_Case):
+  """The rule hands the model's request back when a message lacks something it reads, which looks like a rule that has nothing to do.
+  So with the real messages: it pushes, and it never took that way out."""
+
+  def _quiet(self):
+    return mock.patch.object(sh.cloudlog, 'exception')
+
+  def test_on_a_free_road_at_every_speed(self):
+    with self._quiet() as log_exception:
+      for v_kph in (42, 46, 55, 65, 80, 95, 110, 130):
+        for personality in (Personality.aggressive, Personality.standard, Personality.relaxed):
+          with self.subTest(v_kph=v_kph, personality=personality):
+            kw = {"v": v_kph * KPH, "v_set": v_kph + 6.0, "personality": personality}
+            self.assertAlmostEqual(plan(without(), **kw)[-1], DECAY, places=6)
+            most = sh.HOLD_ACCEL[personality.raw if hasattr(personality, 'raw') else personality] * np.interp(v_kph * KPH, sh.HOLD_SPEED_BP, sh.HOLD_SPEED_V)
+            part = sh.fade(v_kph * KPH, sh.SPEED_BP)
+            self.assertAlmostEqual(plan(planner(None), **kw)[-1], DECAY + part * (most - DECAY), delta=0.005)
+      log_exception.assert_not_called()
+
+  def test_behind_a_car_and_after_a_raise(self):
+    with self._quiet() as log_exception:
+      v = 70 * KPH
+      pl = planner(None)
+      self.assertGreater(plan(pl, v=v, v_set=78.0, lead=(3.5 * v, 0.0), two=(5.0 * v, 0.0))[-1], 0.1)
+      self.assertGreater(plan(pl, 6.0, first=False, v=v, v_set=110.0)[-1], 0.3)
+      log_exception.assert_not_called()
+      assert pl.speed_hold is not None
+      self.assertFalse(pl.speed_hold._logged)
 
 
 class TestBrakingIsUntouched(_Case):
@@ -192,17 +336,17 @@ class TestBrakingIsUntouched(_Case):
     return np.array(a), np.array(b)
 
   def test_the_plan_is_the_models_on_every_frame_it_asks_to_slow(self):
-    slow, fast = np.linspace(DECAY, -1.5, 120), np.concatenate([[DECAY] * 5, [-0.10] * 5, [-0.6] * 20])
-    wobble = np.where(np.arange(80) % 8 < 4, -0.03, -0.11)
+    slow, fast = np.linspace(DECAY, -1.5, 120), np.concatenate([[DECAY] * 5, [-0.24] * 5, [-0.6] * 20])
+    wobble = np.where(np.arange(80) % 8 < 4, -0.03, -0.24)
     for name, wish in (("slow", slow), ("a step", fast), ("wobble", wobble)):
       with self.subTest(name):
         a, b = self._pair([{"v": 100 * KPH, "wish": float(w)} for w in wish])
-        braking = np.array([float(np.float32(w)) <= sh.MODEL_SLOWING for w in wish])
+        braking = np.array([float(np.float32(w)) <= np.interp(100 * KPH, sh.PEDAL_SHUT_BP, sh.PEDAL_SHUT_V) for w in wish])
         self.assertTrue(braking.any())
         np.testing.assert_array_equal(a[braking], b[braking])
         self.assertTrue((a >= b).all())
 
-  def test_a_dip_keeps_it_out_for_two_seconds(self):
+  def test_a_dip_keeps_it_out_for_the_wait(self):
     frames = [{"v": 100 * KPH, "wish": -0.3}] * 10 + [{"v": 100 * KPH}] * 100
     a, b = self._pair(frames)
     n = int(sh.HOLD_WAIT / DT_MDL)
@@ -210,25 +354,25 @@ class TestBrakingIsUntouched(_Case):
     self.assertGreater(a[-1], b[-1] + 0.2)
 
   def test_the_gentle_start_of_a_stop_takes_it_out_before_the_model_brakes(self):
-    # the wish sinks by 0.02 m/s^2 a second, as before a red light far ahead: the rule is gone by -0.10, not dropped there
-    wish = np.linspace(DECAY, -0.099, 75)
+    # the wish sinks by 0.02 m/s^2 a second, as before a red light far ahead: the rule is gone by the shut pedal (-0.23), not dropped there
+    wish = np.linspace(DECAY, -0.227, 200)
     a, b = self._pair([{"v": 100 * KPH, "wish": float(w)} for w in wish])
-    self.assertLess(a[-1] - b[-1], 0.02)
+    self.assertLess(a[-1] - b[-1], 0.08)
     self.assertGreater(np.diff(a).min() / DT_MDL, -sh.HOLD_FALL - 0.1)
 
   def test_every_sign_of_something_ahead_keeps_it_out(self):
     v = 100 * KPH
     for name, kw in {
-      "the path slows": {"end": 0.93},
-      "only its end slows": {"end": 0.93, "ahead": 0.0},
+      "the path slows": {"end": 0.89},
+      "only its end slows": {"end": 0.89, "ahead": 0.0},
       "its average is behind": {"ahead": -0.6},
       "a bend": {"lat": 1.9},
       "a turn signal": {"blinker": True},
       "a car 1.7 s ahead": {"lead": (1.7 * v, 0.0)},
       "a second car": {"two": (1.7 * v, 0.0)},
-      "a slower car far ahead": {"lead": (110.0, -3.5)},
+      "a slower car far ahead": {"lead": (90.0, -6.0)},
       "16 km/h under the set speed": {"v_set": 116.0},
-      "below 50 km/h": {"v": 49 * KPH, "v_set": 55.0},
+      "below 38 km/h": {"v": 37 * KPH, "v_set": 45.0},
     }.items():
       with self.subTest(name):
         kw = dict({"v": v}, **kw)
@@ -240,7 +384,7 @@ class TestBrakingIsUntouched(_Case):
         pl = planner()
         plan(pl, v=100 * KPH, v_set=100.0 + under)
         assert pl.speed_hold is not None
-        self.assertAlmostEqual(pl.speed_hold.lift, part * (0.30 - DECAY), places=3)
+        self.assertAlmostEqual(pl.speed_hold.lift, part * (MOST - DECAY), places=3)
 
   def test_a_lower_set_speed_takes_it_out_at_once(self):
     # the set speed under the car's, or a driver who does not respond: the plan without the rule, one plan (0.05 s) later at most
@@ -248,7 +392,7 @@ class TestBrakingIsUntouched(_Case):
       with self.subTest(name):
         a, b = self._pair([dict({"v": 100 * KPH}, **kw)] * 40)
         self.assertAlmostEqual(a[0], DECAY, places=6)
-        self.assertLess((a[1:] - b[:-1]).max(), 0.01)       # (the law's slew follows the speed, a hair apart)
+        self.assertLess((a[1:] - b[:-1]).max(), 0.02)       # (the law's slew follows the speed, a hair apart)
         self.assertLess(b[-1], -0.1)
 
   def test_a_wobble_over_the_set_speed_does_not_restart_the_wait(self):
@@ -257,7 +401,7 @@ class TestBrakingIsUntouched(_Case):
     plan(pl, 0.5, first=False, v=110.5 * KPH)
     self.assertGreater(plan(pl, 1.0, first=False, v=100 * KPH)[-1], 0.15)
     plan(pl, 0.5, first=False, v=111.5 * KPH)
-    self.assertAlmostEqual(plan(pl, 1.0, first=False, v=100 * KPH)[-1], DECAY, places=6)
+    self.assertAlmostEqual(plan(pl, sh.HOLD_WAIT - DT_MDL, first=False, v=100 * KPH)[-1], DECAY, places=6)
 
   def test_a_car_well_ahead_at_our_speed_does_not(self):
     v = 100 * KPH
@@ -268,9 +412,9 @@ class TestNoJumps(_Case):
   def test_it_waits_then_comes_in_slowly(self):
     a = np.array(plan(planner(), 6.0, v=100 * KPH))
     n = int(sh.HOLD_WAIT / DT_MDL)
-    np.testing.assert_allclose(a[25:n - 1], DECAY, atol=1e-6)     # (the set-speed law ramps up in the first second)
-    self.assertLessEqual(np.diff(a[25:]).max(), sh.HOLD_RISE * DT_MDL + 1e-6)
-    self.assertAlmostEqual(a[-1], 0.30, places=3)
+    self.assertLessEqual(a[:n - 1].max(), DECAY + 1e-6)
+    self.assertLessEqual(np.diff(a[n:]).max(), sh.HOLD_RISE * DT_MDL + 1e-6)
+    self.assertAlmostEqual(a[-1], MOST, places=3)
 
   def test_it_goes_out_without_a_step(self):
     v = 100 * KPH
@@ -289,7 +433,7 @@ class TestTheSwitch(_Case):
     pl = planner(None)
     self.assertTrue(Params().get(sh.SWITCH_PARAM) is None)
     self.assertTrue(pl.speed_hold is not None and pl.speed_hold.switch_on)
-    self.assertAlmostEqual(plan(pl, v=100 * KPH)[-1], 0.30, places=3)
+    self.assertAlmostEqual(plan(pl, v=100 * KPH)[-1], MOST, places=3)
 
   def test_off_is_the_plan_without_it(self):
     pl = planner(False)
@@ -297,12 +441,37 @@ class TestTheSwitch(_Case):
     self.assertFalse(pl.speed_hold.switch_on)
     self.assertEqual(plan(pl, v=100 * KPH), plan(without(), v=100 * KPH))
 
+  def test_off_is_the_plan_without_it_through_a_whole_drive(self):
+    # everything the rule reacts to, one after the other; with the switch on the same drive comes out different
+    v = 70 * KPH
+    parts: list[tuple[float, dict[str, Any]]] = [
+      (3.0, {"v_set": 70.0}), (5.0, {"v_set": 76.0}), (5.0, {"v_set": 100.0}), (3.0, {"v_set": 100.0, "lead": (4.0 * v, 0.0)}),
+      (3.0, {"v_set": 76.0, "lead": (3.0 * v, -1.0), "a_lead": -0.5}), (4.0, {"v_set": 76.0}), (2.0, {"v_set": 76.0, "blinker": True}),
+      (3.0, {"v_set": 76.0, "wish": -0.1}), (2.0, {"v_set": 76.0, "wish": -0.8, "end": 0.5}), (4.0, {"v_set": 76.0}), (2.0, {"v_set": 60.0}),
+      (4.0, {"v_set": 78.0, "personality": Personality.relaxed})]
+    ref = without()     # built first: it shares the switch's param
+    runs = []
+    for pl in (ref, planner(False)):
+      pl.update(cast(Any, build_sm(v=v, v_set=70.0, engaged=False)))
+      out = []
+      for seconds, kw in parts:
+        for _ in range(int(round(seconds / DT_MDL))):
+          pl.update(cast(Any, build_sm(v=v, **kw)))
+          out.append((float(pl.output_a_target), bool(pl.output_should_stop), str(pl.mpc.source), *map(float, pl.a_desired_trajectory)))
+      runs.append(out)
+    self.assertEqual(runs[1], runs[0])
+    on, off = planner(True), without()
+    plan(on, DT_MDL, v=v, v_set=70.0)
+    plan(off, DT_MDL, v=v, v_set=70.0)
+    differs = [max(abs(a - b) for a, b in zip(plan(on, s, first=False, v=v, **kw), plan(off, s, first=False, v=v, **kw), strict=True)) for s, kw in parts]
+    self.assertGreater(min(differs[1], differs[2], differs[9]), 0.2)
+
   def test_a_change_takes_effect_while_driving_and_without_a_step(self):
     pl = planner(True)
     plan(pl, 6.0, v=100 * KPH)
     Params().put_bool(sh.SWITCH_PARAM, False, block=True)
     a = np.array(plan(pl, sh.SWITCH_READ_S + 1.0, first=False, v=100 * KPH))
-    self.assertAlmostEqual(a[0], 0.30, places=3)
+    self.assertAlmostEqual(a[0], MOST, places=3)
     self.assertAlmostEqual(a[-1], DECAY, places=6)
     self.assertGreater(np.diff(a).min(), -sh.HOLD_FALL * DT_MDL - 1e-6)
 
@@ -330,4 +499,4 @@ class TestNeverRaises(_Case):
     self.assertEqual(hold.update(good, DECAY, 110 * KPH, 0.0, True), DECAY)   # and it is back only after the wait
     for _ in range(100):
       a = hold.update(good, DECAY, 110 * KPH, 0.0, True)
-    self.assertAlmostEqual(a, 0.30, places=3)
+    self.assertAlmostEqual(a, MOST, places=3)

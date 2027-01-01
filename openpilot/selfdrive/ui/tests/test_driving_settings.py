@@ -201,6 +201,11 @@ out["hold"] = {"text": hold.text, "checked": bool(hold._checked)}
 hold._handle_mouse_release(MousePos(10, 10))
 out["hold"]["tap"] = [list(P.log), bool(hold._checked)]
 P.log.clear()
+push, gui_app.push_widget = gui_app.push_widget, lambda w: cards.extend(w._scroller._items[1:])
+cards = []
+hold._long_press_callback()
+gui_app.push_widget = push
+out["hold"]["cards"] = [c._sub_label.text for c in cards]
 
 # the switch off: no 1-bar mode, bar 2 is aggressive again
 P.v["CloseFollow"] = False
@@ -315,6 +320,40 @@ class TestTheDrivingPage(unittest.TestCase):
     h = self.r["hold"]
     assert h["text"] == "hold set speed" and h["checked"], f"refreshed from params {h}"
     assert h["tap"] == [[["put_bool", "ElesysSpeedHold", False]], False], h
+
+  def test_the_speed_hold_texts_say_what_the_rule_does(self):
+    # the numbers on the comma 4 and in sunnylink are the rule's own, and every sentence has a card of its own
+    from openpilot.cereal import log
+    from openpilot.common.constants import CV
+    from openpilot.sunnypilot import sunnylink
+    from openpilot.sunnypilot.selfdrive.controls.lib import speed_hold as sh
+
+    def find(node):
+      if isinstance(node, dict) and node.get("key") == "ElesysSpeedHold":
+        return node
+      children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+      return next((hit for hit in map(find, children) if hit), None)
+
+    cards = self.r["hold"]["cards"]
+    assert len(cards) == 5 and all(c.endswith(".") for c in cards), cards
+    with open(os.path.join(os.path.dirname(sunnylink.__file__), "settings_ui.json"), encoding="utf-8") as f:
+      app = find(json.load(f))
+    assert app is not None
+    starts, full = (round(v * CV.MS_TO_KPH) for v in sh.SPEED_BP)
+    near = round(sh.LEAD_SPEED_BP[0] * CV.MS_TO_KPH)
+    assert f"Starts at {starts} km/h, full from {full}." in cards[1], cards
+    assert f"starts at {starts} km/h and is in full from {full}" in app["description"], app
+    assert f"or {sh.LEAD_NEAR:.0f} s at {near} km/h and less" in cards[3], cards
+    assert f"or {sh.LEAD_NEAR:.0f} seconds at {near} km/h and under" in app["description"], app
+    for v_kph in (60, 80, 100, 110):   # "about 2 seconds"
+      assert abs(sh.LEAD_TIME + sh.LEAD_ROOM / (v_kph * CV.KPH_TO_MS) - 2) < 0.3, v_kph
+    assert f"less than {sh.ASKED_CLEAR:.0f} seconds ahead" in app["description"], app
+    P = log.LongitudinalPersonality
+    for p, name in ((P.aggressive, "on aggressive"), (P.standard, "on standard"), (P.relaxed, "on relaxed")):
+      assert f"{sh.HOLD_ACCEL[p]:.2f} {'m/s^2 ' if p == P.aggressive else ''}{name}" in app["details"], app
+    assert f"for {sh.LEAD_LOST_WAIT:.0f} seconds after a near car is gone" in app["details"], app
+    assert f"more than {round(sh.MISSING_BP[0] * CV.MS_TO_KPH)} km/h under the set speed" in app["details"], app
+    assert "about 10 km/h faster" in cards[4] and "at worst by about 10" in app["description"], "the price is on both"
 
   def test_close_follow_and_the_speed_hold_only_where_they_run(self):
     for key in ("close_follow", "speed_hold"):
