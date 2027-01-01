@@ -15,6 +15,54 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-02 — the set speed is held better, also below 50 km/h (branch `hold-0102`, on `nsw-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+The first version of 'hold set speed' (in the entry for `speedhold-0101` below) helped, but the car still sagged 2 to 3 km/h, and
+at 60 it was more than 2 km/h too slow for half of the time. This is the second version of the same rule, with the same switch.
+
+### What you will notice
+
+* **The car stays closer to the speed you set.** In replays of your drives with the current driving model it is on average 2.0
+  km/h under at 50 to 69, 0.6 at 70 to 89 and 1.1 at 90 to 115. The version before gave 3.1, 2.3 and 1.6, and the drives
+  themselves about 5.
+* **It now works in town too**, from 38 km/h, and in full from 45. Before, nothing happened below 50.
+* **Raise the set speed and the car drives up to it**, also from 60 to 80 or 90. Before, it did nothing until you were within 15
+  km/h. With a slower car ahead it does not: a raise only counts while no car is nearer than 5 seconds, and the rule takes you no
+  nearer than that. Once that car is gone it still knows, and drives up to the speed you set. It does not count when you go up in
+  single steps of 1 km/h, and a touch of the gas ends it.
+* **More gas.** Up to 0.50 m/s² on aggressive, 0.25 on standard and 0.17 on relaxed; a fifth less at 70 and under.
+* **Behind a car** it closes up to about 2 seconds, and at 50 and under it stays 3 seconds away. That is about as before.
+
+### The price: you can reach a light faster
+
+Braking begins at the same place as without the rule. But the car now really drives the speed you set until then, so it can arrive
+faster, and the braking can feel later and firmer. In replays that is usually 0 to 3 km/h. At a light the worst was about 10 (69
+instead of 60, 61 instead of 50). At a turn-off it was 16, just after the set speed had been raised: 80 instead of 64. At about
+one slow-down in six the gas is still on shortly before the brakes. **Keep your foot ready at the first lights.** If a stop feels
+late, switch it off, also while driving, and say which light.
+
+### Found while building it
+
+* Raise the set speed from 60 to 90 behind a car that drives 60, and the new rule closed up from 3.5 to 2 seconds. When that car
+  then stopped hard, simulations ended in contacts that the version before did not have: 10 of 60, and 10 of 36 in the second
+  simulator. With the 5 seconds: none.
+* The same happened with that car 7 seconds ahead: the rule let go at 5 seconds, but the car rolled on with the speed it had
+  gained. 9 of 120, and 22 of 96. It now also aims for 5 seconds: none.
+* **What stays:** raise the set speed on a free road and you come up to slower traffic at that speed, and then follow it at about
+  1.8 seconds, as openpilot does without this rule as well. If that car then stops hard (3 to 5 m/s²), one in five of these
+  simulated cases touched in one simulator and more than half in the other, with the rule as without it.
+
+### Checked
+
+* The car's own planner over the recorded drives, and two simulators written independently of each other. In 523 recorded
+  slow-downs the plan never reaches the point where the brakes come on later than the model asks, and is never weaker below it.
+* With the switch off the plan is that of no rule at all, frame by frame (a unit test, and 31,773 recorded frames).
+* Every text says what it does now, and a test ties the numbers on the comma 4 and in sunnylink to the numbers in the rule.
+* A replay is not a drive. In it the driving model does not notice that the car is faster.
+
+`speed_hold.py`, `test_speed_hold.py` (36 tests), `test_driving_settings.py` (13). The figures are in
+`docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
+
 ## 2027-01-01 — a better check for the NSW speed-zone updates (branch `nsw-0101`, on `next-0101`; in the car only a warning changes; opendbc, panda and the boards unchanged)
 
 Once a week GitHub fetches Transport for NSW's speed zones, checks them and publishes them for the car. Since the end of October

@@ -132,6 +132,12 @@ def roll(pl, v0, v_set, seconds, **kw) -> list[float]:
   return out
 
 
+def first_difference(a, b):
+  """(frame, a, b) of the first frame that is not identical. assertEqual on two long runs takes minutes to print what differs."""
+  assert len(a) == len(b)
+  return next(((i, x, y) for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y), None)
+
+
 class _Case(OpenpilotTestCase):
   def tearDown(self):
     for key in (sh.SWITCH_PARAM, "ElesysAccelBoost"):
@@ -266,7 +272,7 @@ class TestBehindACar(_Case):
           runs.append((pl, self._drive(pl, 60.0, v, 90.0, gap_s * v, v, second, wish=0.0)))
         (on, behind), (off, ref) = runs
         self.assertEqual(max(x[2] for x in behind), 0.0)
-        self.assertEqual([x[:2] for x in behind], [x[:2] for x in ref])
+        self.assertIsNone(first_difference([x[:2] for x in behind], [x[:2] for x in ref]))
         v_now = behind[-1][0]
         self.assertGreater(self._drive(on, 45.0, v_now, 90.0)[-1][0], 88 * KPH)
         self.assertLess(self._drive(off, 45.0, v_now, 90.0)[-1][0], v_now)
@@ -277,7 +283,20 @@ class TestBehindACar(_Case):
     plan(pl, 1.0, v=v, v_set=70.0)
     self.assertGreater(plan(pl, 3.0, first=False, v=v, v_set=100.0, lead=(5.5 * v, 2.0))[-1], 0.3)
     self.assertAlmostEqual(plan(pl, 1.0, first=False, v=v, v_set=100.0, lead=(4.9 * v, 2.0))[-1], DECAY, places=6)
-    self.assertGreater(plan(pl, 3.0, first=False, v=v, v_set=100.0, lead=(5.5 * v, 2.0))[-1], 0.3)
+    self.assertGreater(plan(pl, sh.LEAD_LOST_WAIT + 3.0, first=False, v=v, v_set=100.0, lead=(5.5 * v, 2.0))[-1], 0.3)
+
+  def test_a_raised_set_speed_comes_no_nearer_than_five_seconds_to_a_car_further_ahead(self):
+    # from 60 to 90 with a car 7 s ahead that drives 60: it closes up, arrives at 5 s with that car's speed, and stays there
+    v = 60 * KPH
+    pl = planner()
+    plan(pl, DT_MDL, v=v, v_set=60.0, lead=(7 * v, 0.0))
+    run = self._drive(pl, 90.0, v, 90.0, 7 * v, v)
+    self.assertGreater(min(x[1] for x in run), 4.7 * v)
+    self.assertLess(run[-1][1], 5.3 * v)
+    self.assertAlmostEqual(run[-1][0], v, delta=0.7)
+    # with that car lost again and again it does not go on closing up between two sightings
+    for i in range(20):
+      self.assertAlmostEqual(max(plan(pl, 1.0, first=False, v=v, v_set=90.0, lead=None if i % 2 else (4.5 * v, 0.0))[-10:]), DECAY, places=6)
 
   def test_a_little_raise_behind_a_car_still_closes_up(self):
     # up to 10 km/h under the set speed nothing depends on who set it
@@ -459,7 +478,7 @@ class TestTheSwitch(_Case):
           pl.update(cast(Any, build_sm(v=v, **kw)))
           out.append((float(pl.output_a_target), bool(pl.output_should_stop), str(pl.mpc.source), *map(float, pl.a_desired_trajectory)))
       runs.append(out)
-    self.assertEqual(runs[1], runs[0])
+    self.assertIsNone(first_difference(runs[1], runs[0]))
     on, off = planner(True), without()
     plan(on, DT_MDL, v=v, v_set=70.0)
     plan(off, DT_MDL, v=v, v_set=70.0)

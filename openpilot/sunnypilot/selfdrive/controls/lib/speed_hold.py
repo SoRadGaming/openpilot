@@ -8,10 +8,10 @@ wish keeps the car 3 s and more behind a car that drives just under the set spee
 
 WHAT. Above 38 km/h (in full from 45) and up to 10 km/h under the set speed, the model's request is raised to HOLD_GAIN x
 (the speed missing), at most HOLD_ACCEL: 0.5 m/s^2 on aggressive, 0.25 on standard, 0.17 on relaxed, and a fifth less at
-70 km/h and under. After the set speed was raised it drives all the way up to it, but only while no car is seen nearer than
-ASKED_CLEAR s. Behind a car it asks for no more than takes this car to LEAD_TIME s + LEAD_ROOM m behind it at its speed
-(LEAD_NEAR s at 50 km/h and under), and for nothing once that car slows. It touches the model's request only. The set-speed
-law and the lead's MPC still go into the planner's min(), so the plan never passes either of them.
+70 km/h and under. Behind a car it asks for no more than takes this car to LEAD_TIME s + LEAD_ROOM m behind it at its speed
+(LEAD_NEAR s at 50 km/h and under), and for nothing once that car slows. After the set speed was raised it drives all the way
+up to it, and as long as more than 10 km/h are missing it stays ASKED_CLEAR s behind any car. It touches the model's request
+only. The set-speed law and the lead's MPC still go into the planner's min(), so the plan never passes either of them.
 
 NEVER IN THE WAY OF BRAKING. When the model asks for the pedal to be fully shut or less (PEDAL_SHUT, the brakes come on
 only at 1.3 times that) the request handed back is the model's own, on that same frame. So the brakes are never later or
@@ -20,15 +20,17 @@ weaker than the model's. Above that the rule fades out as:
   * the model's path slows, against the path's OWN first speed: its speed in 10 s from 94 % to 90 %, or its mean speed
     over those 10 s from 0.25 to 0.50 m/s under it. (Against the car's speed this reads wrong: the current model starts
     its path up to 0.3 m/s above the car, the older one up to 0.8 under it.)
-  * a car that was near is no longer seen: out for 3 s (radar and camera do lose a car that is still there);
+  * a car that was nearer than the distance above is no longer seen: out for 3 s (radar and camera do lose a car that is
+    still there);
   * the path bends (1.2 to 1.8 m/s^2 sideways within 6 s), upstream's curve easing works, or a turn signal is on;
-  * the car is 10 to 15 km/h under the set speed and the driver did not raise it, or a car is ahead: then it is slow for a
-    reason.
+  * the car is 10 to 15 km/h under the set speed and the driver did not raise it, or a car is nearer than ASKED_CLEAR s:
+    then it is slow for a reason.
 When the set speed is lowered under the car's speed (OVER_SET), or openpilot slows the car because the driver does not
 respond, it is gone on that same frame too.
 
 WHAT IT COSTS. The car is faster where a slow-down begins, because it held the speed it was set to: in replays usually by
-0 to 3 km/h, at worst by about 10. The figures are in docs/fork/CAR-HONDA-ACCORD-9G-AU.md, 10.9.
+0 to 3 km/h, at a light at worst by about 10, at a turn-off by 16 after the set speed had just been raised. The figures are
+in docs/fork/CAR-HONDA-ACCORD-9G-AU.md, 10.9.
 
 SWITCH. ElesysSpeedHold (comma 4 Settings > driving "hold set speed", sunnylink Vehicle > Honda), on by default, read
 every 3 s. Built only on HONDA_ELESYS with openpilot longitudinal, stock ACC mode off and upstream's boost off
@@ -66,8 +68,9 @@ WISH_FADE = 0.05              # m/s^2 above that, over which it fades
 SPEED_BP = (38 * CV.KPH_TO_MS, 45 * CV.KPH_TO_MS)
 MISSING_BP = (15 * CV.KPH_TO_MS, 10 * CV.KPH_TO_MS)
 REACHED = 2 * CV.KPH_TO_MS    # a raised set speed counts as reached this close to it
-# s: and counts only while no car is seen nearer than this. Set to 90 behind a car at 60, the rule would close up from 3.5 to
-# 2 s behind it, and when that car stopped hard simulations ended in contacts that the plan without it did not have.
+# s: but while more than 10 km/h are missing it counts only with no car nearer than this, and the rule takes the car no nearer to
+# one. Set to 90 behind a car at 60 it would close up to 2 s, from 3 s as from 7, and when that car stopped hard simulations
+# ended in contacts that the plan without it did not have.
 ASKED_CLEAR = 5.0
 PLAN_AHEAD_BP = (-0.50, -0.25)   # m/s, the path's mean speed over 10 s against the path's own start
 PLAN_END_BP = (0.90, 0.94)       # the path's speed in 10 s / its own start
@@ -78,7 +81,7 @@ LEAD_SPEED_BP = (50 * CV.KPH_TO_MS, 57 * CV.KPH_TO_MS)
 LEAD_COAST = 0.03             # m/s^2: and closes in so slowly that the model's own easing is enough to arrive there
 LEAD_SPEED_GAIN = 0.35        # m/s^2 per m/s
 LEAD_SLOWS_BP = (-0.8, -0.3)  # m/s^2, the acceleration of the car ahead
-LEAD_LOST_WAIT = 3.0          # s: a car nearer than LEAD_NEAR that disappears may still be there: out for so long
+LEAD_LOST_WAIT = 3.0          # s: a car nearer than LEAD_NEAR (ASKED_CLEAR) that disappears may still be there: out for so long
 LAT_ACCEL_BP = (1.8, 1.2)     # m/s^2
 WISH_SLACK = 0.01             # m/s^2, the wobble between two frames
 FILTER_UP_S, FILTER_DOWN_S = 0.3, 0.1   # s: bad news gets in three times as fast as good news
@@ -140,12 +143,14 @@ class SpeedHold:
       a_most = HOLD_ACCEL[sm['selfdriveState'].personality.raw] * float(np.interp(v_ego, HOLD_SPEED_BP, HOLD_SPEED_V))
       a_hold = min(a_most, HOLD_GAIN * max(0.0, missing))
       leads = [lead for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.present]
-      self.lost_s = 0.0 if any(lead.dRel < LEAD_NEAR * v_ego for lead in leads) else self.lost_s + self.dt
+      asked = self._far_asked(v_cruise, missing)   # on every plan: it remembers the raise
+      near_s = ASKED_CLEAR if asked else LEAD_NEAR
+      self.lost_s = 0.0 if any(lead.dRel < near_s * v_ego for lead in leads) else self.lost_s + self.dt
       if 0.0 < self.lost_s < LEAD_LOST_WAIT:
         room = 0.0
-      near = self._near_set(v_cruise, missing, any(lead.dRel < ASKED_CLEAR * v_ego for lead in leads))   # every frame: it remembers
-      room *= near * min([1.0, *(fade(lead.aLeadK, LEAD_SLOWS_BP) for lead in leads)])
-      pull = max(0.0, min([a_hold, *(self._lead_pull(lead, v_ego) for lead in leads)]) - a_smooth)
+      asked = asked and self.lost_s > 0.0
+      room *= (1.0 if asked else fade(missing, MISSING_BP)) * min([1.0, *(fade(lead.aLeadK, LEAD_SLOWS_BP) for lead in leads)])
+      pull = max(0.0, min([a_hold, *(self._lead_pull(lead, v_ego, ASKED_CLEAR if asked else 0.0) for lead in leads)]) - a_smooth)
     except Exception:  # never raise in plannerd: a message without the numbers leaves the model's request alone
       if not self._logged:
         cloudlog.exception("speed hold: a plan without it")
@@ -180,9 +185,9 @@ class SpeedHold:
     return (fade(v_ego, SPEED_BP) * fade(min(a_smooth, a_model + WISH_SLACK), (a_shut, a_shut + WISH_FADE)) *
             fade(plan_ahead, PLAN_AHEAD_BP) * fade(plan_end, PLAN_END_BP) * fade(lat, LAT_ACCEL_BP)), a_smooth
 
-  def _near_set(self, v_cruise: float, missing: float, car_ahead: bool) -> float:
-    """1 near the set speed, 0 from 15 km/h under it: slow for a reason. After the set speed was raised it is 1 until the car
-    gets there, with no car ahead. A raise is remembered behind a car and counts once that car is gone."""
+  def _far_asked(self, v_cruise: float, missing: float) -> bool:
+    """The set speed was raised, and the car is still more than 10 km/h under it. A raise is remembered until the car gets there
+    or the set speed is lowered, also behind a car."""
     if self._v_cruise == 0.0:
       self._v_cruise = v_cruise
     if v_cruise > self._v_cruise + 1.0:
@@ -190,10 +195,11 @@ class SpeedHold:
     if missing < REACHED or v_cruise < self._v_cruise - 0.1:
       self._asked = False
     self._v_cruise = v_cruise
-    return 1.0 if self._asked and not car_ahead else fade(missing, MISSING_BP)
+    return self._asked and missing > MISSING_BP[1]
 
   @staticmethod
-  def _lead_pull(lead, v_ego: float) -> float:
-    """The most it may ask for behind this car: to arrive at the distance above with its speed."""
-    far = lead.dRel - float(np.interp(v_ego, LEAD_SPEED_BP, (LEAD_NEAR * v_ego, LEAD_TIME * v_ego + LEAD_ROOM)))
+  def _lead_pull(lead, v_ego: float, clear_s: float) -> float:
+    """The most it may ask for behind this car: to arrive at the distance above, and no nearer than clear_s, with its speed."""
+    gap = float(np.interp(v_ego, LEAD_SPEED_BP, (LEAD_NEAR * v_ego, LEAD_TIME * v_ego + LEAD_ROOM)))
+    far = lead.dRel - max(gap, clear_s * v_ego)
     return LEAD_SPEED_GAIN * (lead.vLead + math.copysign(math.sqrt(2 * LEAD_COAST * abs(far)), far) - v_ego)
