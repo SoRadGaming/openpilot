@@ -52,10 +52,15 @@ name: nsw speed zones
 #      more than +-5 % from the previous release; any change in the number of Variable
 #      lines (the fork publishes a Variable line's higher value over the static zone
 #      below it); base lines whose limit went up by more than 20 km in total, or any to
-#      90+ km/h; more than 50 km of new or re-drawn 90+ km/h lines. They never pass on
-#      the weekly run. A person looks at the build report, and if the change is right,
-#      runs it by hand with force=true (which passes --allow-review; the manifest
-#      records that it was allowed by hand).
+#      90+ km/h; more than 50 km of 90+ km/h lines where the previous release has no road;
+#      more than 5 km of short pieces that are now 90+ km/h; a school zone above 40 km/h.
+#      A line TfNSW only drew again is compared by position, so it is no finding at the
+#      limit it had. They never pass on the weekly run. A person looks at the build report,
+#      and if the change is right, runs it by hand with force=true (which passes
+#      --allow-review; the manifest records that it was allowed by hand) on the SAME DAY:
+#      a run downloads the data again, and TfNSW rebuilds it at about 18:40 UTC.
+#      An index held back only by these gates is kept 30 days as the artifact nsw-review,
+#      to be compared with the published one. The publish job takes only nsw-release.
 #   6. Compares the new index with the previous release's. The file's sha256 changes
 #      with every build (it embeds the data version and the calendar's build time),
 #      so the arrays are compared with those two fields left out. Unchanged content
@@ -559,6 +564,21 @@ jobs:
             print(f'{k}={m[k]}')
           PY
 
+      - name: Keep an index held back for review
+        # written by the builder only when nothing but REVIEW gates failed; it has no manifest, and the publish job
+        # does not know this name
+        id: keep
+        if: ${{ !cancelled() && steps.build.outcome == 'failure' && hashFiles('out/review/nsw_zones.npz') != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a   # v7.0.1
+        with:
+          name: nsw-review
+          path: |
+            out/review/nsw_zones.npz
+            out/build_report.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0     # the npz is deflated already
+
       - name: Compare with the previous release
         id: cmp
         env:
@@ -832,6 +852,7 @@ jobs:
           O_SRC: ${{ steps.src.outcome }}
           O_CAMS: ${{ steps.cams.outcome }}
           O_BUILD: ${{ steps.build.outcome }}
+          O_KEEP: ${{ steps.keep.outcome }}
           O_CMP: ${{ steps.cmp.outcome }}
           BUILDER_COMMIT: ${{ steps.pkg.outputs.commit }}
           BUILDER_DIR: ${{ steps.pkg.outputs.dir }}
@@ -891,6 +912,9 @@ jobs:
             print()
             for x in g['failures'][:30]:
               print(f'- {cell(x)[:600]}')
+            if E.get('O_KEEP') == 'success':
+              print()
+              print('The new data was held back, not lost: it is kept for 30 days under Artifacts on this page, as `nsw-review`.')
           rv = rep.get('review') or {}
           ld = rv.get('limit_diff') or {}
           if rv:
@@ -902,6 +926,16 @@ jobs:
                     + f"{ld['new_km']} km new or re-drawn ({ld['new_fast_km']} km of it 90+)")
               for x in (ld.get('raised_examples') or [])[:10]:
                 print(f"  - {cell(x.get('type'))} {x.get('from')} -> {x.get('to')} km/h, {x.get('km')} km, at {x.get('lat')}, {x.get('lon')}")
+              rd = ld.get('redrawn') or {}
+              if 'raised_km' in rd:
+                print(f"- the new or re-drawn lines by position: {rd['same_km']} km at the limit they had, **{rd['raised_km']} km raised "
+                      + f"({rd['raised_fast_km']} km to 90+)**, {rd['lowered_km']} km lowered, {rd['edge_km']} km where only the change point "
+                      + f"moved ({rd['edge_fast_km']} km of it 90+), {rd['new_road_km']} km on new roads ({rd['new_road_fast_km']} km of it 90+); "
+                      + f"lines moved by {rd['offset_median_m']} m (median), {rd['offset_p95_m']} m (95 %)")
+                for x in (rd.get('raised_examples') or [])[:40]:
+                  print(f"  - {cell(x.get('type'))} {x.get('from')} -> {x.get('to')} km/h, {x.get('km')} km, at {x.get('lat')}, {x.get('lon')}")
+                for x in (rd.get('new_road_examples') or [])[:10]:
+                  print(f"  - new road: {cell(x.get('type'))} {x.get('to')} km/h, {x.get('km')} km, at {x.get('lat')}, {x.get('lon')}")
             for x in (rv.get('failures') or []) + (rv.get('notes') or []):
               print(f'- {cell(x)[:600]}')
           if g.get('warnings'):
