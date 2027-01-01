@@ -2109,7 +2109,8 @@ at 0.35 m/s³ after 0.5 s with nothing in the way, and fades at 1.5 m/s³.
   just raised the set speed. Then it drives all the way up to it.
 * **The set speed raised, and a slower car ahead.** As long as more than 10 km/h are missing, a raise counts only while no car is
   nearer than `ASKED_CLEAR` (5 s), and the rule takes the car no nearer to one than that. It is remembered and counts again once that
-  car is gone. Lowering the set speed, or reaching it, ends it.
+  car is gone. Lowering the set speed, or reaching it, ends it. Only the set speed itself counts (`carState.vCruise`). The planner's target
+  also drops for a bend, with bend ease live or Smart Cruise Control's vision on, and its return is no raise.
 * With the car more than 1 km/h over the set speed (`OVER_SET`: it has just been lowered, or openpilot slows the car because the
   driver does not respond) it is out at once.
 
@@ -2183,12 +2184,14 @@ ends it: if the car is then still more than 15 km/h under, it takes more gas by 
 raised one. Then lights at 60, foot ready: the car can now arrive faster, so the same light can need firmer braking. If a stop feels late:
 switch it off, it works while driving, and say which light.
 
-Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (36, through the real `LongitudinalPlanner`): the set speed
-held at 60 and 110, the push at eight speeds and three personalities with the fallback never taken, the strengths, never past the
-set-speed law, a raised set speed driven up to, none of it behind a slower car near or further off and still known once that car is gone,
-closing up behind a car, the plan bit-identical on every frame the model asks for a shut pedal or less, each sign of something ahead,
-no step in or out, and the switch off as the plan without the rule through a whole drive. Rules broken on purpose fail it:
-without the 5 s, with the 5 s only for a near car, without remembering the raise, half as strong, quietly off, and a switch that leaks 1e-7.
+Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (38, through the real `LongitudinalPlanner`): the set
+speed held at 60 and 110, the push at eight speeds and three personalities with the fallback never taken, the strengths, never
+past the set-speed law, a raised set speed driven up to, the end of a bend not taken for a raise, none of it behind a slower car
+near or further off and still known once that car is gone, closing up behind a car, the plan bit-identical on every frame the
+model asks for a shut pedal or less, each sign of something ahead, no step in or out, and the switch off as the plan without the
+rule through a whole drive. Rules broken on purpose fail it: without the 5 s, with the 5 s only for a near car, without
+remembering the raise, with the planner's target in place of the set speed, half as strong, quietly off, and a switch that leaks
+1e-7.
 
 ---
 
@@ -2471,7 +2474,7 @@ Adds `HondaDynamicTuningEnabled`, `HondaDynBrakeGain`, the three `HondaDynModeSe
 | `opendbc/sunnypilot/car/honda/test_dynamic_tuning_integration.py` | opendbc | **standalone script**, or unittest discovery through its `TestDynamicTuningIntegration` wrapper | the real `CarController`, frame by frame: [1] toggle off matches stock, [2] toggle on, [3] gas and brake never together, [4] the standstill hold is not scaled by the learned gain, [5] a disengage unwinds the brake gain, [6] the interceptor owns the gas at every speed (decodes `PCM_GAS`), [9] fuel and odometer, [16] the gas law v1/v2 through `CarController` with the brake command identical under both, [17] `update()` never raises on odd inputs and 0x1FA goes out every even frame, [17b] a NaN `vEgo` in the brake block, [18] `CRUISE_OVERRIDE` on every `BRAKE_COMMAND`, brake 0 when `longActive` drops and at most one nonzero `BRAKE_COMMAND` after a pedal edge, [19] the soft final stop through `CarController` (only lowers, the hold byte for byte, the gate, the learners untouched, never raises). Sections 7, 8, 10-15 and 14b are area B |
 | `openpilot/selfdrive/controls/tests/test_stopping_debounce.py` | sunnypilot | `python tools/test_runner.py <file>` (17 tests) | 10.1 |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_reentry_ramp.py` | sunnypilot | runner (27 tests, round 8; 20 before its review) | 10.8: the ramp's window, rate, start, exceptions (FCW, crash, the MPC's plan and trajectory, the plan, a hard-braking lead), the gas gate (an engagement is upstream's), speed gate and log line; this car only, op long only, not in stock ACC mode; the real planner and MPC through an override and a lift-off |
-| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (36 tests) | 10.9: the set speed held at 60 and 110, that it really pushes, a raised set speed with and without a slower car ahead, closing up behind a car, the plan bit-identical once the model asks for a shut pedal, the fade 10 to 15 km/h under, a lower set speed, the switch off through a whole drive |
+| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (38 tests) | 10.9: the set speed held at 60 and 110, that it really pushes, a raised set speed with and without a slower car ahead, closing up behind a car, the plan bit-identical once the model asks for a shut pedal, the fade 10 to 15 km/h under, a lower set speed, the switch off through a whole drive |
 | `openpilot/selfdrive/controls/tests/test_elesys_pid_floor.py` | sunnypilot | runner (6 tests, round 8; 4 before its review) | 7.12: the real `LongControl` with the -3.2 floor: the windup stops at the floor, the same full brake, a quicker release, bit-identical above the floor; on a climb the floor follows the pitch and the brake stays as full as with -4.0; the controlsd hunk pinned |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py` | sunnypilot | runner (9 tests) | 10.2 |
 | `openpilot/selfdrive/car/tests/test_car_control_sp_seam.py` | sunnypilot | runner (1 test) | 10.5 |

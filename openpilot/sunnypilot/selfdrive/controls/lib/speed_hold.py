@@ -124,7 +124,7 @@ class SpeedHold:
     self.clear_s = 0.0                       # s with nothing in the way
     self.lost_s = LEAD_LOST_WAIT             # s since a car was near
     self._smooth: list[float] | None = None  # the wish, the path's mean speed ahead, its end speed
-    self._v_cruise = 0.0
+    self._v_set = 0.0
     self._asked = False                      # the set speed was raised and has not been reached yet
 
   def update(self, sm, a_model: float, v_cruise: float, curve_offset: float, engaged: bool) -> float:
@@ -143,7 +143,7 @@ class SpeedHold:
       a_most = HOLD_ACCEL[sm['selfdriveState'].personality.raw] * float(np.interp(v_ego, HOLD_SPEED_BP, HOLD_SPEED_V))
       a_hold = min(a_most, HOLD_GAIN * max(0.0, missing))
       leads = [lead for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.present]
-      asked = self._far_asked(v_cruise, missing)   # on every plan: it remembers the raise
+      asked = self._far_asked(float(sm['carState'].vCruise) * CV.KPH_TO_MS, v_ego, missing)   # on every plan: it remembers the raise
       near_s = ASKED_CLEAR if asked else LEAD_NEAR
       self.lost_s = 0.0 if any(lead.dRel < near_s * v_ego for lead in leads) else self.lost_s + self.dt
       if 0.0 < self.lost_s < LEAD_LOST_WAIT:
@@ -185,16 +185,17 @@ class SpeedHold:
     return (fade(v_ego, SPEED_BP) * fade(min(a_smooth, a_model + WISH_SLACK), (a_shut, a_shut + WISH_FADE)) *
             fade(plan_ahead, PLAN_AHEAD_BP) * fade(plan_end, PLAN_END_BP) * fade(lat, LAT_ACCEL_BP)), a_smooth
 
-  def _far_asked(self, v_cruise: float, missing: float) -> bool:
+  def _far_asked(self, v_set: float, v_ego: float, missing: float) -> bool:
     """The set speed was raised, and the car is still more than 10 km/h under it. A raise is remembered until the car gets there
-    or the set speed is lowered, also behind a car."""
-    if self._v_cruise == 0.0:
-      self._v_cruise = v_cruise
-    if v_cruise > self._v_cruise + 1.0:
+    or the set speed is lowered, also behind a car. v_set is the set speed itself, which a confirmed speed limit moves too: the
+    planner's target also drops for a bend, and its return is no raise."""
+    if self._v_set == 0.0:
+      self._v_set = v_set
+    if v_set > self._v_set + 1.0:
       self._asked = True
-    if missing < REACHED or v_cruise < self._v_cruise - 0.1:
+    if v_set - v_ego < REACHED or v_set < self._v_set - 0.1:
       self._asked = False
-    self._v_cruise = v_cruise
+    self._v_set = v_set
     return self._asked and missing > MISSING_BP[1]
 
   @staticmethod

@@ -48,6 +48,9 @@ late, switch it off, also while driving, and say which light.
   simulator. With the 5 seconds: none.
 * The same happened with that car 7 seconds ahead: the rule let go at 5 seconds, but the car rolled on with the speed it had
   gained. 9 of 120, and 22 of 96. It now also aims for 5 seconds: none.
+* When the car had slowed for a bend, the rule took the end of the bend for a raised set speed and drove all the way up. That needs the
+  bend rule live or Smart Cruise Control's vision on; in your car one only logs and the other is off. An older test found it. Now only the
+  set speed itself counts.
 * **What stays:** raise the set speed on a free road and you come up to slower traffic at that speed, and then follow it at about
   1.8 seconds, as openpilot does without this rule as well. If that car then stops hard (3 to 5 m/s²), one in five of these
   simulated cases touched in one simulator and more than half in the other, with the rule as without it.
@@ -60,7 +63,7 @@ late, switch it off, also while driving, and say which light.
 * Every text says what it does now, and a test ties the numbers on the comma 4 and in sunnylink to the numbers in the rule.
 * A replay is not a drive. In it the driving model does not notice that the car is faster.
 
-`speed_hold.py`, `test_speed_hold.py` (36 tests), `test_driving_settings.py` (13). The figures are in
+`speed_hold.py`, `test_speed_hold.py` (38 tests), `test_driving_settings.py` (13). The figures are in
 `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
 
 ## 2027-01-01 — a better check for the NSW speed-zone updates (branch `nsw-0101`, on `next-0101`; in the car only a warning changes; opendbc, panda and the boards unchanged)

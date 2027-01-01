@@ -204,6 +204,32 @@ class TestHoldsTheSetSpeed(_Case):
     plan(pl, 1.0, first=False, v=60 * KPH, v_set=90.0)
     self.assertAlmostEqual(plan(pl, 3.0, first=False, v=60 * KPH, v_set=80.0)[-1], DECAY, places=3)
 
+  @staticmethod
+  def _bend(pl, kph):
+    """The planner's target lowered for a bend, as bend ease and Smart Cruise Control do; the set speed stays."""
+    return mock.patch.object(pl.bend_ease, 'apply', lambda source, v: (custom.LongitudinalPlanSP.LongitudinalPlanSource.sccVision, min(v, kph * KPH)))
+
+  def test_a_bend_that_ends_is_no_raised_set_speed(self):
+    # 20 km/h under a set speed nobody has raised: slow for a reason, before a bend the planner slows for and after it
+    runs = []
+    for pl in (planner(), without()):
+      out = plan(pl, 3.0, v=90 * KPH, v_set=110.0)
+      with self._bend(pl, 80.0):
+        out += plan(pl, 4.0, first=False, v=88 * KPH, v_set=110.0)
+        self.assertEqual(pl.mpc.source, log.LongitudinalPlan.LongitudinalPlanSource.cruise)   # the bend's target is the plan
+      runs.append(out + plan(pl, 6.0, first=False, v=88 * KPH, v_set=110.0))
+    self.assertIsNone(first_difference(*runs))
+
+  def test_a_raised_set_speed_is_still_known_after_a_bend(self):
+    pl = planner()
+    assert pl.speed_hold is not None
+    plan(pl, 1.0, v=60 * KPH, v_set=60.0)
+    self.assertGreater(plan(pl, 4.0, first=False, v=85 * KPH, v_set=110.0)[-1], 0.4)
+    with self._bend(pl, 80.0):
+      plan(pl, 4.0, first=False, v=82 * KPH, v_set=110.0)
+      self.assertEqual(pl.speed_hold.lift, 0.0)
+    self.assertGreater(plan(pl, 4.0, first=False, v=80 * KPH, v_set=110.0)[-1], 0.4)
+
 
 class TestBehindACar(_Case):
   def _follow(self, pl, v_kph, gap_s, seconds=70.0):
