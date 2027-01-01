@@ -59,7 +59,7 @@ same day.
 * False alarms: none when 2,835 km spread over the state moved by up to about 6 m; 0.2 to 0.6 km when whole districts did.
 * Not run on GitHub yet.
 
-## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 `speedhold-0101` and `small-0101` joined on what the car installs since 2027-01-01 (534cfc484). The code is the sum of the two.
 One thing is new when they are together:
@@ -72,7 +72,7 @@ One thing is new when they are together:
 Slowing after a - begins at most 0.10 s later than without the hold (1,362 drops). With 'hold set speed' off the plan is exactly
 that of 534cfc484 (168,519 plans from recorded drives, 176,640 simulated).
 
-## 2027-01-01 — five small fixes from open pull requests (branch `small-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — five small fixes from open pull requests (branch `small-0101`, on `limit-0101`; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 None of the five faults has been found in this car's logs. The code had them all, and each fix has a test that fails without it.
 
@@ -214,7 +214,7 @@ If 'frames out of sync' is still in the logs of a night drive with this, the cau
 `test_msg_validity.py` (10 tests), `test_os04c10_exposure.py` (1). Upstream's pull request 39732, a fault that stays on for minutes
 after a sensor problem, is another path and played no part here. `small-0101` has it now (above).
 
-## 2027-01-01 — the car keeps the set speed on an open road (branch `speedhold-0101`, from `next-1227` 8e393acd6; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — the car keeps the set speed on an open road (branch `speedhold-0101`, from `next-1227` 8e393acd6; pushed 2027-01-01, not driven yet; opendbc, panda and the boards unchanged)
 
 You said it: the speed slowly decays on the motorway, and even more at 60. Your logs show it. On an empty, level motorway, set
 to 110, the car went from 110 to 101 km/h in 99 s.
