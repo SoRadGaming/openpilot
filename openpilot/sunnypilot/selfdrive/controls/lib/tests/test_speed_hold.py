@@ -231,6 +231,54 @@ class TestHoldsTheSetSpeed(_Case):
     self.assertGreater(plan(pl, 4.0, first=False, v=80 * KPH, v_set=110.0)[-1], 0.4)
 
 
+class TestCruiseComesOn(_Case):
+  """card writes the set speed cruise comes on with a moment after control is on. A plan that runs in between sees the old one."""
+
+  @staticmethod
+  def _drive(pl, *parts, v_kph=60.0) -> list[tuple[float, float]]:
+    """parts: (seconds, set speed in km/h, None for control off). The car does what the plan asks: each plan, and the speed after it."""
+    v, out = v_kph * KPH, []
+    pl.update(cast(Any, build_sm(v=v, engaged=False)))
+    for seconds, v_set in parts:
+      kw: dict[str, Any] = {"engaged": False} if v_set is None else {"v_set": v_set}
+      for _ in range(int(round(seconds / DT_MDL))):
+        pl.update(cast(Any, build_sm(v=v, **kw)))
+        v += float(pl.output_a_target) * DT_MDL if kw.get("engaged", True) else 0.0
+        out.append((float(pl.output_a_target), v))
+    return out
+
+  def _same_as_without(self, *parts):
+    self.assertIsNone(first_difference(self._drive(planner(), *parts), self._drive(without(), *parts)))
+
+  def test_a_set_speed_written_after_the_first_plan_is_no_raise(self):
+    # cruise was last set to 60 and comes on at 105, the car drives 60. Nobody asked for 105, so for a minute the rule adds nothing
+    self._same_as_without((DT_MDL, 60.0), (60.0, 105.0))
+    self._same_as_without((4 * DT_MDL, 60.0), (20.0, 105.0))   # card 20 times as late as it ever was in the logs
+    self._same_as_without((1.0, 80.0), (1.0, None), (DT_MDL, 60.0), (20.0, 105.0))   # not the first time cruise comes on
+
+  def test_nor_after_an_unset_one_or_with_resume(self):
+    self._same_as_without((DT_MDL, 255.0), (60.0, 105.0))      # never set since the car was started
+    self._same_as_without((DT_MDL, 0.0), (60.0, 105.0))
+    self._same_as_without((60.0, 80.0))                        # resume: the old set speed is the new one
+    # raised from 80 to 100, off before the car got there, and back on with resume: that raise is over
+    self._same_as_without((1.0, 80.0), (4 * DT_MDL, 100.0), (1.0, None), (60.0, 100.0))
+
+  def test_after_that_moment_a_raise_counts_as_ever(self):
+    for on_s in (0.3, 1.0, 5.0):
+      with self.subTest(on_s=on_s):
+        parts = ((on_s, 60.0), (40.0, 80.0))
+        run = self._drive(planner(), *parts)
+        with mock.patch.object(sh, 'ENGAGE_QUIET', 0.0):
+          self.assertIsNone(first_difference(run, self._drive(planner(), *parts)))
+        self.assertGreater(run[-1][1], 78 * KPH)
+
+  def test_a_press_in_that_moment_does_not_count_and_the_next_one_does(self):
+    # it looks like card's own write. 60 to 80 then: the car stays where it is, as with 80 from the start. 5 more: it drives up to 85
+    start = ((2 * DT_MDL, 60.0), (20.0, 80.0))
+    self._same_as_without(*start)
+    self.assertGreater(self._drive(planner(), *start, (45.0, 85.0))[-1][1], 83 * KPH)
+
+
 class TestBehindACar(_Case):
   def _follow(self, pl, v_kph, gap_s, seconds=70.0):
     v = v_lead = v_kph * KPH
@@ -294,7 +342,7 @@ class TestBehindACar(_Case):
       with self.subTest(gap_s=gap_s, second=second):
         runs = []
         for pl in (planner(), without()):
-          plan(pl, DT_MDL, v=v, v_set=60.0, lead=(gap_s * v, 0.0))
+          plan(pl, 1.0, v=v, v_set=60.0, lead=(gap_s * v, 0.0))   # cruise on for a second: a raise in its first moment does not count
           runs.append((pl, self._drive(pl, 60.0, v, 90.0, gap_s * v, v, second, wish=0.0)))
         (on, behind), (off, ref) = runs
         self.assertEqual(max(x[2] for x in behind), 0.0)
@@ -315,7 +363,7 @@ class TestBehindACar(_Case):
     # from 60 to 90 with a car 7 s ahead that drives 60: it closes up, arrives at 5 s with that car's speed, and stays there
     v = 60 * KPH
     pl = planner()
-    plan(pl, DT_MDL, v=v, v_set=60.0, lead=(7 * v, 0.0))
+    plan(pl, 1.0, v=v, v_set=60.0, lead=(7 * v, 0.0))
     run = self._drive(pl, 90.0, v, 90.0, 7 * v, v)
     self.assertGreater(min(x[1] for x in run), 4.7 * v)
     self.assertLess(run[-1][1], 5.3 * v)
@@ -537,8 +585,14 @@ class TestNeverRaises(_Case):
     for _ in range(100):
       hold.update(good, DECAY, 110 * KPH, 0.0, True)
     self.assertGreater(hold.lift, 0.3)
-    for name, sm in (("no path", build_sm(v=100 * KPH, path=[])), ("not a number", build_sm(v=100 * KPH, path=[math.nan] * 33)), ("nothing", {})):
+    far = {"v": 100 * KPH, "lead": (150.0, 0.0)}
+    for name, sm in (("no path", build_sm(v=100 * KPH, path=[])), ("not a number", build_sm(v=100 * KPH, path=[math.nan] * 33)), ("nothing", {}),
+                     ("a car at no distance", build_sm(v=100 * KPH, lead=(math.nan, 0.0))), ("with no speed", build_sm(v=100 * KPH, two=(150.0, math.nan))),
+                     ("with no acceleration", build_sm(a_lead=math.nan, **far))):
       with self.subTest(name):
+        for _ in range(100):
+          hold.update(build_sm(**far), DECAY, 110 * KPH, 0.0, True)
+        self.assertGreater(hold.lift, 0.3)
         self.assertEqual(hold.update(sm, DECAY, 110 * KPH, 0.0, True), DECAY)
         self.assertEqual(hold.lift, 0.0)
     self.assertEqual(hold.update(good, DECAY, 110 * KPH, 0.0, True), DECAY)   # and it is back only after the wait

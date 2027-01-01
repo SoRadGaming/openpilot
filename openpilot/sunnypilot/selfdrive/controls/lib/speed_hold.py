@@ -10,8 +10,9 @@ WHAT. Above 38 km/h (in full from 45) and up to 10 km/h under the set speed, the
 (the speed missing), at most HOLD_ACCEL: 0.5 m/s^2 on aggressive, 0.25 on standard, 0.17 on relaxed, and a fifth less at
 70 km/h and under. Behind a car it asks for no more than takes this car to LEAD_TIME s + LEAD_ROOM m behind it at its speed
 (LEAD_NEAR s at 50 km/h and under), and for nothing once that car slows. After the set speed was raised it drives all the way
-up to it, and as long as more than 10 km/h are missing it stays ASKED_CLEAR s behind any car. It touches the model's request
-only. The set-speed law and the lead's MPC still go into the planner's min(), so the plan never passes either of them.
+up to it, and as long as more than 10 km/h are missing it stays ASKED_CLEAR s behind any car. Cruise coming on at a higher set
+speed is no raise (ENGAGE_QUIET). It touches the model's request only. The set-speed law and the lead's MPC still go into the
+planner's min(), so the plan never passes either of them.
 
 NEVER IN THE WAY OF BRAKING. When the model asks for the pedal to be fully shut or less (PEDAL_SHUT, the brakes come on
 only at 1.3 times that) the request handed back is the model's own, on that same frame. So the brakes are never later or
@@ -26,7 +27,8 @@ weaker than the model's. Above that the rule fades out as:
   * the car is 10 to 15 km/h under the set speed and the driver did not raise it, or a car is nearer than ASKED_CLEAR s:
     then it is slow for a reason.
 When the set speed is lowered under the car's speed (OVER_SET), or openpilot slows the car because the driver does not
-respond, it is gone on that same frame too.
+respond, it is gone on that same frame too. A stronger to a weaker personality while it pushes is a step as well, from 0.5 to
+0.17 m/s^2 at most: less gas, never the brakes.
 
 WHAT IT COSTS. The car is faster where a slow-down begins, because it held the speed it was set to: in replays usually by
 0 to 3 km/h, at a light at worst by about 10, at a turn-off by 16 after the set speed had just been raised. The figures are
@@ -72,6 +74,10 @@ REACHED = 2 * CV.KPH_TO_MS    # a raised set speed counts as reached this close 
 # one. Set to 90 behind a car at 60 it would close up to 2 s, from 3 s as from 7, and when that car stopped hard simulations
 # ended in contacts that the plan without it did not have.
 ASKED_CLEAR = 5.0
+# s after control comes on in which a higher set speed is no raise. card writes the one cruise comes on with (105) up to 8 ms after
+# that, and a plan that runs in between still sees the old one. In the logs (control came on 3301 times) nothing raised it later
+# than that but a press and, from 0.5 s on, the speed limit assist by itself. No longer than this: it swallows quick presses too.
+ENGAGE_QUIET = 0.25
 PLAN_AHEAD_BP = (-0.50, -0.25)   # m/s, the path's mean speed over 10 s against the path's own start
 PLAN_END_BP = (0.90, 0.94)       # the path's speed in 10 s / its own start
 # behind a car it pushes no nearer than LEAD_TIME s + LEAD_ROOM m (2.0 s at 60, 1.8 s at 100 km/h), and below 57 km/h less near,
@@ -125,6 +131,7 @@ class SpeedHold:
     self.lost_s = LEAD_LOST_WAIT             # s since a car was near
     self._smooth: list[float] | None = None  # the wish, the path's mean speed ahead, its end speed
     self._v_set = 0.0
+    self._on_s = 0.0                         # s since control came on
     self._asked = False                      # the set speed was raised and has not been reached yet
 
   def update(self, sm, a_model: float, v_cruise: float, curve_offset: float, engaged: bool) -> float:
@@ -143,6 +150,8 @@ class SpeedHold:
       a_most = HOLD_ACCEL[sm['selfdriveState'].personality.raw] * float(np.interp(v_ego, HOLD_SPEED_BP, HOLD_SPEED_V))
       a_hold = min(a_most, HOLD_GAIN * max(0.0, missing))
       leads = [lead for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.present]
+      if not all(math.isfinite(x) for lead in leads for x in (lead.dRel, lead.vLead, lead.aLeadK)):
+        raise ValueError("not a number")
       asked = self._far_asked(float(sm['carState'].vCruise) * CV.KPH_TO_MS, v_ego, missing)   # on every plan: it remembers the raise
       near_s = ASKED_CLEAR if asked else LEAD_NEAR
       self.lost_s = 0.0 if any(lead.dRel < near_s * v_ego for lead in leads) else self.lost_s + self.dt
@@ -188,9 +197,12 @@ class SpeedHold:
   def _far_asked(self, v_set: float, v_ego: float, missing: float) -> bool:
     """The set speed was raised, and the car is still more than 10 km/h under it. A raise is remembered until the car gets there
     or the set speed is lowered, also behind a car. v_set is the set speed itself, which a confirmed speed limit moves too: the
-    planner's target also drops for a bend, and its return is no raise."""
-    if self._v_set == 0.0:
+    planner's target also drops for a bend, and its return is no raise. In the first ENGAGE_QUIET s the set speed is only noted
+    (after the driver lets go of the gas as well). His own press in that moment looks the same, so it does not count either: the
+    car does what it does at any set speed cruise comes on with, and the next raise counts."""
+    if self._on_s < ENGAGE_QUIET or self._v_set == 0.0:
       self._v_set = v_set
+    self._on_s += self.dt
     if v_set > self._v_set + 1.0:
       self._asked = True
     if v_set - v_ego < REACHED or v_set < self._v_set - 0.1:
