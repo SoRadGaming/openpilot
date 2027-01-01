@@ -125,7 +125,7 @@ class TestRadarOnlyLead(OpenpilotTestCase):
   def setUp(self):
     super().setUp()
     params = Params()
-    params.put("LeadBrakeAssistMode", lba.MODE_SHADOW, block=True)   # the default: built, the plan untouched
+    params.put("LeadBrakeAssistMode", lba.MODE_LIVE, block=True)     # the default; no radar speed falls in these scenes
     params.put_bool("CloseFollow", True, block=True)                 # the default: in shadow outside the dash's 1-bar mode
 
   def tearDown(self):

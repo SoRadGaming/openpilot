@@ -855,7 +855,7 @@ struct CustomReserved13 @0xcd96dafb67a082d0 {
   episodes @17 :UInt16;       # episodes (runs of active frames) so far this drive
   skipped @18 :Bool;          # the second solve was not run: another layer changed the MPC's candidate after its solve
   aCamera @19 :Float32;       # the camera's lead accel (modelV2 leadsV3[0].a[0]; NaN without a camera lead at prob 0.5)
-  camera @20 :Bool;           # the camera saw this lead slowing in the last 0.3 s (else a raw decel needs 2 samples in a row)
+  camera @20 :Bool;           # the camera saw this lead slowing in the last 0.3 s (since 2027-01 nothing acts without it)
 }
 
 # FORK(HONDA_ACCORD_9G_AU): brake320, this car's brake ceiling (opendbc/sunnypilot/car/honda/brake_ceiling.py). card sends

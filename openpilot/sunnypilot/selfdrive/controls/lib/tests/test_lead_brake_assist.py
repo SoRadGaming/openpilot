@@ -1,15 +1,15 @@
 """FORK(LEAD-BRAKE): brake sooner when the car ahead brakes hard (lead_brake_assist.py).
 
 TestProjection pins the projection of leadOne: what counts as a radar sample, the raw decel and every gate on it (a
-moving track, range, falling sample after sample, radard's own aLeadK, the two windows, the camera or a second sample),
-held / vision / stationary / oncoming leads left out, a track change or a dropout restarting it, the tau attack
+moving track, range, falling sample after sample, radard's own aLeadK, the two windows, and the camera seeing the same car
+slow, on every frame), held / vision / stationary / oncoming leads left out, a track change or a dropout restarting it, the tau attack
 confirmed on two distinct samples, never prolonging an acceleration nor a braking that ended, and three logged radar
 speed glitches (routes fd, c8, 12a) that the first version braked for. TestPlanner drives the real
 LongitudinalPlanner (MPC included) behind a lead that brakes hard: mode 1 (shadow) is bit for bit the planner without
 the assist and logs what mode 2 would do, mode 2 plans the braking sooner and its projection ends a re-entry ramp, the
 comparison solve reproduces the planner's own solve exactly and is skipped when another layer changed the MPC's
-candidate, radarState's own time is used, every episode reaches a log line, every other car / stock ACC / mode 0
-builds nothing, and a failure turns the assist off without touching the plan.
+candidate, a touch of the gas just after it acted does not bring the re-entry ramp in, radarState's own time is used,
+every episode reaches a log line, every other car / stock ACC / mode 0 builds nothing, and a failure turns the assist off without touching the plan.
 """
 import json
 import math
@@ -24,27 +24,30 @@ from opendbc.car import structs
 from opendbc.car.honda.values import CAR
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 from openpilot.cereal import custom, log, messaging
-from openpilot.common.params import Params
+from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.selfdrive.controls.radard import KalmanParams, Track
+from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA, KalmanParams, Track
 from openpilot.sunnypilot.selfdrive.controls.lib import lead_brake_assist as lba
 from openpilot.sunnypilot.selfdrive.controls.lib.held_lead import held_id
+from openpilot.sunnypilot.selfdrive.controls.lib.reentry_ramp import REENTRY_RAMP_S
 
 V0 = 20.0
 OLD: dict[str, Any] = {'raw_d_max': 80.0, 'raw_cam_a': None, 'raw_one_step': 0.0, 'tau_release': False}   # the first version (62e04f92d), for the regressions
+RADAR_ALONE: dict[str, Any] = {'cam_only': False, 'raw_cam_dx': 6.0, 'raw_cam_dx_frac': 0.3}   # the rule until 2027-01
 
 
-def cam_lead(x, a, prob=1.0):
-  """modelV2 leadsV3[0] as the assist reads it: the camera's lead at x m with accel a."""
-  return SimpleNamespace(prob=prob, x=[x] * 6, a=[a] * 6)
+def cam_lead(d, a, prob=1.0, y=0.0):
+  """modelV2 leadsV3[0] as the assist reads it: the camera's lead d m from the radar with accel a (the camera's own range
+  is from the windscreen, RADAR_TO_CAMERA behind), y m to the right."""
+  return SimpleNamespace(prob=prob, x=[d + lba.RADAR_TO_CAMERA] * 6, y=[y] * 6, a=[a] * 6)
 
 
-def lead(tid=7, d=35.0, v_lead=V0, a=0.0, tau=1.5, radar=True, present=True, v_ego=V0):
+def lead(tid=7, d=35.0, v_lead=V0, a=0.0, tau=1.5, radar=True, present=True, v_ego=V0, y=0.0):
   return SimpleNamespace(present=present, radar=radar, radarTrackId=tid, dRel=d, vRel=v_lead - v_ego, vLead=v_lead,
-                         vLeadK=v_lead, aLeadK=a, aLeadTau=tau, modelProb=1.0, yRel=0.0)
+                         vLeadK=v_lead, aLeadK=a, aLeadTau=tau, modelProb=1.0, yRel=y)
 
 
 def braking(n=80, brake_at=20, a_brake=-4.0, d0=35.0, v0=V0, tid=7, noise=None, cam_a=-1.0, cam_lag=4, brake_n=None):
@@ -91,6 +94,11 @@ def readings(vs, d0=30.0, v_ego=V0, a=-1.5, cam_a=-1.0, tid=7):
 def run(frames, cfg=None, v_ego=V0):
   a = lba.LeadBrakeAssist(cfg)
   return [a.update(f, (k + 1) * DT_MDL, v_ego, model_lead=getattr(f, 'camera', None)) for k, f in enumerate(frames)]
+
+
+def untouched(ps) -> bool:
+  """radard's own lead on every one of these frames."""
+  return bool(ps) and all(not p.active and not p.reason and p.a_lead == p.a_lead_k and p.tau == p.a_lead_tau for p in ps)
 
 
 # Logged radarState leadOne around three triggers of the first version, radard on the logged radar CAN, with the
@@ -178,7 +186,7 @@ def logged(seq, cfg=None):
   for (t, d, v_rel, v_lead, a_k, tau, cx, ca, v_ego) in rows:
     f = lead(tid=tid, d=d, v_lead=v_lead, a=a_k, tau=tau, v_ego=v_ego)
     f.vRel = v_rel   # radard's, as logged (vLead is vRel plus the radar-delayed vEgo)
-    out.append(a.update(f, 100.0 + t, v_ego, model_lead=cam_lead(cx, ca)))
+    out.append(a.update(f, 100.0 + t, v_ego, model_lead=cam_lead(cx - lba.RADAR_TO_CAMERA, ca)))   # cx as logged
   return out
 
 
@@ -188,9 +196,12 @@ class TestProjection(OpenpilotTestCase):
     self.assertEqual((c.raw_thr, c.raw_win, c.raw_thr2, c.raw_win2, c.raw_d_max, c.raw_kalman, c.raw_v_moving),
                      (-2.0, 0.3, -1.5, 0.5, 60.0, -1.0, 4.0))
     self.assertEqual((c.raw_n, c.raw_n_alone, c.raw_cam_a, c.raw_cam_win, c.raw_cam_prob, c.raw_one_step), (1, 2, -0.25, 0.3, 0.5, 0.5))
+    self.assertEqual((c.raw_cam_dx, c.raw_cam_dx_frac, c.raw_cam_dy), (4.0, 0.2, 2.0))
+    self.assertTrue(c.cam_only, "nothing acts on what the radar says alone")
     self.assertTrue(c.use_raw and c.use_tau and c.tau_from_proj and c.tau_needs_raw and c.tau_release)
     self.assertFalse(c.raw_frames or c.raw_gap_gate)
-    self.assertEqual(lba.MODE_DEFAULT, lba.MODE_SHADOW)
+    self.assertEqual((lba.MODE_DEFAULT, lba.MODE_FALLBACK), (lba.MODE_LIVE, lba.MODE_SHADOW))
+    self.assertEqual(lba.RADAR_TO_CAMERA, RADAR_TO_CAMERA)
 
   def test_a_hard_braking_lead_is_projected_sooner_than_radards_kalman(self):
     frames = braking()
@@ -205,13 +216,11 @@ class TestProjection(OpenpilotTestCase):
     # the projection never claims less braking than radard does
     self.assertTrue(all(q.a_lead <= q.a_lead_k + 1e-12 for q in ps))
     self.assertTrue(all(q.tau <= q.a_lead_tau + 1e-12 for q in ps))
-    # without the camera the fall must show on two radar samples in a row; here the first one under the thresholds was
-    # still blocked by radard's aLeadK, so it costs nothing - and the projection still starts before radard's -2
+    # without the camera: nothing at all, though the radar alone would have been enough until 2027-01
     alone = run(braking(cam_a=None))
-    first_alone = next(k for k, p in enumerate(alone) if p.active)
-    self.assertGreaterEqual(first_alone, first)
-    self.assertLess(first_alone, k_minus2)
+    self.assertTrue(untouched(alone))
     self.assertTrue(any(p.blocked & lba.BLOCK_CAMERA for p in alone))
+    self.assertTrue(any(p.active for p in run(braking(cam_a=None), lba.Config(**RADAR_ALONE))))
 
   def test_ordinary_following_is_untouched(self):
     rng = np.random.default_rng(0)
@@ -274,30 +283,93 @@ class TestProjection(OpenpilotTestCase):
     self.assertFalse(any(p.reason & lba.REASON_RAW for p in ps))
     self.assertTrue(any(p.blocked & lba.BLOCK_KALMAN for p in ps))
 
-  def test_a_fall_the_camera_does_not_see_needs_a_second_sample(self):
-    # the lead slowing at about -1.5, then two readings falling faster and back up: with the camera agreeing the second
-    # of them counts; without it, the next reading (back up) ends the fall before it counts
-    vs = [20.0] * 8 + [19.85, 19.7, 19.55, 19.25, 18.9, 19.4, 19.3]
-    for cam_a, want in ((-1.0, True), (0.0, False)):
-      ps = run(readings(vs, cam_a=cam_a))
-      self.assertEqual(any(p.reason & lba.REASON_RAW for p in ps), want, cam_a)
-    blocked = run(readings(vs, cam_a=0.0))[-6]   # the frame of the reading at 18.9
-    self.assertTrue(blocked.blocked & lba.BLOCK_CAMERA and not blocked.cam)
-    # a fall that goes on counts without the camera too, one radar sample later
-    goes_on = [20.0] * 8 + [19.85, 19.7, 19.55, 19.25, 18.9, 18.5, 18.1]
-    first = {cam_a: next(k for k, p in enumerate(run(readings(goes_on, cam_a=cam_a))) if p.reason & lba.REASON_RAW) for cam_a in (-1.0, 0.0)}
-    self.assertEqual((first[-1.0], first[0.0]), (24, 26))
-    # the camera's lead must be the radar's lead: another car (twice the range) braking says nothing about this one
-    other = readings(vs, cam_a=-2.0)
-    for f in other:
-      f.camera = cam_lead(2 * f.dRel, -2.0)
-    self.assertFalse(any(p.reason & lba.REASON_RAW for p in run(other)))
-    # nor does a lead the camera is unsure of
-    unsure = readings(vs, cam_a=-2.0)
-    for f in unsure:
-      f.camera = cam_lead(f.dRel, -2.0, prob=0.3)
-    self.assertFalse(any(p.reason & lba.REASON_RAW for p in run(unsure)))
-    self.assertTrue(all(math.isnan(p.a_cam) for p in run(unsure)))
+  def test_nothing_acts_unless_the_camera_sees_the_same_car_slowing(self):
+    # a real hard braking, -4 to a stop, that the radar sees for two seconds. With the camera it acts; with any of these
+    # cameras nothing changes on any frame, and the radar alone would have acted on every one of them until 2027-01
+    frames = braking()
+    self.assertTrue(any(p.active for p in run(frames)))
+    d = np.array([f.dRel for f in frames])
+    cameras = {
+      'no camera lead': lambda k: None,
+      'sees a steady car': lambda k: cam_lead(d[k], 0.0),
+      'just short of slowing': lambda k: cam_lead(d[k], -0.25),
+      'sees it speed up': lambda k: cam_lead(d[k], 1.0),
+      'unsure': lambda k: cam_lead(d[k], -3.0, prob=0.49),
+      'a car further out': lambda k: cam_lead(d[k] + max(4.0, 0.2 * d[k]) + 0.1, -3.0),
+      'a car closer in': lambda k: cam_lead(d[k] - max(4.0, 0.2 * d[k]) - 0.1, -3.0),
+      'a car in the next lane': lambda k: cam_lead(d[k], -3.0, y=2.1),
+      'not a number': lambda k: cam_lead(d[k], math.nan),
+      'no place across the road': lambda k: SimpleNamespace(prob=1.0, x=[d[k]], y=[], a=[-3.0]),
+    }
+    for name, camera in cameras.items():
+      for k, f in enumerate(frames):
+        f.camera = camera(k)
+      ps = run(frames)
+      self.assertTrue(untouched(ps), name)
+      self.assertTrue(any(p.blocked & lba.BLOCK_CAMERA for p in ps), name)
+      self.assertTrue(any(p.active for p in run(frames, lba.Config(**RADAR_ALONE))), name)
+
+  def test_the_cameras_car_is_matched_by_range_and_place(self):
+    # the camera's range counts from the windscreen and its y to the right, the radar's from the bumper and to the left
+    cfg = lba.Config()
+    for d, tol in ((10.0, 4.0), (20.0, 4.0), (40.0, 8.0), (60.0, 12.0)):
+      for off, want in ((0.0, True), (tol - 0.05, True), (-tol + 0.05, True), (tol + 0.05, False), (-tol - 0.05, False)):
+        self.assertEqual(lba.camera_slowing(cam_lead(d + off, -1.0), d, 0.0, cfg)[1], want, (d, off))
+    self.assertTrue(lba.camera_slowing(cam_lead(30.0, -1.0, y=-3.0), 30.0, 3.0, cfg)[1], "both 3 m to the left: in a bend")
+    self.assertFalse(lba.camera_slowing(cam_lead(30.0, -1.0, y=3.0), 30.0, 3.0, cfg)[1], "one left, one right")
+    a, slowing = lba.camera_slowing(cam_lead(60.0, -1.0), 30.0, 0.0, cfg)
+    self.assertEqual((a, slowing), (-1.0, False))   # the log still says what the camera saw
+
+  def test_it_starts_when_the_camera_does_and_stops_when_the_camera_does(self):
+    # the camera a second later than usual: nothing before its first word, then at once (the radar has said so for long)
+    frames = braking(n=70, cam_lag=24)
+    ps = run(frames)
+    k_cam = next(k for k, f in enumerate(frames) if f.camera.a[0] < -0.25)
+    first = next(k for k, p in enumerate(ps) if p.reason)
+    self.assertEqual(first, k_cam)
+    self.assertTrue(untouched(ps[:k_cam]))
+    self.assertLess(next(k for k, p in enumerate(run(braking(n=70))) if p.reason), first)
+    # the camera loses the car in the middle of it: 0.3 s later radard's own numbers are back, both of them, and stay
+    for lost in (None, cam_lead(20.0, -2.0, prob=0.2), cam_lead(25.0, 0.0), cam_lead(25.0, -2.0, y=3.5)):
+      frames = braking(n=70)
+      cut = next(k for k, p in enumerate(run(frames)) if p.active) + 3
+      for f in frames[cut:]:
+        f.camera = lost
+      ps = run(frames)
+      self.assertTrue(ps[cut].active and ps[cut + 4].reason)
+      self.assertTrue(untouched(ps[cut + 7:]))
+      # ... and it is taken up again when the camera sees it again, on the frame it does
+      again = braking(n=70)
+      for f in again[cut:cut + 12]:
+        f.camera = lost
+      ps = run(again)
+      self.assertTrue(untouched(ps[cut + 7:cut + 12]))
+      self.assertTrue(ps[cut + 12].reason & lba.REASON_RAW)
+
+  def test_the_longer_prediction_needs_two_samples_the_camera_agreed_on(self):
+    # the camera's first word at every moment of the lead's onset: the tau attack is confirmed by two radar samples (10 Hz),
+    # so what the radar alone saw a sample earlier must not count as the first of them
+    k0 = next(k for k, p in enumerate(run(braking(n=70))) if p.reason & lba.REASON_TAU)
+    seen = 0
+    for k_cam in range(k0 - 2, k0 + 4):
+      frames = braking(n=70)
+      for k, f in enumerate(frames):
+        f.camera = cam_lead(f.dRel, -2.0 if k >= k_cam else 0.0)
+      ps = run(frames)
+      self.assertFalse(any(p.reason & lba.REASON_TAU for p in ps[:k_cam + 2]), k_cam)
+      seen += any(p.reason & lba.REASON_TAU for p in ps)
+    self.assertEqual(seen, 3, "and it does come for a camera that was there early enough")
+
+  def test_what_the_camera_saw_is_forgotten_with_the_car(self):
+    # a cut-in: the camera saw the old car slow a moment ago. That says nothing about the new one in front
+    frames = braking(n=70)
+    a = lba.LeadBrakeAssist()
+    cut = next(k for k, p in enumerate(run(frames)) if p.active) + 2
+    for k, f in enumerate(frames[:cut]):
+      p = a.update(f, (k + 1) * DT_MDL, V0, model_lead=f.camera)
+    self.assertTrue(p.cam)
+    p = a.update(lead(tid=8, d=12.0, v_lead=18.0, a=-1.5), (cut + 1) * DT_MDL, V0, model_lead=cam_lead(12.0, 0.0))
+    self.assertFalse(p.cam or p.reason)
 
   def test_logged_radar_speed_glitches_are_not_braking(self):
     # route fd t=662.96: engaged at 23.4 m/s, the lead 37 m ahead read ~20 m/s for 0.7 s and then 22.5 again; the first
@@ -319,6 +391,7 @@ class TestProjection(OpenpilotTestCase):
     # carried by one reading must show on the next one too, and the next one is back up
     self.assertTrue(any(p.reason & lba.REASON_RAW for p in logged(R12A_DROP, lba.Config(**OLD))), "the first version")
     self.assertTrue(any(p.reason & lba.REASON_RAW for p in logged(R12A_DROP, lba.Config(raw_one_step=0.0))), "the camera agrees")
+    self.assertTrue(any(p.cam and p.a_raw < -2.0 for p in logged(R12A_DROP, lba.Config(raw_one_step=0.0))))
     new = logged(R12A_DROP)
     self.assertFalse(any(p.active or p.reason for p in new))
     self.assertTrue(any(p.blocked & lba.BLOCK_CAMERA and p.cam for p in new))
@@ -371,7 +444,7 @@ class TestProjection(OpenpilotTestCase):
       p = a.update(bad, 1.0, V0)
       self.assertFalse(p.active)
     self.assertFalse(a.update(lead(), math.nan, V0).active)
-    for cam in (cam_lead(math.nan, -2.0), cam_lead(30.0, math.nan), SimpleNamespace(prob=1.0, x=[], a=[]), SimpleNamespace()):
+    for cam in (cam_lead(math.nan, -2.0), cam_lead(30.0, math.nan), SimpleNamespace(prob=1.0, x=[], y=[], a=[]), SimpleNamespace()):
       p = a.update(lead(d=30.0), 2.0, V0, model_lead=cam)
       self.assertFalse(p.cam)
       self.assertTrue(math.isnan(p.a_cam))
@@ -446,14 +519,19 @@ class TestModeAndGate(OpenpilotTestCase):
   def test_the_param(self):
     params = Params()
     params.remove(lba.PARAM)
-    self.assertEqual(lba.read_mode(), lba.MODE_SHADOW, "default 1: shadow")
+    self.assertEqual(lba.read_mode(), lba.MODE_LIVE, "default 2: live, on trial since 2027-01")
+    self.assertEqual(params.get_default_value(lba.PARAM), lba.MODE_DEFAULT)
     for m in (0, 1, 2):
       params.put(lba.PARAM, m, block=True)
       self.assertEqual(lba.read_mode(), m)
+    # what cannot be read is shadow, never live: it logs and the brake is as without it
     self.assertEqual(lba.read_mode(SimpleNamespace(get=lambda *a, **k: 7)), lba.MODE_SHADOW)
+    self.assertEqual(lba.read_mode(SimpleNamespace(get=lambda *a, **k: None)), lba.MODE_SHADOW)
     self.assertEqual(lba.read_mode(SimpleNamespace(get=mock.Mock(side_effect=RuntimeError))), lba.MODE_SHADOW)
     keys = {k.decode() if isinstance(k, bytes) else k for k in params.all_keys()}
     self.assertTrue(lba.PARAM in keys)
+    backed_up = {k.decode() if isinstance(k, bytes) else k for k in params.all_keys(ParamKeyFlag.BACKUP)}
+    self.assertFalse({lba.PARAM, lba.PARAM + "Migrated"} & backed_up, "a restore must not change it behind the driver's back")
     params.remove(lba.PARAM)
 
   def test_sunnylink_can_switch_it(self):
@@ -467,6 +545,7 @@ class TestModeAndGate(OpenpilotTestCase):
     self.assertEqual([o['value'] for o in item['options']], [lba.MODE_OFF, lba.MODE_SHADOW, lba.MODE_LIVE])
     self.assertTrue({'type': 'offroad_only'} in item['enablement'])
     self.assertTrue(item['needs_onroad_cycle'])
+    self.assertIn('Live is the default', item['details'])
 
   def test_mode_0_and_other_cars_build_nothing(self):
     sp = custom.CarParamsSP.new_message().as_reader()
@@ -537,7 +616,7 @@ def build_sm(ld, e2e=0.5, enabled=True, gas=False, a_ego=0.0, radar_mono=0):
     ml.a = [0.0] * len(ModelConstants.LEAD_T_IDXS)
   cam = getattr(ld, 'camera', None)
   if cam is not None:
-    leads[0].prob, leads[0].x, leads[0].a = cam.prob, cam.x, cam.a
+    leads[0].prob, leads[0].x, leads[0].y, leads[0].a = cam.prob, cam.x, cam.y, cam.a
   services['modelV2'] = m.modelV2.as_reader()
   sm = _SM(services)
   sm.logMonoTime['radarState'] = radar_mono
@@ -653,6 +732,85 @@ class TestPlanner(OpenpilotTestCase):
     k_proj = next(k for k, (act, a, ak) in enumerate(seen) if act and a < -2.0 <= ak)
     self.assertLess(over, k_proj, "the projection crosses -2.0 inside the re-entry window, radard's aLeadK does not")
     self.assertEqual(ends[0], (k_proj, 'lead'), "the ramp ran until then and ended on the projected lead")
+
+  def test_live_never_plans_less_braking_than_without_it_on_the_same_frame(self):
+    # both plans of a frame from the same warm start: without the projection (aTargetBase) and with it (aTargetAssist)
+    checked = 0
+    for a_brake, v_brake_n in ((-2.5, None), (-4.0, None), (-7.0, None), (-4.0, 12)):
+      pl = planner(lba.MODE_LIVE)
+      for f in braking(n=90, a_brake=a_brake, brake_n=v_brake_n):
+        pl.update(cast(Any, build_sm(f)))
+        lb = pl.lead_brake
+        if lb.proj.active:
+          self.assertTrue(lb.compared)
+          self.assertLessEqual(lb.a_assist, lb.a_base + 1e-3)
+          checked += 1
+    self.assertGreater(checked, 20)
+
+  def test_live_without_the_camera_is_the_plan_without_it(self):
+    # the camera has lost the car (rain, glare, night, a car it does not know): the plan is exactly the one with the switch
+    # off, through a whole stop behind a lead braking at -5
+    frames = braking(n=110, a_brake=-5.0, cam_a=None)
+    base, _ = drive(planner(lba.MODE_OFF), frames)
+    live, pm = drive(planner(lba.MODE_LIVE), frames, publish=True)
+    self.assertEqual(live, base)
+    msgs = [m.customReserved13 for m in pm.sent['customReserved13']]
+    self.assertTrue(all(m.mode == lba.MODE_LIVE and not m.active for m in msgs))
+    self.assertTrue(any(m.blocked & lba.BLOCK_CAMERA for m in msgs), "the log says what stopped it")
+
+  def test_a_touch_of_the_gas_after_it_acted_does_not_bring_the_ramp_in(self):
+    # the lead brakes hard and then goes on at -1.6; the assist has acted; the driver touches the gas for 0.3 s and lifts.
+    # radard's aLeadK (-1.7) is not past the re-entry ramp's own -2.0, so without still_braking() the ramp would hold the
+    # brake back behind a car that is still braking
+    def frames():
+      v, d, kp, tr, out = V0, 45.0, KalmanParams(DT_MDL), None, []
+      for k in range(70):
+        v = max(0.0, v + (0.0 if k < 20 else -2.9 if k < 30 else -1.6) * DT_MDL)
+        d += (v - V0) * DT_MDL
+        if k % 2 == 0:
+          last = (round(d * 128) / 128, round((v - V0) * 64) / 64)
+        tr = tr or Track(7, last[1] + V0, kp)
+        tr.update(last[0], 0.0, last[1], last[1] + V0)
+        f = SimpleNamespace(**tr.get_RadarState(1.0))
+        f.camera = cam_lead(d, -1.0 if k >= 22 else 0.0)
+        out.append(f)
+      return out
+
+    def go(pl):
+      kept.clear()
+      ran, acted = [], []
+      for k, f in enumerate(frames()):
+        gas = 36 <= k < 42
+        pl.update(cast(Any, build_sm(f, enabled=not gas, gas=gas, a_ego=-0.3)))
+        ran.append(pl.reentry_ramp.t is not None)
+        acted.append(pl.lead_brake.proj.active)
+        kept.append(len(pl.lead_brake.still_braking()))
+      return ran, acted
+    kept: list = []
+    ran, acted = go(planner(lba.MODE_LIVE))
+    self.assertTrue(any(acted[:36]), "it acted before the gas")
+    self.assertTrue(any(kept[36:]), "the car it acted on is remembered over the gas")
+    self.assertFalse(any(ran), "no ramp: the brake comes back at once")
+    with mock.patch.object(lba.LeadBrakePlanner, 'still_braking', lambda self: ()):
+      ran, _ = go(planner(lba.MODE_LIVE))
+    self.assertTrue(any(ran[42:]), "what it is for")
+    ran, acted = go(planner(lba.MODE_SHADOW))
+    self.assertTrue(any(acted[:36]), "shadow saw the same")
+    self.assertTrue(any(ran[42:]), "shadow changes nothing: the ramp as without the assist")
+    self.assertFalse(any(kept), "and hands the ramp no lead, on any frame")
+
+  def test_still_braking_ends(self):
+    self.assertEqual(lba.ACTED_S, REENTRY_RAMP_S, "no longer than the ramp it holds out")
+    lb = lba.LeadBrakePlanner(lba.MODE_LIVE)
+    acted = SimpleNamespace(present=True, aLeadK=-3.0)
+    lb._acted, lb.t = (10.0, 7, acted), 10.0 + lba.ACTED_S
+    lb.proj = lba.Projection(track_id=7, a_lead_k=-1.2)
+    self.assertEqual(lb.still_braking(), (acted,))
+    for what, change in (('1.5 s later', {'t': 10.0 + lba.ACTED_S + DT_MDL}), ('another car', {'track': 8}),
+                         ('no longer braking', {'a': -0.9}), ('not a number', {'a': math.nan}), ('it failed', {'failed': True})):
+      lb.t, lb._failed = change.get('t', 10.5), change.get('failed', False)
+      lb.proj = lba.Projection(track_id=change.get('track', 7), a_lead_k=change.get('a', -1.2))
+      self.assertEqual(lb.still_braking(), (), what)
 
   def test_the_comparison_solve_reproduces_the_planners_own(self):
     # mode 1 with the projection turned into radarState itself: the second MPC must land on the plan. Within 1e-5 m/s^2,

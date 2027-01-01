@@ -15,6 +15,66 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-01 — brake sooner behind a hard-braking car, live on trial (branch `lead-0101`, on `next-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+
+Until now this only wrote in the log what it would have done. Now it brakes.
+
+### What you will feel
+
+* **When the car ahead brakes hard, your car begins to brake a moment sooner.** 0.2 to 0.3 s on average; often less, now and then
+  over half a second. That leaves a little more room while both cars slow: 0.2 m on average at the tightest point, 2 m at most, and
+  0.7 m on average if the drives in which you took over are followed on past that moment. Once both stand still, the gap is about
+  what it was.
+* **Most of the time you will not notice it.** It acts about 10 times an hour. The braking asked for is clearly firmer than before
+  3 or 4 times an hour.
+* **Now and then the first bite is sharper**, about once in two hours. The hardest braking stays as it was in most cases; in 8 of 176
+  it was clearly harder.
+* **It acts only while the camera sees the car ahead slowing too.** Radar alone is not enough any more. If the camera has lost that
+  car, sees another one or sees no braking, your car brakes as it did before.
+* **Your pedals come first.** With your foot on the gas openpilot does not brake, with this or without. If you lift off while the
+  car ahead is still braking, the brake comes at once.
+
+### How to switch it off
+
+In sunnylink, with the car off: **Vehicle > Honda > "Brake Sooner for a Hard-Braking Car"**. Off, Shadow (log only, as until now) or
+Live. It counts from the next drive.
+
+* Your comma had "Shadow" saved. The update changes that to Live, one time. What you choose after that stays. If you had it on Off,
+  it stays Off.
+* **Before going back to an older version, set it to Shadow or Off.** The older version would also brake, and it still goes by radar
+  alone.
+
+### Checked
+
+* **Recorded drives: 134, 39 hours.** In the 18 hours in which openpilot drove, it acted 176 times. The car ahead really was
+  braking every time, never a false alarm. No contact, no new warning. From the same place and speed it never asked for less
+  braking than openpilot without it.
+* **Later in the same stop it can end a little closer.** Having braked sooner, the car is slower and then brakes more gently. In
+  the first 8 s the gap was never smaller than without it. In 4 of the 176 the car came to rest, or nearly, 6 to 27 cm closer, 11 to
+  16 s later. (Worked out with a slow brake: 6 of 176, 35 cm at most.)
+* **225 more situations in which you drove yourself**, worked out as if openpilot had: 0.4 m more room on average, 6 of them 5 to
+  27 cm closer at the end, no contact.
+* **How strict the camera check is** was chosen on half of these drives and then tried once on the other half. It keeps 93% of the
+  room that radar alone gained. Radar alone acted once on a car that was not braking; with the camera check it did not.
+* **Made-up traffic, 1,560 pairs**: cut-ins, chains of cars, stop and go, radar faults, a blind camera, a foot on the gas. No new
+  contact, 73 contacts fewer. With a blind camera or a radar fault it did nothing at all.
+* **Together with the held set speed, the red-light stop, the smaller queue gap and close follow:** the same drives and scenes with all
+  of them on. Close follow and this never acted at the same moment, and there was no contact.
+* **One fault was found and fixed on the way:** a touch of the gas just after it had acted could bring the brake back 0.4 s late.
+* Off and Shadow give exactly the plan of `next-0101` (176,370 plans from recorded drives).
+
+### What is not known yet
+
+* It has not been driven. The full recordings are from driving models older than the one you use now. With your model only the
+  helper's own log lines of four drives could be used: the camera agreed in 90% of the hard braking.
+* Dark is checked: it acted in 89% of the hard-braking situations at night, 92% by day. Rain is not: the logs do not say when it rained.
+* It cannot do more than the brake can. If the car ahead brakes far harder than yours is able to, contact comes later and at a lower
+  speed of yours. The difference in speed can still be higher then, because the other car has slowed further.
+
+`lead_brake_assist.py` (`cam_only`, `camera_slowing`, `still_braking`), `longitudinal_planner.py`, `params_keys.h`
+(`LeadBrakeAssistMode` "2", `LeadBrakeAssistModeMigrated`), `params_migration.py`, `vehicle.yaml`. Tests:
+`test_lead_brake_assist.py` (44), `test_params_migration.py` (13).
+
 ## 2027-01-01 — the held set speed and the five small fixes together (branch `next-0101`, on `limit-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
 
 `speedhold-0101` and `small-0101` joined on what the car installs since 2027-01-01 (534cfc484). The code is the sum of the two.

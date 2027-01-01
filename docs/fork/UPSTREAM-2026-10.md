@@ -395,7 +395,7 @@ The ranking is by what each item is worth to this car, after the skeptics' corre
   cruise law.
 - **It cuts against "brake sooner".** It softens the model's gentle braking by up to 0.2 m/s². Of the boosted mild
   model braking, about 176 s of 289 s had a radar lead, where the model was braking earlier than the MPC. Lead brake
-  assist is still shadow-only, so nothing counteracts it.
+  assist is still shadow-only, so nothing counteracts it. (Live on trial since 2027-01, branch `lead-0101`.)
 - **It is invisible.** No UI cue. `longitudinalPlan.accelBoost` logs the total, not the applied amount.
 - **The merge is clean.** It lands after the close-follow lift, which is the right order, and `@40` does not clash.
 - **Recommendation:** a 9G_AU param, default **off**, until the owner says yes. Do not pool LBA or bend-ease shadow

@@ -241,9 +241,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // every 3 s, so it can change on the move.
     {"BendEaseMode", {PERSISTENT | BACKUP, INT, "1"}},
     // FORK(LEAD-BRAKE): brake sooner when the lead brakes hard (lead_brake_assist.py): 0 off, 1 shadow (computes and logs in
-    // customReserved13, changes nothing), 2 live. Read once by plannerd when it starts (each drive). No UI. Not BACKUP: a
-    // sunnylink restore must never turn it live behind the driver's back.
-    {"LeadBrakeAssistMode", {PERSISTENT, INT, "1"}},
+    // customReserved13, changes nothing), 2 live (the default since 2027-01, a trial). Read once by plannerd when it starts
+    // (each drive); sunnylink Vehicle > Honda. Not BACKUP: a sunnylink restore must never change it behind the driver's back.
+    {"LeadBrakeAssistMode", {PERSISTENT, INT, "2"}},
+    // Set once params_migration has moved this device's stored 1 (the old default, which manager had written) to 2, so a
+    // later choice in the settings sticks. Not BACKUP: it says what this device has done, as ElesysTorqueV0Kept.
+    {"LeadBrakeAssistModeMigrated", {PERSISTENT, STRING, "0.0"}},
     // FORK(HUD): the comma 4 HUD, one setting per piece (sunnylink Visuals > HUD). Every piece defaults on; all off, with
     // HudDistanceBars on, is the stock screen. Read by the UI at most once a second. HudApproachingLimit: the coming limit,
     // HudCurve: the curve the car slows for, both in the black side panel (hud_bar.py); HudCompact*: named normal alerts
