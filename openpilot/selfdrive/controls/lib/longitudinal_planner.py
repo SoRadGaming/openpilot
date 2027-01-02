@@ -268,7 +268,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       output_a_target = self.reentry_ramp.update(reset_state, v_ego, sm['carState'].aEgo, output_a_target,
                                                  min(output_a_target_mpc, float(np.min(self.a_desired_trajectory))),
                                                  self.fcw, self.mpc.crash_cnt, sm['carState'].gasPressed,
-                                                 lead_decel((radar_state.leadOne, radar_state.leadTwo)))
+                                                 lead_decel((radar_state.leadOne, radar_state.leadTwo) +
+                                                            # FORK(LEAD-BRAKE): mode 2, the lead it acted on a moment ago
+                                                            (self.lead_brake.still_braking() if self.lead_brake is not None else ())))
     # FORK(STOP-GAP): after the min() and the re-entry ramp, before shouldStop. Changes the plan's accel only (raised by at
     # most 0.3 m/s^2; after a lift, the catch lowers it by at most as much); the candidates' stop flags are never touched.
     if self.stop_gap is not None:

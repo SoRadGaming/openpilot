@@ -33,6 +33,7 @@ from websocket import (ABNF, WebSocket, WebSocketException, WebSocketTimeoutExce
 import openpilot.cereal.messaging as messaging
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL, DEFAULT_BIG_MODEL
 from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import update_car_list_param
+from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_mode import PARAM as LEAD_BRAKE_PARAM, read_mode as read_lead_brake_mode
 from openpilot.sunnypilot.sunnylink.api import SunnylinkApi
 from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register, sunnylink_ready, get_param_as_byte, save_param_from_base64_encoded_string
 from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities, CAPABILITY_LABELS, CAR_CAPABILITY_FIELDS
@@ -234,6 +235,8 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
     params_dict: dict[str, list[dict[str, str | bool | int]]] = {"params": []}
     for key in param_keys_validated:
       value = get_param_as_byte(key)
+      if key == LEAD_BRAKE_PARAM:  # FORK(LEAD-BRAKE): what the planner makes of it; a damaged value is not the default (live)
+        value = str(read_lead_brake_mode(params)).encode('utf-8')
       if value is None:
         value = get_param_as_byte(key, get_default=True)
       if value is None:

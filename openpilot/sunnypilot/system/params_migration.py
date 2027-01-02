@@ -8,10 +8,12 @@ import json
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import CAR_LIST_JSON_OUT
+from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_mode import PARAM as LEAD_BRAKE_PARAM, stored_mode  # FORK(LEAD-BRAKE)
 
 ONROAD_BRIGHTNESS_MIGRATION_VERSION: str = "1.0"
 ONROAD_BRIGHTNESS_TIMER_MIGRATION_VERSION: str = "1.0"
 TORQUE_CONTROL_TUNE_MIGRATION_VERSION: str = "1.0"
+LEAD_BRAKE_LIVE_MIGRATION_VERSION: str = "1.0"  # FORK(LEAD-BRAKE)
 
 # index → seconds mapping for OnroadScreenOffTimer (SSoT)
 ONROAD_BRIGHTNESS_TIMER_VALUES = {0: 3, 1: 5, 2: 7, 3: 10, 4: 15, 5: 30, **{i: (i - 5) * 60 for i in range(6, 16)}}
@@ -117,6 +119,30 @@ def _migrate_torque_control_tune(_params):
     cloudlog.exception(f"Error migrating TorqueControlTune: {e}")
 
 
+def _migrate_lead_brake_live(_params):
+  # FORK(LEAD-BRAKE): LeadBrakeAssistMode's default went from 1 (shadow: only logs) to 2 (live) for the owner's trial. Every
+  # device has the old default stored, so the new one alone would never reach it. Once per device: a stored 1 becomes 2; a
+  # stored 0 was chosen and stays off. The value first, then the marker: cut short, the step runs again. Here and not in
+  # card: this runs before the settings can be opened. A 1 chosen later stays while the marker does. An older version does
+  # not know the marker and deletes it at its start (Params::clearAll), so after a run of one a 1 becomes 2 again. A 0
+  # survives that.
+  # The last step runs on every start: a stored value that cannot be read, or is none of the three, is shadow
+  # (lead_brake_mode.py) and is stored as 1. Left alone, manager_init would write the default, live, over it next.
+  try:
+    if _params.get("LeadBrakeAssistModeMigrated") != LEAD_BRAKE_LIVE_MIGRATION_VERSION:
+      if _params.get(LEAD_BRAKE_PARAM) == 1:
+        _params.put(LEAD_BRAKE_PARAM, 2, block=True)
+        cloudlog.info("params_migration: LeadBrakeAssistMode shadow (the old default) -> live")
+      _params.put("LeadBrakeAssistModeMigrated", LEAD_BRAKE_LIVE_MIGRATION_VERSION, block=True)
+
+    mode = stored_mode(_params)
+    if mode is not None and mode != _params.get(LEAD_BRAKE_PARAM):
+      _params.put(LEAD_BRAKE_PARAM, mode, block=True)
+      cloudlog.error(f"params_migration: LeadBrakeAssistMode could not be read, now {mode}")
+  except Exception as e:
+    cloudlog.exception(f"Error migrating LeadBrakeAssistMode: {e}")
+
+
 def run_migration(_params):
   # migrate OnroadScreenOffBrightness
   if _params.get("OnroadScreenOffBrightnessMigrated") != ONROAD_BRIGHTNESS_MIGRATION_VERSION:
@@ -158,3 +184,5 @@ def run_migration(_params):
   _migrate_model_bundle_slots(_params)
 
   _migrate_torque_control_tune(_params)
+
+  _migrate_lead_brake_live(_params)  # FORK(LEAD-BRAKE)

@@ -28,7 +28,8 @@ It is skipped, and stays off for the rest of that re-entry, the first frame any 
   * the plan itself (the min of every candidate, e2e included) below -2.0 (round 8 review: 0dd t=296.8, an e2e plan of
     -2.05 held back by 1.73 m/s^2 while the MPC sat above -2.0);
   * a lead braking harder than REENTRY_RAMP_LEAD_DECEL (-2.0): the lowest radarState aLeadK of leadOne and leadTwo
-    (lead_decel(); a present lead without a finite aLeadK counts as braking hard).
+    (lead_decel(); a present lead without a finite aLeadK counts as braking hard). Since 2027-01 the planner also passes the
+    car the live lead brake acted on in the last 1.5 s while it still brakes (lead_brake_assist.py, still_braking()).
 On that frame the plan is passed as it is, and from there the brake's own 1.0/s rise limit is the only smoothing.
 Why the last three (round 8 review): it was written believing the car is at full brake around -1.9, so braking the ramp
 holds back is never recovered. Measured (brake320 study, 2026-10-24, steady decel on the level), full brake is -2.45

@@ -182,7 +182,7 @@ def planner(scc_vision=True, boost=None):
   params = Params()
   params.put_bool("HondaDynamicTuningEnabled", True, block=True)   # e2e_stop and stop_gap (the soft stop's gate)
   params.put_bool("CloseFollow", True, block=True)
-  params.put("LeadBrakeAssistMode", 1)                            # shadow: built, the plan untouched
+  params.put("LeadBrakeAssistMode", 2)                            # live, the default; the lead here does not brake
   params.put_bool("SmartCruiseControlVision", scc_vision, block=True)
   if boost is None:
     params.remove("ElesysAccelBoost")

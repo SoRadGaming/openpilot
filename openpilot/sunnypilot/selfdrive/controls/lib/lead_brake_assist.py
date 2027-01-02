@@ -2,8 +2,8 @@
 FORK(LEAD-BRAKE): brake sooner when the car ahead brakes hard. HONDA_ELESYS with openpilot longitudinal and stock ACC
 mode off only (lead_brake_applies(), the re-entry ramp's gate); every other car, and stock ACC mode, never builds it.
 
-WHY. This car's openpilot brake tops out at about -1.8..-1.9 m/s^2 (the 255-count cap), reached ~0.5 s after it is asked
-for, and a lighter request gets less than it asks (-0.8 -> ~-0.5, -1.2 -> ~-1.0): starting earlier is the only lever.
+WHY. This car's openpilot brake tops out at about -2.95 m/s^2 (320 counts, brake_ceiling.py; -2.45 at 255), reached some
+0.5 s after it is asked for: behind a car braking harder than that, starting earlier is the only lever.
 The MPC sees the lead through radarState: its raw speed (vLead), radard's Kalman acceleration (aLeadK) and how long that
 acceleration lasts in the prediction (aLeadTau). On this radar aLeadK reaches -2 a median 1.0 s after the lead starts
 slowing faster than 1 m/s^2 (182 hard-braking leads, 51 h of drives).
@@ -13,11 +13,15 @@ WHAT. leadOne's aLeadK and aLeadTau, for the planner's MPC only, from two ports 
     the lead's raw radar speed over its own radar samples (10 Hz; a reading radard repeats is no new sample; each stamped
     with radarState's own time), over the last 0.3 s under RAW_THR (-2.0) and over 0.5 s under RAW_THR2 (-1.5), the last
     3 steps not rising, a track seen moving (4 m/s), within 60 m, no jump in range or speed (another object), and
-    radard's own aLeadK already under -1.0 on the sample's frame. And corroborated: the camera (modelV2's lead, the same
-    car within 6 m or 30% of the range, prob 0.5) saw it slowing (accel under -0.25) in the last 0.3 s; else the fall
-    must show on two radar samples in a row - as must a fall resting on one reading (a step of 0.5 m/s or more, the two
-    before it under half of it), camera or not. This radar's speed glitches - one to three readings 1-2.5 m/s low, then
-    back - look just like a car braking, and the camera does not see them. Decided once per radar sample. It stands in
+    radard's own aLeadK already under -1.0 on the sample's frame. A fall resting on one reading (a step of 0.5 m/s or
+    more, the two before it under half of it) must show on two radar samples in a row. Decided once per radar sample.
+    AND ONLY WHILE THE CAMERA AGREES (2027-01, cam_only; radar alone was enough after two samples before): modelV2's lead
+    (leadsV3[0], prob 0.5) is the same car - its range within 4 m or 20% of the radar's (the camera's is from the
+    windscreen, RADAR_TO_CAMERA) and within 2 m across the road - and its accel was under -0.25 on some frame of the last
+    0.3 s. Asked on every frame, for the raw decel and the tau attack alike, and forgotten with the track: a camera that
+    has lost the car, sees another one or sees no braking means the plan without the assist, bit for bit. This radar's
+    speed glitches - one to three readings 1-2.5 m/s low, then back - look just like a car braking, and the camera does
+    not see them. It stands in
     for aLeadK when harsher (floored at -6). It is harsher than the lead's real braking by design, not a better estimate
     of it: the slope is taken the moment it crosses -2, a median 0.5 m/s^2 harsher than what the lead did (measured with
     hindsight), so the MPC starts early rather than accurately.
@@ -35,16 +39,45 @@ WHAT. leadOne's aLeadK and aLeadTau, for the planner's MPC only, from two ports 
   be handed the same view.
 
 MODES (LeadBrakeAssistMode, read once when plannerd starts; sunnylink Vehicle > Honda, offroad only): 0 off (nothing
-built, upstream's plan bit for bit), 1 shadow (default: computes, solves the MPC a second time from the planner's own
-warm start while the projection differs, logs customReserved13 and an error-level cloudlog line per episode; the plan
-is untouched - proven bit for bit), 2 live. Shadow's logged difference is one solve on one frame: mode 2's effect on
-the plan lasts longer (the MPC carries it on), so read the shadow logs as a lower bound and the replay as the measure.
+built, upstream's plan bit for bit), 1 shadow (computes, solves the MPC a second time from the planner's own warm start
+while the projection differs, logs customReserved13 and an error-level cloudlog line per episode; the plan is untouched
+- proven bit for bit), 2 live (the default since 2027-01, a trial: params_migration.py moves a stored 1 to 2 once, and
+once more after an older version has run, which deletes its marker). Nothing stored is the default; a stored value that
+cannot be read, or is none of the three, is shadow (lead_brake_mode.py). Live, for ACTED_S after it acted a touch of the
+gas does not bring the re-entry ramp in front of a car still braking (still_braking()). Shadow's logged difference is one
+solve on one frame: mode 2's effect on the plan lasts longer (the MPC carries it on), so read the shadow logs as a lower
+bound and the replay as the measure.
 customReserved13 goes out on every frame where the projection is active, a raw decel is under its threshold or an
 episode is open, and once a second otherwise; all of them reach the qlog. Episodes that end within LOG_MIN_GAP of the
 last line share the next one (merged = how many), up to LOG_MAX lines a drive.
 
-REPLAY (radard on the logged radar CAN, then the real planner open loop, mode 2 against mode 0). Phantom brake: engaged,
-the plan 0.1 m/s^2 or more firmer, on a lead that was not braking. Two independent replays, each with its own test:
+REPLAY OF THIS RULE (2027-01; 134 drives with full logs, 39.4 h, 18.1 h with openpilot on the pedals, all with the
+driving models before this one). The real planner in pairs: the recorded drive is the run without, and the live planner
+drives its own car beside it (the recorded car plus this car's answer to the difference between the plans: gain 1.15,
+lag 0.2 s, 0.1 or 0.4 s delay), the same to the last digit until it acts.
+  * Choosing the camera's threshold, on half the drives: -0.15, -0.25, -0.40, -0.50, -0.60 kept 98, 93, 80, 79, 64% of the
+    room the rule without the camera gained; from -0.15 down none acted on a car that was not braking. -0.25 on the
+    other half, looked at once: 93%; 0 on a car not braking (radar alone: 1).
+  * Openpilot driving: it acts in 176 situations, 9.7 an hour; the car ahead really braked at 1.5 m/s^2 or more in 163,
+    at 1.0 to 1.5 in 13, never less. The plan 0.3 or more firmer 3.5 times an hour. The tightest gap behind that car,
+    until he took over (91 of the 176) or it came to rest: 0.22 m larger on average, 2.0 at most; followed on past a
+    takeover 0.74 m. In the first 8 s never smaller. To the end smaller by 0.06 to 0.27 m in 4 (0.35 at most with the
+    0.4 s delay), all at a stop or a crawl 11 to 16 s later: the car, slower, brakes more gently from there. It reaches
+    -1.5 a mean 0.20 s sooner, -2.0 0.28 s. Hardest braking the same (median -2.02 and -2.03), the first bite sharper
+    by 0.5 m/s^3 or more about once in two hours. No new FCW, no contact. On the same frame and state the plan was
+    never weaker (3008 frames).
+  * 225 more where he drove, as if openpilot had: 0.40 m larger on average, smaller by 0.05 to 0.27 m in 6; no contact.
+  * Made-up traffic, 1560 pairs: no new contact, 73 fewer. Where the brake cannot be enough (a car ahead braking at 6
+    twice, 192 more pairs) contact comes later and at a lower speed of this car, but the closing speed can be higher
+    (1.9 m/s at most in the same event), the car ahead having slowed further.
+  * Wrong nudges: one clear one in the 39.4 h, where he drove - about 1 s firmer behind a car already slowing. Made-up
+    radar speed glitches: none of 72 while the camera was right, 18 of 72 with a camera wrong at the same moment (up to
+    1.4 m/s^2 extra for about 1.5 s, no contact).
+  * It acted in 92% of the hard-braking situations by day and 89% by night. Rain could not be told from the logs.
+
+REPLAY OF THE RULE BEFORE IT (2026-10, radar alone enough after two samples; radard on the logged radar CAN, then the
+real planner open loop, mode 2 against mode 0). Phantom brake: engaged, the plan 0.1 m/s^2 or more firmer, on a lead that
+was not braking. Two independent replays, each with its own test:
   * the review's (opendbc's RadarInterface on the bus-1 CAN, the branch's RadarD, a reduced planner; 78 routes - the 14
     clutter routes, round 8's 69, 9 more from October - 29.8 h, 13.5 h engaged; the lead "not braking" when its own radar
     speed, a 1 s centered slope seen with hindsight, never fell faster than -0.5 where the raw decel was used): the first
@@ -90,11 +123,12 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, N, T_IDXS
 from openpilot.sunnypilot.selfdrive.controls.lib.follow_time import get_t_follow
+# the setting lives in lead_brake_mode.py (light, shared with params_migration.py and sunnylinkd.py); re-exported here
+from openpilot.sunnypilot.selfdrive.controls.lib.lead_brake_mode import (MODE_DEFAULT as MODE_DEFAULT, MODE_FALLBACK as MODE_FALLBACK,
+                                                                         MODE_LIVE, MODE_OFF, MODE_SHADOW as MODE_SHADOW,
+                                                                         PARAM as PARAM, read_mode)
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
-MODE_OFF, MODE_SHADOW, MODE_LIVE = 0, 1, 2
-MODE_DEFAULT = MODE_SHADOW
-PARAM = "LeadBrakeAssistMode"
 LOG_TAG = "leadbrake"
 
 # why the projection differs from radarState's leadOne (CustomReserved13.reason)
@@ -107,15 +141,17 @@ BLOCK_RANGE = 2    # beyond raw_d_max: the radar's speed is noisiest far out
 BLOCK_GAP = 4      # the gap does not need it yet (henryopen's RAW_GAP_FRAC / RAW_TTC gate)
 BLOCK_MONO = 8     # the samples are not falling one after another (a jump, not a braking car)
 BLOCK_KALMAN = 16  # radard's own aLeadK does not yet say the lead is slowing
-BLOCK_CAMERA = 32  # not corroborated yet: no camera agreement (or a fall resting on one reading) and not raw_n_alone samples
+BLOCK_CAMERA = 32  # the camera does not see this car slowing, or a fall resting on one reading not yet on raw_n_alone samples
 
 RADAR_DT = 0.1     # s: the Elesys radar reports at 10 Hz; radard runs at 20 Hz and sees each reading twice
+RADAR_TO_CAMERA = 1.52                    # m: radard.RADAR_TO_CAMERA, the camera's range is from the windscreen
 LEAD_ACCEL_TAU = 1.5                      # radard._LEAD_ACCEL_TAU
 LEAD_ACCEL_ALPHA = 0.05 / (0.45 + 0.05)   # radard's FirstOrderFilter(1.5, 0.45, DT_MDL).update(0.0), per frame
 ACTIVE_DV = 0.05   # m/s: a projection counts as different when it moves the lead's predicted 4 s speed by this much
 EPISODE_GAP = 0.5  # s: active frames this close together are one episode (one cloudlog line)
 LOG_MIN_GAP = 2.0  # s between cloudlog lines (episodes ending closer together share one),
 LOG_MAX = 100      # and at most this many a drive
+ACTED_S = 1.5      # s: a lead acted on this recently, and still braking, skips the re-entry ramp (its REENTRY_RAMP_S)
 HEARTBEAT_FRAMES = 20   # customReserved13 at least once a second, so even a qlog shows the assist running
 
 
@@ -131,13 +167,16 @@ class Config:
   raw_win2: float = 0.5          # s: and over this longer window too (0: not checked)
   raw_thr2: float | None = -1.5  # m/s^2: the longer window's threshold (None: raw_thr)
   raw_thr: float = -2.0          # m/s^2: a window slope under this counts,
-  raw_n: int = 1                 # for this many radar samples in a row (each <= raw_gap_max apart) while the camera agrees,
-  raw_n_alone: int = 2           # and this many while it does not (raw_cam_a None: raw_n always)
+  raw_n: int = 1                 # for this many radar samples in a row (each <= raw_gap_max apart),
+  raw_n_alone: int = 2           # and this many for a fall resting on one reading (raw_one_step)
+  cam_only: bool = True          # nothing acts unless the camera agrees, on every frame (False: a fall the camera does
+                                 # not see counts after raw_n_alone samples, the rule until 2027-01)
   raw_cam_a: float | None = -0.25  # m/s^2: the camera agrees when the vision model's lead (modelV2 leadsV3[0]) accel is
-  raw_cam_win: float = 0.3       # under this on some frame in the last raw_cam_win s, the lead at prob >= raw_cam_prob
-  raw_cam_prob: float = 0.5      # and within raw_cam_dx m (or raw_cam_dx_frac of dRel) of the radar lead's range
-  raw_cam_dx: float = 6.0
-  raw_cam_dx_frac: float = 0.3
+  raw_cam_win: float = 0.3       # under this on some frame in the last raw_cam_win s, the lead at prob >= raw_cam_prob,
+  raw_cam_prob: float = 0.5      # within raw_cam_dx m (or raw_cam_dx_frac of dRel) of the radar lead's range and within
+  raw_cam_dx: float = 4.0        # raw_cam_dy m of its place across the road (None as raw_cam_a: the camera is not asked)
+  raw_cam_dx_frac: float = 0.2
+  raw_cam_dy: float = 2.0
   raw_one_step: float = 0.5      # m/s: a fall resting on one reading - the newest step down this much or more, the two
                                  # before it each under half of it - needs raw_n_alone samples even with the camera
   raw_gap_max: float = 0.15      # s
@@ -179,18 +218,6 @@ def lead_brake_applies(CP, CP_SP) -> bool:
     return not (int(getattr(CP_SP, 'flags', 0)) & HondaFlagsSP.ELESYS_STOCK_ACC.value)
   except Exception:
     return False
-
-
-def read_mode(params=None) -> int:
-  """LeadBrakeAssistMode, read once when the planner starts (plannerd runs per drive). Anything unreadable is shadow."""
-  try:
-    if params is None:
-      from openpilot.common.params import Params
-      params = Params()
-    mode = int(params.get(PARAM, return_default=True))
-  except Exception:
-    return MODE_DEFAULT
-  return mode if mode in (MODE_OFF, MODE_SHADOW, MODE_LIVE) else MODE_DEFAULT
 
 
 def _ramp(value: float, start: float, full: float) -> float:
@@ -335,7 +362,7 @@ def predicted_dv(a: float, tau: float) -> float:
   return float(np.sum(a * np.exp(-tau * _DV_T ** 2 / 2.0)) * 0.1)
 
 
-def camera_slowing(model_lead, d_rel: float, cfg: Config) -> tuple[float, bool]:
+def camera_slowing(model_lead, d_rel: float, y_rel: float, cfg: Config) -> tuple[float, bool]:
   """The camera's view of the radar's lead: (its accel, whether it sees the lead slowing). modelV2 leadsV3[0]: its
   accel now (a[0]; NaN when there is no lead, a non-finite one, or prob under raw_cam_prob), and slowing when that is
   under raw_cam_a with the lead's distance within raw_cam_dx m (or raw_cam_dx_frac of the range) of the radar lead's -
@@ -344,12 +371,12 @@ def camera_slowing(model_lead, d_rel: float, cfg: Config) -> tuple[float, bool]:
   if model_lead is None:
     return math.nan, False
   try:
-    prob, x, a = float(model_lead.prob), float(model_lead.x[0]), float(model_lead.a[0])
+    prob, x, y, a = float(model_lead.prob), float(model_lead.x[0]), float(model_lead.y[0]), float(model_lead.a[0])
   except (AttributeError, TypeError, ValueError, IndexError):
     return math.nan, False
-  if not _finite(prob, x, a, d_rel) or prob < cfg.raw_cam_prob:
+  if not _finite(prob, x, y, a, d_rel, y_rel) or prob < cfg.raw_cam_prob:
     return math.nan, False
-  same = abs(x - d_rel) <= max(cfg.raw_cam_dx, cfg.raw_cam_dx_frac * d_rel)
+  same = abs(x - RADAR_TO_CAMERA - d_rel) <= max(cfg.raw_cam_dx, cfg.raw_cam_dx_frac * d_rel) and abs(y + y_rel) <= cfg.raw_cam_dy
   return a, bool(same and cfg.raw_cam_a is not None and a < cfg.raw_cam_a)
 
 
@@ -384,7 +411,7 @@ class LeadBrakeAssist:
     self.proj = p
     try:
       present, radar, tid = bool(lead.present), bool(lead.radar), int(lead.radarTrackId)
-      d, v_rel, v_lead = float(lead.dRel), float(lead.vRel), float(lead.vLead)
+      d, y, v_rel, v_lead = float(lead.dRel), float(lead.yRel), float(lead.vRel), float(lead.vLead)
       a_k, tau_k = float(lead.aLeadK), float(lead.aLeadTau)
     except (AttributeError, TypeError, ValueError):
       self.track = None
@@ -397,10 +424,11 @@ class LeadBrakeAssist:
     tr = self.track
     if tr is None or tr.tid != tid:
       tr = self.track = _Track(tid, cfg)
-    p.a_cam, slowing = camera_slowing(model_lead, d, cfg)
+    p.a_cam, slowing = camera_slowing(model_lead, d, y, cfg)
     if slowing:
       tr.cam_t = t
     p.cam = tr.cam_t is not None and t - tr.cam_t <= cfg.raw_cam_win + 1e-6
+    need_cam = cfg.cam_only and cfg.raw_cam_a is not None
     # a new radar sample: the reading changed, or a radar period has passed (a reading that really stayed the same; a
     # stalled radar's repeats only flatten the slopes, which never makes the projection brake)
     new = (d, v_rel) != tr.key or (tr.last_t is not None and t - tr.last_t >= RADAR_DT - 1e-3)
@@ -451,13 +479,13 @@ class LeadBrakeAssist:
 
     # the raw decel is decided once per radar sample, on the frame it arrives (radard's aLeadK of that frame), and held
     # until the next: a frame repeating a reading neither confirms nor changes it (henryopen's frames mode: every frame).
-    # A fall the camera does not see must last raw_n_alone samples: this radar's speed glitches (one to three readings
-    # low, then back) look just like a car braking, and the camera does not see them.
+    # A fall resting on one reading must last raw_n_alone samples: this radar's speed glitches (one to three readings low,
+    # then back) look just like a car braking. (So must one the camera does not see, where cam_only is off.)
     if new or cfg.raw_frames:
       tr.raw, tr.blocked = None, 0
       if cfg.use_raw and tr.run >= cfg.raw_n:
         blocked = 0
-        alone = not (p.cam or cfg.raw_cam_a is None) or _one_reading(tr.samples, cfg.raw_one_step)
+        alone = not (p.cam or need_cam or cfg.raw_cam_a is None) or _one_reading(tr.samples, cfg.raw_one_step)
         if tr.run < (max(cfg.raw_n, cfg.raw_n_alone) if alone else cfg.raw_n):
           blocked |= BLOCK_CAMERA
         if tr.v_max < cfg.raw_v_moving:
@@ -477,8 +505,12 @@ class LeadBrakeAssist:
         if not blocked:
           tr.raw = max(tr.slope, cfg.raw_floor)
     p.blocked = tr.blocked
+    # only while the camera sees this car slowing too, asked on every frame: what the radar says alone never acts
+    seen = p.cam or not need_cam
+    if tr.raw is not None and not seen:
+      p.blocked |= BLOCK_CAMERA
     a_proj = a_k
-    if tr.raw is not None:
+    if tr.raw is not None and seen:
       p.a_raw = tr.raw
       if tr.raw < a_proj:
         a_proj = tr.raw
@@ -488,7 +520,10 @@ class LeadBrakeAssist:
     if cfg.use_tau:
       a_in = a_proj if cfg.tau_from_proj else a_k
       boost = tr.tau.update(a_in, tr.jerk.j, tr.last_t if tr.last_t is not None else t, new,
-                            allowed=not cfg.tau_needs_raw or tr.raw is not None, falling=tr.slope <= -cfg.tau_a_start)
+                            allowed=seen and (not cfg.tau_needs_raw or tr.raw is not None),
+                            falling=tr.slope <= -cfg.tau_a_start)
+      if not seen:
+        boost = tr.tau.boost = 1.0   # a braking the camera no longer sees is not prolonged either
       if boost < 1.0 and a_in < 0.0:
         tau = tau_k * boost
         if tau < tau_k:
@@ -552,6 +587,7 @@ class LeadBrakePlanner:
     self._pending: dict | None = None   # ended episodes waiting for LOG_MIN_GAP: one line for all of them
     self._last_log_t = -math.inf
     self._logs = 0
+    self._acted: tuple | None = None    # mode 2: (planner time, track, the lead) of the last raw decel given to the MPC
     self.unlogged = 0                   # episodes after the LOG_MAX-th line: in customReserved13 only
     self._failed = False
     try:
@@ -584,12 +620,28 @@ class LeadBrakePlanner:
       self._mpc_ref = mpc
       if self.mode == MODE_LIVE:
         self._alt = radar_state
+        if self.proj.reason & REASON_RAW:
+          self._acted = (self.t, self.proj.track_id, view.leadOne)
         return view
       self._alt = view
       return radar_state
     except Exception:
       self._fail("before_mpc")
       return radar_state
+
+  def still_braking(self) -> tuple:
+    """For the re-entry ramp's lead gate (the planner): the lead live braking acted on in the last ACTED_S, as it was given to
+    the MPC, while radard still says that car is braking (aLeadK under raw_kalman); else nothing. The ramp skips a lead
+    braking harder than -2.0, but the projection is there for a few radar samples only. Without this a touch of the gas
+    just after it acted brought the ramp in where the plan without the assist had none (the car already being a little
+    slower kept the plan just above the ramp's own -2.0 limit), and the brake came back 0.4 s later than without it."""
+    if self._acted is None or self._failed:
+      return ()
+    t, tid, lead = self._acted
+    p = self.proj
+    if self.t - t > ACTED_S or p.track_id != tid or not p.a_lead_k < self.assist.cfg.raw_kalman:
+      return ()
+    return (lead,)
 
   def after_plan(self, a_plan: float, a_candidates, action_t: float, mpc_fcw: bool, standstill: bool, engaged: bool,
                  v_ego: float) -> None:
