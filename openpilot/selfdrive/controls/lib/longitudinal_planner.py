@@ -241,7 +241,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # FORK(HONDA_ACCORD_9G_AU): the set speed on a free road: raises the e2e candidate only, so the MPC's and the cruise
     # law's still bound it in the min() below; the model's own request once it asks for a shut pedal or less (speed_hold.py)
     if self.speed_hold is not None:
-      output_a_target_e2e = self.speed_hold.update(sm, output_a_target_e2e, v_cruise, curve_offset, not reset_state)
+      output_a_target_e2e = self.speed_hold.update(sm, output_a_target_e2e, v_cruise, curve_offset, not reset_state, self.limit_hold)
 
     # FORK(CLOSE-FOLLOW): the lift - the model's e2e accel toward close follow's MPC candidate, never past it or
     # cruise. Live takes it as the e2e candidate; shadow records it for publish() and only logs it (close_follow.py)

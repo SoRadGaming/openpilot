@@ -29,20 +29,31 @@ at 60 it was more than 2 km/h too slow for half of the time. This is the second 
 * **Raise the set speed and the car drives up to it**, also from 60 to 80 or 90. Before, it did nothing until you were within 15
   km/h. With a slower car ahead it does not: a raise only counts while no car is nearer than 5 seconds, and the rule takes you no
   nearer than that. Once that car is gone it still knows, and drives up to the speed you set. It does not count when you go up in
-  single steps of 1 km/h, and a touch of the gas ends it.
+  single steps of 1 km/h.
 * **A higher limit that the car takes over by itself** (speed limit assist, at 80 km/h and above) counts as a raise too, so the car
   then drives up to it.
+* **A raise does not last for ever.** A touch of the gas ends it. So does losing 10 km/h, whatever slowed the car: an exit, a bend, a
+  light, a queue. And so does a speed limit that falls under what it was when you raised the set speed, and under the set speed.
+  After that it is as at any other time: if the car is more than 15 km/h under the set speed, it stays there until you raise the set
+  speed again. You can still set 90 in an 80 zone, and a limit that is only lost ends nothing.
 * **Switching cruise on is no raise**, also when it comes on at 105 while you drive 60. A press in the first quarter of a second
   after that, or after you let go of the gas, does not count either. The next raise does.
 * **More gas.** Up to 0.50 m/s² on aggressive, 0.25 on standard and 0.17 on relaxed; a fifth less at 70 and under.
 * **Behind a car** it closes up to about 2 seconds, and at 50 and under it stays 3 seconds away. That is about as before.
   After a small raise, up to about 15 km/h, it does the same: the 5 seconds matter only for a bigger raise.
 
-### The price: you can reach a light faster
+### The price: you reach lights and slower traffic faster
 
-Braking begins at the same place as without the rule. But the car now really drives the speed you set until then, so it can arrive
-faster, and the braking can feel later and firmer. In replays that is usually 0 to 3 km/h. At a light the worst was about 10 (69
-instead of 60, 61 instead of 50). At a turn-off it was 16, just after the set speed had been raised: 80 instead of 64. At about
+**Slower traffic.** Raise the set speed a lot on a free road and the car drives up to it by itself. So it comes up to slower cars at
+that speed. The version in your car now does not get up to that speed by itself. In simulations the slower car then stopped hard (3 to
+5 m/s²). With the new rule the cars touched in 21 of 96 cases, and with the version in your car now in 3 of 96. In the second
+simulator it was 35 of 48 against none. **This is a real price of the new rule.** It is the speed that does it: a car that already
+drives that fast touches without any rule too, in 19 of 96 and in 14 of 24. openpilot then follows at about 1.8 seconds, and that is
+not enough for a stop that hard. After a big raise, look further ahead than the car does.
+
+**Lights.** Braking begins at the same place as without the rule. But the car now really drives the speed you set until then, so it
+can arrive faster, and the braking can feel later and firmer. In replays that is usually 0 to 3 km/h. At a light the worst was about
+10 (69 instead of 60, 61 instead of 50). At a turn-off it was 16, just after the set speed had been raised: 80 instead of 64. At about
 one slow-down in six the gas is still on shortly before the brakes. **Keep your foot ready at the first lights.** If a stop feels
 late, switch it off, also while driving, and say which light.
 
@@ -60,19 +71,26 @@ late, switch it off, also while driving, and say which light.
   on. If the planner looked in between, it saw the old 60 first and then 105, and drove up to 105 by itself: 72 after 10 seconds and
   105 after 45 in a simulation. In your logs it would have looked in between 4 times of 70. Now it only notes the set speed for the
   first quarter of a second.
-* **What stays:** raise the set speed on a free road and you come up to slower traffic at that speed, and then follow it at about
-  1.8 seconds, as openpilot does without this rule as well. If that car then stops hard (3 to 5 m/s²), one in five of these
-  simulated cases touched in one simulator and more than half in the other, with the rule as without it.
+* A raise was remembered for too long. Raise it from 95 to 110 behind a car at 98, take an exit two minutes later, slow to 60, and
+  ten seconds after the turn signal goes off the car sped up by itself: 73 after 20 seconds, 107 after 40. Now it stays under 60.
+* The same with a wrong limit in the map. On a road marked 80 the map says 110 for 4 seconds, and the car takes that over. Back at 80
+  it still drove on to 110 by itself, in less than 20 seconds. Now it gets to 86, and then slowly comes back.
+* **What stays:** a wrong limit that lasts longer still takes the car up, if you leave the set speed there. That is from about 10
+  seconds for 110 instead of 80, and from about 4 for 100 instead of 80. By then the car is so close to the new set speed that the
+  rule holds it there, as at any other time. Press '-' when the sign on the screen asks for it.
 
 ### Checked
 
 * The car's own planner over the recorded drives, and two simulators written independently of each other. In 523 recorded
   slow-downs the plan never reaches the point where the brakes come on later than the model asks, and is never weaker below it.
+* In 18 hours of your older drives 126 raises would have counted. 21 of them now end before the car got there or you ended them: 17
+  because the car had lost 10 km/h, and 4 because the limit fell. In those 4 you or the car lowered the set speed within 3 seconds
+  anyway. Together the 21 take away about 35 seconds in which the rule could have given gas on a clear road.
 * With the switch off the plan is that of no rule at all, frame by frame (a unit test, and 31,773 recorded frames).
 * Every text says what it does now, and a test ties the numbers on the comma 4 and in sunnylink to the numbers in the rule.
 * A replay is not a drive. In it the driving model does not notice that the car is faster.
 
-`speed_hold.py`, `test_speed_hold.py` (42 tests), `test_driving_settings.py` (13). The figures are in
+`speed_hold.py`, `test_speed_hold.py` (52 tests), `test_driving_settings.py` (13). The figures are in
 `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
 
 ## 2027-01-01 — a small 'no lane change there' sign, and no white road edge lines (branches `edge-0101` and `sign-0102`; not driven when this was written; opendbc, panda and the boards unchanged)

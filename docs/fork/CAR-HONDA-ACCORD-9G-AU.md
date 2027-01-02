@@ -2106,17 +2106,33 @@ one plan, from 0.50 to 0.17 m/s² at most: less gas, never the brakes.
   turn signal on or while upstream's curve easing works.
 * **Behind a car** it closes up to `LEAD_TIME` (1.4 s) + `LEAD_ROOM` (10.5 m): 2.0 s at 60, 1.8 s at 100 km/h. At 50 and under it stays
   `LEAD_NEAR` (3 s) behind. It fades as that car slows by 0.3 to 0.8 m/s², and stays out for 3 s after a near car is no longer seen.
-* **Far under the set speed** it fades from 10 to 15 km/h under it: then the car is usually slow for a reason. Unless the driver has
-  just raised the set speed. Then it drives all the way up to it.
+* **Far under the set speed** it fades from 10 to 15 km/h under it: then the car is usually slow for a reason. Unless a raise of the
+  set speed is still open. Then it drives all the way up to it.
 * **The set speed raised, and a slower car ahead.** As long as more than 10 km/h are missing, a raise counts only while no car is
   nearer than `ASKED_CLEAR` (5 s), and the rule takes the car no nearer to one than that. It is remembered and counts again once that
-  car is gone. Lowering the set speed, or reaching it, ends it. Only the set speed itself counts (`carState.vCruise`). The planner's target
-  also drops for a bend, with bend ease live or Smart Cruise Control's vision on, and its return is no raise. After a small raise, up
-  to about 15 km/h, the car closes up to about 2 s behind a car as usual, and the 5 s matter only for a bigger raise. A higher limit
-  that the car takes over by itself (speed limit assist, 80 km/h and above) counts as a raise too, so the car then drives up to it.
+  car is gone. Only the set speed itself counts (`carState.vCruise`). The planner's target also drops for a bend, with bend ease live or
+  Smart Cruise Control's vision on, and its return is no raise. After a small raise, up to about 15 km/h, the car closes up to about 2 s
+  behind a car as usual, and the 5 s matter only for a bigger raise. A higher limit that the car takes over by itself (speed limit
+  assist, 80 km/h and above) counts as a raise too, so the car then drives up to it.
+* **When a raise is over.** When the car gets there (`REACHED`, 2 km/h), when the set speed is lowered, when control goes off (the gas as
+  well), and since the second check of 2027-01-02 also:
+  * when the car has lost `RAISE_LOST` (10 km/h) against its highest speed since the raise, whatever slowed it: an exit, a bend, a light,
+    a queue, a car ahead;
+  * when the speed limit falls under what it was at the raise and under the set speed. The limit is the one Speed Limit Assist goes by,
+    `LongitudinalPlannerSP.limit_hold.speed_limit_final_last` (`change_hold.py`), with the driver's offset. The planner has it in every
+    speed limit mode, off too, and a new limit counts after 1 s. None at the raise: the first one known after it takes its place. A
+    lost limit ends nothing: the last one stays, and with `SpeedLimitMapStrict` it is 0 after 10 s on a road the map has none for. More
+    than the limit, set on purpose, is driven up to. An offset in % is rounded on its way to the set speed, hence the 1 km/h in it. A
+    limit that cannot be read is none.
+
+  Then the rule is what it is at any other time: in full up to 10 km/h under the set speed, nothing beyond 15. The next raise counts.
+  The 5 s end with the raise, so within 15 km/h of the set speed the rule closes up to about 2 s behind a slower car again. In 192
+  simulated cases that car then stopped at 3 to 5 m/s²: 66 contacts, 65 with the raise remembered without end, 65 with the first
+  version and 40 without the rule. The one more is at 3 km/h (50, set 63; 1.8 m short of it with the raise remembered).
 * **Cruise coming on is no raise.** card writes the set speed of an engagement (105) up to 8 ms after control is on. A plan that runs
   in between still sees the old one, 60 for example: 4 of 70 such engagements in the full-rate logs. So for `ENGAGE_QUIET` (0.25 s)
-  after control comes on, also after the gas is let go, the set speed is only noted. Without that the car drove from 60 to 72 in 10 s
+  after control comes on, also after the gas is let go, the set speed is only noted. It is counted in whole plans from the first one
+  with control on, so it is certain for a write up to 0.20 s late. Without that the car drove from 60 to 72 in 10 s
   and to 105 in 45 s by itself (simulated). In those logs (18 h, control came on 3301 times) nothing raised the set speed later in
   the first 5 s but a press and, twice, a higher limit taken over by itself (after 0.5 and 3.7 s). A press in that quarter of a second
   does not count either, because it looks the same: 3 in those 18 h. The next raise counts.
@@ -2178,30 +2194,49 @@ km/h, and some time later the car ahead stops at 3 to 5 m/s². Contacts):
 
 *Not with a car nearer than 5 s* alone was not enough. With that car 7 s ahead the rule still sped up towards it, let go at 5 s,
 and the car rolled on to about 2.5 s with the speed it had gained. So the rule now also aims for 5 s. In the 3 extra contacts of
-the fifth row the car is lost for 1.2 to 1.7 s in the middle of its stop, and every version lets go of the brake there. In the
-last two rows the car reaches its set speed on a free road and comes up to slower traffic at that speed. A car that drives its set
-speed already ends the same way without any rule: it follows at about 1.8 s, and hard stops of the car ahead end in 19 contacts of
-96, and in 14 of 24.
+the fifth row the car is lost for 1.2 to 1.7 s in the middle of its stop, and every version lets go of the brake there.
+
+**The last two rows are a price of this rule.** The car reaches its set speed on a free road and comes up to slower traffic at that
+speed. The first version, which is the one in the car as this is written, does not get up to that speed by itself, and neither does
+the plan without a rule: 3 contacts of 96 and none of 48, against 21 and 35. It is the speed and not the gas: a car that drives its
+set speed already ends the same way without any rule. It follows at about 1.8 s, and hard stops of the car ahead end in 19 contacts
+of 96, and in 14 of 24.
+
+**A raise that is over** (the real card, speed limit assist and planner; no driver input after the raise; km/h):
+
+| | | first version | a raise remembered without end | as built |
+|---|---|---|---|---|
+| 95 to 110 behind a car at 98, 2 min later an exit to 60 with the signal on | 10, 20, 40 and 60 s after the signal goes off | 59, 58, 56, 55 | 60, 73, 107, 110 | 59, 58, 57, 55 |
+| 80 set on a road marked 80, the map says 110 for 4 s, then 80 again | 2, 8, 18 and 47 s after that | 79, 79, 78, 76 | 87, 98, 110, 110 | 86, 85, 84, 82 |
+| raised from 80 to 110 on a road marked 110, and from 6 s later it is marked 90 | the same | 79, 79, 78, 75 | 92, 103, 110, 110 | 91, 90, 90, 87 |
+
+A limit that is wrong for longer still takes the car up, if the set speed stays there. By then the car is within 15 km/h of it, and
+there the rule works without a raise: 110 for 80 from about 10 s (8 s: 93 at most), 100 for 80 and 110 for 90 from about 4 s. In the
+full-rate logs (18 h with control on) 126 raises count. 21 of them end early, 17 by the 10 km/h and 4 by the limit, and in those 4 the
+set speed was lowered 1 to 2 s later anyway. In 18 of the 21 a raise without end would not have pushed for more than 1 s on a clear
+road; over all 21 it is 35 s, most of it after a stop at a light (13 s, at 38 to 45 km/h) and behind slow traffic (18 s, at 61 to 67).
 
 **What is left.** At 50-69 the car is still more than 2 km/h under for 28 % of the time. There the model asks for a little
 slowing, or draws a slowing path, where no stop follows. The first seconds of a real red-light stop look the same in both. And a
 car that settles more than 15 km/h under the set speed without a raise, as after resuming cruise, is not brought back. A raise
-counts from about 4 km/h at once (a confirmed speed limit counts too), so not in single steps of 1 km/h, and a touch of the gas
-ends it: if the car is then still more than 15 km/h under, it takes more gas by foot.
+counts from about 4 km/h at once (a confirmed speed limit counts too), so not in single steps of 1 km/h. Once it is over and the car
+is still more than 15 km/h under, it takes another raise, or more gas by foot.
 
 **Drive check.** First an open road at 60, then a motorway: the car should stay within 1 to 2 km/h of the set speed, and drive up to a
 raised one. Then lights at 60, foot ready: the car can now arrive faster, so the same light can need firmer braking. If a stop feels late:
 switch it off, it works while driving, and say which light.
 
-Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (42, through the real `LongitudinalPlanner`): the set
-speed held at 60 and 110, the push at eight speeds and three personalities with the fallback never taken, the strengths, never
-past the set-speed law, a raised set speed driven up to, the end of a bend not taken for a raise, none of it behind a slower car
-near or further off and still known once that car is gone, closing up behind a car, the plan bit-identical on every frame the
-model asks for a shut pedal or less, each sign of something ahead, no step in, none out for a turn signal, a bend, a car that cuts in
-or the switch, and the switch off as the plan without the rule through a whole drive. Also cruise coming on at a higher set speed, and a
-car ahead whose numbers are broken. Rules broken on purpose fail it: without the 5 s, with the 5 s only for a near car, without
-remembering the raise, with the planner's target in place of the set speed, half as strong, quietly off, a switch that leaks 1e-7,
-without the first quarter of a second, with it only once per drive, and with twice as much of it.
+Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (52, through the real `LongitudinalPlanner`): the set
+speed held at 60 and 110, the push at eight speeds and three personalities with the fallback never taken, the strengths, never past
+the set-speed law, a raised set speed driven up to, the end of a bend not taken for a raise, none of it behind a slower car near or
+further off and still known once that car is gone, closing up behind a car, the plan bit-identical on every frame the model asks for a
+shut pedal or less, each sign of something ahead, no step in, none out for a turn signal, a bend, a car that cuts in or the switch,
+and the switch off as the plan without the rule through a whole drive. Also cruise coming on at a higher set speed, a car ahead whose
+numbers are broken, and ten on when a raise is over and when it is not. Rules broken on purpose fail it: without the 5 s, with the 5 s
+only for a near car, without remembering the raise, with the planner's target in place of the set speed, half as strong, quietly off,
+a switch that leaks 1e-7, without the first quarter of a second, with it only once per drive, and with twice as much of it. And 22 on
+the end of a raise, among them: without either ending, 8 or 12 km/h in place of 10, lost since the raise and not since the best speed,
+the limit of an older raise, any lower limit, a lost limit taken for a lower one, without the offset, and the limit not passed in.
 
 ---
 
@@ -2484,7 +2519,7 @@ Adds `HondaDynamicTuningEnabled`, `HondaDynBrakeGain`, the three `HondaDynModeSe
 | `opendbc/sunnypilot/car/honda/test_dynamic_tuning_integration.py` | opendbc | **standalone script**, or unittest discovery through its `TestDynamicTuningIntegration` wrapper | the real `CarController`, frame by frame: [1] toggle off matches stock, [2] toggle on, [3] gas and brake never together, [4] the standstill hold is not scaled by the learned gain, [5] a disengage unwinds the brake gain, [6] the interceptor owns the gas at every speed (decodes `PCM_GAS`), [9] fuel and odometer, [16] the gas law v1/v2 through `CarController` with the brake command identical under both, [17] `update()` never raises on odd inputs and 0x1FA goes out every even frame, [17b] a NaN `vEgo` in the brake block, [18] `CRUISE_OVERRIDE` on every `BRAKE_COMMAND`, brake 0 when `longActive` drops and at most one nonzero `BRAKE_COMMAND` after a pedal edge, [19] the soft final stop through `CarController` (only lowers, the hold byte for byte, the gate, the learners untouched, never raises). Sections 7, 8, 10-15 and 14b are area B |
 | `openpilot/selfdrive/controls/tests/test_stopping_debounce.py` | sunnypilot | `python tools/test_runner.py <file>` (17 tests) | 10.1 |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_reentry_ramp.py` | sunnypilot | runner (27 tests, round 8; 20 before its review) | 10.8: the ramp's window, rate, start, exceptions (FCW, crash, the MPC's plan and trajectory, the plan, a hard-braking lead), the gas gate (an engagement is upstream's), speed gate and log line; this car only, op long only, not in stock ACC mode; the real planner and MPC through an override and a lift-off |
-| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (42 tests) | 10.9: the set speed held at 60 and 110, that it really pushes, a raised set speed with and without a slower car ahead, cruise coming on, closing up behind a car, the plan bit-identical once the model asks for a shut pedal, the fade 10 to 15 km/h under, a lower set speed, the switch off through a whole drive |
+| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (52 tests) | 10.9: the set speed held at 60 and 110, that it really pushes, a raised set speed with and without a slower car ahead, when a raise is over, cruise coming on, closing up behind a car, the plan bit-identical once the model asks for a shut pedal, the fade 10 to 15 km/h under, a lower set speed, the switch off through a whole drive |
 | `openpilot/selfdrive/controls/tests/test_elesys_pid_floor.py` | sunnypilot | runner (6 tests, round 8; 4 before its review) | 7.12: the real `LongControl` with the -3.2 floor: the windup stops at the floor, the same full brake, a quicker release, bit-identical above the floor; on a climb the floor follows the pitch and the brake stays as full as with -4.0; the controlsd hunk pinned |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py` | sunnypilot | runner (9 tests) | 10.2 |
 | `openpilot/selfdrive/car/tests/test_car_control_sp_seam.py` | sunnypilot | runner (1 test) | 10.5 |
