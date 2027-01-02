@@ -187,6 +187,13 @@ the very end:** in the simulation the decel at the stop falls as hoped, but the 
 the wheels stop and fall back to the older, firmer finish, marginally harsher; the `hondastop` line then says
 `rise=weak` or `rise=max_roll`. If that happens often, the fix is a longer roll timer, not a higher hold.
 
+**Round 11 (January 2027): a switch for firm stops, off by default and never driven yet.** When a stop is already firm as the
+last phase begins, the brake keeps that strength until the wheels stop. With **Softer end of firm stops (testing)** on, it comes
+down to the 105 hold in about the last half second, while the wheels still turn. In simulation the car then meets the stop at about
+0.7 instead of 1.1 m/s², and rolls a bit further: usually about 3 cm, at most about 40 cm. The hold at the light is the same. Gentle
+stops and very hard ones (over 200) are not changed. It needs the learning toggle on, sits in sunnylink under Vehicle, and applies at
+the next drive. Try it on a drive with nothing else new in the braking or the speed. The `hondastop` line then ends in `letgo=`.
+
 ---
 
 ## Lifting off the gas into a braking car (round 8, October 2026)

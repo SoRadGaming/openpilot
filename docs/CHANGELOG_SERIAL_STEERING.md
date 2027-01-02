@@ -15,6 +15,35 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-02 — a switch for a softer end of firm stops, off (branch `soft-0103`, on `next-0103`; opendbc `softstop-0103`; never driven; panda and the boards unchanged)
+
+At a red light the car often still brakes firmly when the wheels stop. That is the jolt at the very end. There is now a switch that
+takes some of it away. **It is off, and with it off the car brakes exactly as before.**
+
+### What it does when you turn it on
+
+* In about the last half second of a firm stop the brake eases off a little while the wheels still turn. Once the car stands, the
+  brake holds as hard as before.
+* **The stop ends softer**: in simulation the car slowed by about 0.7 instead of 1.1 m/s² as it came to rest.
+* **The price: the car rolls a bit further.** Usually about 3 cm, at most about 40 cm, and up to about 1.2 seconds longer. The
+  longest ones were with weak brakes, on a level road or a slight downhill. It always came to rest.
+* Gentle stops and very hard stops are not changed. Your own brake pedal and the car's own collision braking (CMBS) work as before.
+
+### How to try it
+
+* In sunnylink, under Vehicle with the other Honda switches: **Softer end of firm stops (testing)**. Only while the car is off; it
+  applies at the next drive. It is not on the comma's own screen.
+* It does nothing unless **Dynamic Longitudinal Learning** is on, and nothing in stock ACC mode.
+* **Do not turn it on for the first drive with the new speed hold.** Otherwise you cannot tell which of the two made a stop
+  different. First drive without it, then a drive with only this new.
+* Watch how close you stop to the car ahead. If it is too close, turn it off.
+
+**Nothing of this has been on the road.** The numbers are from simulated stops: 1,080 on a fixed list and 2,400 random ones, with
+weak and strong brakes, up and down hills, and a slope reading that is up to 1 degree wrong. With the switch off, 1,710 simulated stops
+gave the same brake commands as the code before, in every frame. Details: `docs/fork/CAR-HONDA-ACCORD-9G-AU.md` 7.8.
+
+---
+
 ## 2027-01-02 — the set speed is held better, also below 50 km/h (branch `hold-0102`, on `nsw-0101`; not driven when this was written; opendbc, panda and the boards unchanged)
 
 The first version of 'hold set speed' (in the entry for `speedhold-0101` below) helped, but the car still sagged 2 to 3 km/h, and

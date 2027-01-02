@@ -85,8 +85,9 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     assert [p[0] for p in self.saved_params] == ["HondaElesysStockAcc"]
 
   def test_saveParams_pump_rule_offroad_only(self):
-    # FORK(HONDA_ACCORD_9G_AU) batch 3 fix round 1: read at ignition like stock ACC, so never written onroad
-    keys = ("HondaElesysPumpC1b",)
+    # FORK(HONDA_ACCORD_9G_AU) batch 3 fix round 1: read at ignition like stock ACC, so never written onroad. The softer
+    # last half second of a firm stop (2027-01) the same
+    keys = ("HondaElesysPumpC1b", "HondaElesysSoftLetGo")
     sunnylinkd.params.put_bool("IsOffroad", False, block=True)
     sunnylinkd.saveParams(dict.fromkeys(keys, "MQ=="))
     assert self.saved_params == []

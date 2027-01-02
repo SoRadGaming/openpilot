@@ -212,6 +212,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // and brake law v2's HondaElesysBrakeLawV2 (2026-10-05 to 2026-10-09): a device keeps the file, unread, and a
     // sunnylink restore skips it.
     {"HondaElesysPumpC1b", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // FORK(HONDA_ACCORD_9G_AU): a trial, off by default: in about the last half second of a firm stop the brake comes down a
+    // little while the wheels still turn (opendbc elesys_stop.py, LET GO). Less brake than without it, so only a 1 turns it on.
+    // A setting, so BACKUP; read once at ignition by opendbc's _initialize_honda, openpilot longitudinal only, into
+    // CarParamsSP.flags (ELESYS_SOFT_LET_GO).
+    {"HondaElesysSoftLetGo", {PERSISTENT | BACKUP, BOOL, "0"}},
     // FORK(HONDA_ACCORD_9G_AU): stock ACC mode - the car's ACC does gas and brake, openpilot steers only. Read once at
     // ignition (opendbc _initialize_honda). Not BACKUP: a sunnylink restore must never turn it on behind the driver's
     // back. HondaElesysStockAccSaved holds the longitudinal settings sunnypilot deletes while openpilot long is off,

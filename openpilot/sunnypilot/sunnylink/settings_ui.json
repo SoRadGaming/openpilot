@@ -2536,6 +2536,19 @@
           ]
         },
         {
+          "key": "HondaElesysSoftLetGo",
+          "widget": "toggle",
+          "needs_onroad_cycle": true,
+          "title": "Softer end of firm stops (testing)",
+          "description": "On - in about the last half second of a firm stop the brake eases off a little while the wheels still turn, so the stop ends softer. The car rolls a bit further - usually about 3 cm, at most about 40 cm in simulation. Never driven yet. Off by default. Works only with Dynamic Longitudinal Learning on, and with sunnypilot longitudinal on the 2013-15 Accord (Elesys). Applies at the next drive.",
+          "details": "In simulation the car slowed by about 0.7 instead of 1.1 m/s^2 as it came to rest, up to about 1.2 s later, and it always stopped. Gentle stops and very hard stops (over 200 brake counts) stay as they are, and once stopped the brake holds as hard as before. Try it on a drive with nothing else new in the braking or the speed, and watch how close you stop to the car ahead. Turn it off if a stop ends too close.",
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
+        },
+        {
           "key": "BendEaseMode",
           "widget": "multiple_button",
           "title": "Ease Off for Bends",

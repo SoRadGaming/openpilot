@@ -43,6 +43,9 @@ STOCK_ACC_SNAPSHOT = "HondaElesysStockAccSaved"
 # ignition by opendbc's _initialize_honda
 PUMP_C1B_PARAM, PUMP_C1B_TITLE = "HondaElesysPumpC1b", "Quiet pump at stops"
 PUMP_C1B_CONST, PUMP_C1B_ATTR = "PUMP_C1B_PARAM", "pump_c1b_toggle"   # the panels' constant and toggle attribute
+# FORK(HONDA_ACCORD_9G_AU): the softer last half second of a firm stop, a trial (off by default): a setting, BACKUP, in
+# sunnylink only, offroad only, read once at ignition by opendbc's _initialize_honda
+SOFT_LET_GO_PARAM = "HondaElesysSoftLetGo"
 OPENDBC_HOOKS = REPO / "opendbc_repo/opendbc/sunnypilot/car/interfaces.py"
 CARCONTROLLER = REPO / "opendbc_repo/opendbc/car/honda/carcontroller.py"
 SP_CAR_INTERFACES = ROOT / "sunnypilot/selfdrive/car/interfaces.py"
@@ -402,6 +405,31 @@ class TestHondaDynamicSettings(unittest.TestCase):
     desc = item.get("description", "")
     for words in ("next drive", "Elesys", "Off"):
       assert words in desc, f"{key}: the description must say '{words}'"
+
+  def test_soft_let_go_is_registered_off_and_reaches_the_hook_under_one_name(self):
+    key = SOFT_LET_GO_PARAM
+    flags, key_type, key_default = _registered_params()[key]
+    assert key_type == "BOOL" and key_default == "0", f"{key} is a trial: a BOOL defaulting to off"
+    assert "PERSISTENT" in flags and "BACKUP" in flags, "a setting, which should survive a sunnylink restore"
+    assert f'"{key}"' in SP_CAR_INTERFACES.read_text(), f"card never hands {key} to opendbc"
+    if OPENDBC_HOOKS.is_file():
+      assert f'"{key}"' in OPENDBC_HOOKS.read_text(), f"_initialize_honda never reads {key}"
+    assert key in re.findall(r"'(Honda\w+)'", STATSD.read_text()), "statsd must report whether it is on"
+
+  def test_sunnylink_exposes_soft_let_go_offroad_only_and_says_what_it_costs(self):
+    items = {i["key"]: i for i in _sdui_honda_items()}
+    key = SOFT_LET_GO_PARAM
+    assert key in items, f"{key} is missing from the honda section of settings_ui.json"
+    item = items[key]
+    assert item["widget"] == "toggle"
+    assert item.get("needs_onroad_cycle") is True
+    assert item.get("enablement") == [{"type": "offroad_only"}], item.get("enablement")
+    assert "has_longitudinal_control" not in json.dumps(item)
+    desc = item.get("description", "")
+    for words in ("3 cm", "40 cm", "simulation", "Never driven yet", "Off by default", "next drive", "Elesys"):
+      assert words in desc, f"{key}: the description must say '{words}'"
+    # the soft stop it changes only runs with the learning toggle on
+    assert "Dynamic Longitudinal Learning" in desc
 
   def test_panel_defaults_match_the_tuner(self):
     # opendbc is a submodule; skip when it isn't checked out
