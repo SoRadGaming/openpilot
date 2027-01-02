@@ -64,6 +64,8 @@ class DrivingLayoutMici(NavScroller):
     # while driving.
     self._speed_hold_toggle = BigParamControl("hold set speed", "ElesysSpeedHold",
                                               description="Gives more gas when the car is under the set speed.\n" +
+                                                          "Raise the set speed and the car drives up to it by itself.\n" +
+                                                          "It does the same when it takes over a higher limit by itself.\n" +
                                                           "Starts at 38 km/h, full from 45. Never past the set speed.\n" +
                                                           "Lets go before openpilot brakes, so braking starts as usual.\n" +
                                                           "Closes up to about 2 s behind a car, or 3 s at 50 km/h and less.\n" +

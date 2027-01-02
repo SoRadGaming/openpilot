@@ -335,25 +335,28 @@ class TestTheDrivingPage(unittest.TestCase):
       return next((hit for hit in map(find, children) if hit), None)
 
     cards = self.r["hold"]["cards"]
-    assert len(cards) == 5 and all(c.endswith(".") for c in cards), cards
+    assert len(cards) == 7 and all(c.endswith(".") for c in cards), cards
     with open(os.path.join(os.path.dirname(sunnylink.__file__), "settings_ui.json"), encoding="utf-8") as f:
       app = find(json.load(f))
     assert app is not None
     starts, full = (round(v * CV.MS_TO_KPH) for v in sh.SPEED_BP)
     near = round(sh.LEAD_SPEED_BP[0] * CV.MS_TO_KPH)
-    assert f"Starts at {starts} km/h, full from {full}." in cards[1], cards
+    assert f"Starts at {starts} km/h, full from {full}." in cards[3], cards
     assert f"starts at {starts} km/h and is in full from {full}" in app["description"], app
-    assert f"or {sh.LEAD_NEAR:.0f} s at {near} km/h and less" in cards[3], cards
+    assert f"or {sh.LEAD_NEAR:.0f} s at {near} km/h and less" in cards[5], cards
     assert f"or {sh.LEAD_NEAR:.0f} seconds at {near} km/h and under" in app["description"], app
     for v_kph in (60, 80, 100, 110):   # "about 2 seconds"
       assert abs(sh.LEAD_TIME + sh.LEAD_ROOM / (v_kph * CV.KPH_TO_MS) - 2) < 0.3, v_kph
     assert f"less than {sh.ASKED_CLEAR:.0f} seconds ahead" in app["description"], app
+    assert "Raise the set speed" in cards[1] and "a higher limit by itself" in cards[2] and "a higher limit by itself" in app["description"], "a raise"
+    assert f"with about {round(sh.RAISE_LOST * CV.MS_TO_KPH)} km/h lost" in app["description"], app   # and when it is over
+    assert "a touch of the gas" in app["description"] and "a lower speed limit" in app["description"], app
     P = log.LongitudinalPersonality
     for p, name in ((P.aggressive, "on aggressive"), (P.standard, "on standard"), (P.relaxed, "on relaxed")):
       assert f"{sh.HOLD_ACCEL[p]:.2f} {'m/s^2 ' if p == P.aggressive else ''}{name}" in app["details"], app
     assert f"for {sh.LEAD_LOST_WAIT:.0f} seconds after a near car is gone" in app["details"], app
     assert f"more than {round(sh.MISSING_BP[0] * CV.MS_TO_KPH)} km/h under the set speed" in app["details"], app
-    assert "about 10 km/h faster" in cards[4] and "at worst by about 10" in app["description"], "the price is on both"
+    assert "about 10 km/h faster" in cards[6] and "at worst by about 10" in app["description"], "the price is on both"
 
   def test_close_follow_and_the_speed_hold_only_where_they_run(self):
     for key in ("close_follow", "speed_hold"):

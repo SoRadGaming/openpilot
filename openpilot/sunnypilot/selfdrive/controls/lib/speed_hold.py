@@ -9,10 +9,12 @@ wish keeps the car 3 s and more behind a car that drives just under the set spee
 WHAT. Above 38 km/h (in full from 45) and up to 10 km/h under the set speed, the model's request is raised to HOLD_GAIN x
 (the speed missing), at most HOLD_ACCEL: 0.5 m/s^2 on aggressive, 0.25 on standard, 0.17 on relaxed, and a fifth less at
 70 km/h and under. Behind a car it asks for no more than takes this car to LEAD_TIME s + LEAD_ROOM m behind it at its speed
-(LEAD_NEAR s at 50 km/h and under), and for nothing once that car slows. After the set speed was raised it drives all the way
-up to it, and as long as more than 10 km/h are missing it stays ASKED_CLEAR s behind any car. Cruise coming on at a higher set
-speed is no raise (ENGAGE_QUIET). It touches the model's request only. The set-speed law and the lead's MPC still go into the
-planner's min(), so the plan never passes either of them.
+(LEAD_NEAR s at 50 km/h and under), and for nothing once that car slows. After the set speed was raised, by the driver or by a
+higher limit the car takes over by itself, it drives all the way up to it, and as long as more than 10 km/h are missing it stays
+ASKED_CLEAR s behind any car. Cruise coming on at a higher set speed is no raise (ENGAGE_QUIET). A raise is over once the car gets
+there, the set speed is lowered, control goes off (the gas as well), the car has lost 10 km/h since (RAISE_LOST: an exit, a queue)
+or the speed limit falls under what it was at the raise and under the set speed. It touches the model's request only. The
+set-speed law and the lead's MPC still go into the planner's min(), so the plan never passes either of them.
 
 NEVER IN THE WAY OF BRAKING. When the model asks for the pedal to be fully shut or less (PEDAL_SHUT, the brakes come on
 only at 1.3 times that) the request handed back is the model's own, on that same frame. So the brakes are never later or
@@ -24,8 +26,8 @@ weaker than the model's. Above that the rule fades out as:
   * a car that was nearer than the distance above is no longer seen: out for 3 s (radar and camera do lose a car that is
     still there);
   * the path bends (1.2 to 1.8 m/s^2 sideways within 6 s), upstream's curve easing works, or a turn signal is on;
-  * the car is 10 to 15 km/h under the set speed and the driver did not raise it, or a car is nearer than ASKED_CLEAR s:
-    then it is slow for a reason.
+  * the car is 10 to 15 km/h under the set speed with no raise open, or with one and a car nearer than ASKED_CLEAR s: then it
+    is slow for a reason.
 When the set speed is lowered under the car's speed (OVER_SET), or openpilot slows the car because the driver does not
 respond, it is gone on that same frame too. A stronger to a weaker personality while it pushes is a step as well, from 0.5 to
 0.17 m/s^2 at most: less gas, never the brakes.
@@ -70,6 +72,7 @@ WISH_FADE = 0.05              # m/s^2 above that, over which it fades
 SPEED_BP = (38 * CV.KPH_TO_MS, 45 * CV.KPH_TO_MS)
 MISSING_BP = (15 * CV.KPH_TO_MS, 10 * CV.KPH_TO_MS)
 REACHED = 2 * CV.KPH_TO_MS    # a raised set speed counts as reached this close to it
+RAISE_LOST = 10 * CV.KPH_TO_MS   # and the raise is over once the car is this much slower than it has been since
 # s: but while more than 10 km/h are missing it counts only with no car nearer than this, and the rule takes the car no nearer to
 # one. Set to 90 behind a car at 60 it would close up to 2 s, from 3 s as from 7, and when that car stopped hard simulations
 # ended in contacts that the plan without it did not have.
@@ -77,6 +80,7 @@ ASKED_CLEAR = 5.0
 # s after control comes on in which a higher set speed is no raise. card writes the one cruise comes on with (105) up to 8 ms after
 # that, and a plan that runs in between still sees the old one. In the logs (control came on 3301 times) nothing raised it later
 # than that but a press and, from 0.5 s on, the speed limit assist by itself. No longer than this: it swallows quick presses too.
+# Counted from the first plan with control on, in whole plans: certain for a write up to 0.20 s late. One 0.25 s late counts already.
 ENGAGE_QUIET = 0.25
 PLAN_AHEAD_BP = (-0.50, -0.25)   # m/s, the path's mean speed over 10 s against the path's own start
 PLAN_END_BP = (0.90, 0.94)       # the path's speed in 10 s / its own start
@@ -113,6 +117,16 @@ def fade(x: float, bp: tuple[float, float]) -> float:
   return min(1.0, max(0.0, (x - bp[0]) / (bp[1] - bp[0])))
 
 
+def known_limit(limits) -> float:
+  """m/s with the driver's offset: the limit that Speed Limit Assist goes by (change_hold.py), which the planner has in every speed
+  limit mode, off too. 0.0 is none. A limit just lost is still the last one."""
+  try:
+    limit = float(limits.speed_limit_final_last)
+    return limit if 0.0 < limit < math.inf else 0.0
+  except Exception:
+    return 0.0
+
+
 class SpeedHold:
   """The planner's handle: update() once per plan, on the model's request (the e2e candidate)."""
 
@@ -133,8 +147,9 @@ class SpeedHold:
     self._v_set = 0.0
     self._on_s = 0.0                         # s since control came on
     self._asked = False                      # the set speed was raised and has not been reached yet
+    self._top = self._limit = 0.0            # m/s, since that raise: the car's highest speed, and the speed limit at it
 
-  def update(self, sm, a_model: float, v_cruise: float, curve_offset: float, engaged: bool) -> float:
+  def update(self, sm, a_model: float, v_cruise: float, curve_offset: float, engaged: bool, limits=None) -> float:
     self._read_left -= 1
     if self._read_left <= 0:
       self._read_left = self._read_frames
@@ -152,7 +167,8 @@ class SpeedHold:
       leads = [lead for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.present]
       if not all(math.isfinite(x) for lead in leads for x in (lead.dRel, lead.vLead, lead.aLeadK)):
         raise ValueError("not a number")
-      asked = self._far_asked(float(sm['carState'].vCruise) * CV.KPH_TO_MS, v_ego, missing)   # on every plan: it remembers the raise
+      v_set = float(sm['carState'].vCruise) * CV.KPH_TO_MS
+      asked = self._far_asked(v_set, v_ego, missing, known_limit(limits))   # on every plan: it remembers the raise
       near_s = ASKED_CLEAR if asked else LEAD_NEAR
       self.lost_s = 0.0 if any(lead.dRel < near_s * v_ego for lead in leads) else self.lost_s + self.dt
       if 0.0 < self.lost_s < LEAD_LOST_WAIT:
@@ -194,18 +210,22 @@ class SpeedHold:
     return (fade(v_ego, SPEED_BP) * fade(min(a_smooth, a_model + WISH_SLACK), (a_shut, a_shut + WISH_FADE)) *
             fade(plan_ahead, PLAN_AHEAD_BP) * fade(plan_end, PLAN_END_BP) * fade(lat, LAT_ACCEL_BP)), a_smooth
 
-  def _far_asked(self, v_set: float, v_ego: float, missing: float) -> bool:
-    """The set speed was raised, and the car is still more than 10 km/h under it. A raise is remembered until the car gets there
-    or the set speed is lowered, also behind a car. v_set is the set speed itself, which a confirmed speed limit moves too: the
-    planner's target also drops for a bend, and its return is no raise. In the first ENGAGE_QUIET s the set speed is only noted
-    (after the driver lets go of the gas as well). His own press in that moment looks the same, so it does not count either: the
-    car does what it does at any set speed cruise comes on with, and the next raise counts."""
+  def _far_asked(self, v_set: float, v_ego: float, missing: float, v_limit: float) -> bool:
+    """The set speed was raised, and the car is still more than 10 km/h under it. A raise is remembered, also behind a car, until
+    the car gets there, the set speed is lowered, the car has lost RAISE_LOST (whatever slowed it) or the speed limit has fallen:
+    under the one at the raise (the first one known, if there was none) and under the set speed. More than the limit, set on
+    purpose, is driven up to, and a lost limit ends nothing. The next raise counts again. v_set is the set speed itself, which a
+    confirmed speed limit moves too: the planner's target also drops for a bend, and its return is no raise. In the first
+    ENGAGE_QUIET s the set speed is only noted (after the driver lets go of the gas as well). His own press in that moment looks
+    the same, so it does not count either: the car does what it does at any set speed cruise comes on with."""
     if self._on_s < ENGAGE_QUIET or self._v_set == 0.0:
       self._v_set = v_set
     self._on_s += self.dt
     if v_set > self._v_set + 1.0:
-      self._asked = True
-    if v_set - v_ego < REACHED or v_set < self._v_set - 0.1:
+      self._asked, self._top, self._limit = True, v_ego, v_limit
+    self._top, self._limit = max(self._top, v_ego), self._limit or v_limit
+    if (v_set - v_ego < REACHED or v_set < self._v_set - 0.1 or v_ego < self._top - RAISE_LOST or
+        0.0 < v_limit < min(self._limit, v_set) - OVER_SET):   # OVER_SET: an offset in % is rounded on its way to the set speed
       self._asked = False
     self._v_set = v_set
     return self._asked and missing > MISSING_BP[1]
