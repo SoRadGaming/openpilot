@@ -473,10 +473,15 @@ class TestWhenARaiseIsOver(_Case):
 
   def test_more_than_the_limit_on_purpose_is_driven_up_to(self):
     self._still_drives_up(self._raised(60.0, 60.0, 90.0, limit=80.0), 60 * KPH, 90.0, limit=80.0)
-    pl = self._raised(60.0, 60.0, 90.0, limit=80.0)   # a higher limit for a moment, and back to what it was at the raise
-    plan(pl, 1.5, first=False, v=60 * KPH, v_set=90.0, limit=110.0)
-    plan(pl, 1.5, first=False, v=60 * KPH, v_set=90.0, limit=80.0)
-    self._still_drives_up(pl, 60 * KPH, 90.0, limit=80.0)
+
+  def test_a_raise_before_the_map_has_the_new_limit_ends_with_it(self):
+    # by hand from 60 to 80 a moment before the map says 80 too. A slow car ahead, then a side road: 6 km/h lost, and the map says 60
+    pl = self._raised(60.0, 60.0, 80.0, limit=60.0)
+    plan(pl, 1.5, first=False, v=60 * KPH, v_set=80.0, limit=80.0)
+    self._drive(pl, 10.0, 60 * KPH, 80.0, 2.5 * 60 * KPH, 60 * KPH, limit=80.0, wish=0.0)
+    self.assertTrue(self._open(pl))
+    plan(pl, 1.5, first=False, v=54 * KPH, v_set=80.0, limit=60.0, blinker=True)
+    self._stays(pl, 54 * KPH, 80.0, limit=60.0)
 
   def test_a_lower_limit_at_or_above_the_set_speed_does_not(self):
     pl = self._raised(60.0, 60.0, 80.0, limit=110.0)

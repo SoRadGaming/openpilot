@@ -2118,12 +2118,18 @@ one plan, from 0.50 to 0.17 m/s² at most: less gas, never the brakes.
   well), and since the second check of 2027-01-02 also:
   * when the car has lost `RAISE_LOST` (10 km/h) against its highest speed since the raise, whatever slowed it: an exit, a bend, a light,
     a queue, a car ahead;
-  * when the speed limit falls under what it was at the raise and under the set speed. The limit is the one Speed Limit Assist goes by,
+  * when the speed limit falls under the highest one since the raise and under the set speed. (Under the one at the raise is not enough:
+    in 59 of 133 raises the driver raised before the map had the new limit, or above it. 60 raised to 80 by hand, then the map says 80,
+    a slow car ahead, a side road at 54 and the map says 60 again: 54, 66, 79, 80 km/h after 0, 10, 20 and 30 s, and now 54, 53, 52,
+    51.) The limit is the one Speed Limit Assist goes by,
     `LongitudinalPlannerSP.limit_hold.speed_limit_final_last` (`change_hold.py`), with the driver's offset. The planner has it in every
-    speed limit mode, off too, and a new limit counts after 1 s. None at the raise: the first one known after it takes its place. A
-    lost limit ends nothing: the last one stays, and with `SpeedLimitMapStrict` it is 0 after 10 s on a road the map has none for. More
-    than the limit, set on purpose, is driven up to. An offset in % is rounded on its way to the set speed, hence the 1 km/h in it. A
+    speed limit mode, off too, and a new limit counts after 1 s. A lost limit ends nothing: the last one stays, and with `SpeedLimitMapStrict` it is 0 after 10 s on a road the map has none for. More
+    than the limit, set on purpose, is driven up to, unless the map shows a higher one for a moment on the way. An offset in % is rounded on its way to the set speed, hence the 1 km/h in it. A
     limit that cannot be read is none.
+
+  One case is left: an exit that costs less than 10 km/h, where the map shows no lower limit. There a raise stays open, and the car
+  drives up to the set speed on the exit road (54 to 79 km/h in 20 s in a simulation; never in 18 h of older logs). Lower the set speed
+  when leaving the road.
 
   Then the rule is what it is at any other time: in full up to 10 km/h under the set speed, nothing beyond 15. The next raise counts.
   The 5 s end with the raise, so within 15 km/h of the set speed the rule closes up to about 2 s behind a slower car again. In 192
@@ -2226,13 +2232,13 @@ is still more than 15 km/h under, it takes another raise, or more gas by foot.
 raised one. Then lights at 60, foot ready: the car can now arrive faster, so the same light can need firmer braking. If a stop feels late:
 switch it off, it works while driving, and say which light.
 
-Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (52, through the real `LongitudinalPlanner`): the set
+Test: `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` (53, through the real `LongitudinalPlanner`): the set
 speed held at 60 and 110, the push at eight speeds and three personalities with the fallback never taken, the strengths, never past
 the set-speed law, a raised set speed driven up to, the end of a bend not taken for a raise, none of it behind a slower car near or
 further off and still known once that car is gone, closing up behind a car, the plan bit-identical on every frame the model asks for a
 shut pedal or less, each sign of something ahead, no step in, none out for a turn signal, a bend, a car that cuts in or the switch,
 and the switch off as the plan without the rule through a whole drive. Also cruise coming on at a higher set speed, a car ahead whose
-numbers are broken, and ten on when a raise is over and when it is not. Rules broken on purpose fail it: without the 5 s, with the 5 s
+numbers are broken, and eleven on when a raise is over and when it is not. Rules broken on purpose fail it: without the 5 s, with the 5 s
 only for a near car, without remembering the raise, with the planner's target in place of the set speed, half as strong, quietly off,
 a switch that leaks 1e-7, without the first quarter of a second, with it only once per drive, and with twice as much of it. And 22 on
 the end of a raise, among them: without either ending, 8 or 12 km/h in place of 10, lost since the raise and not since the best speed,
@@ -2519,7 +2525,7 @@ Adds `HondaDynamicTuningEnabled`, `HondaDynBrakeGain`, the three `HondaDynModeSe
 | `opendbc/sunnypilot/car/honda/test_dynamic_tuning_integration.py` | opendbc | **standalone script**, or unittest discovery through its `TestDynamicTuningIntegration` wrapper | the real `CarController`, frame by frame: [1] toggle off matches stock, [2] toggle on, [3] gas and brake never together, [4] the standstill hold is not scaled by the learned gain, [5] a disengage unwinds the brake gain, [6] the interceptor owns the gas at every speed (decodes `PCM_GAS`), [9] fuel and odometer, [16] the gas law v1/v2 through `CarController` with the brake command identical under both, [17] `update()` never raises on odd inputs and 0x1FA goes out every even frame, [17b] a NaN `vEgo` in the brake block, [18] `CRUISE_OVERRIDE` on every `BRAKE_COMMAND`, brake 0 when `longActive` drops and at most one nonzero `BRAKE_COMMAND` after a pedal edge, [19] the soft final stop through `CarController` (only lowers, the hold byte for byte, the gate, the learners untouched, never raises). Sections 7, 8, 10-15 and 14b are area B |
 | `openpilot/selfdrive/controls/tests/test_stopping_debounce.py` | sunnypilot | `python tools/test_runner.py <file>` (17 tests) | 10.1 |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_reentry_ramp.py` | sunnypilot | runner (27 tests, round 8; 20 before its review) | 10.8: the ramp's window, rate, start, exceptions (FCW, crash, the MPC's plan and trajectory, the plan, a hard-braking lead), the gas gate (an engagement is upstream's), speed gate and log line; this car only, op long only, not in stock ACC mode; the real planner and MPC through an override and a lift-off |
-| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (52 tests) | 10.9: the set speed held at 60 and 110, that it really pushes, a raised set speed with and without a slower car ahead, when a raise is over, cruise coming on, closing up behind a car, the plan bit-identical once the model asks for a shut pedal, the fade 10 to 15 km/h under, a lower set speed, the switch off through a whole drive |
+| `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_speed_hold.py` | sunnypilot | runner (53 tests) | 10.9: the set speed held at 60 and 110, that it really pushes, a raised set speed with and without a slower car ahead, when a raise is over, cruise coming on, closing up behind a car, the plan bit-identical once the model asks for a shut pedal, the fade 10 to 15 km/h under, a lower set speed, the switch off through a whole drive |
 | `openpilot/selfdrive/controls/tests/test_elesys_pid_floor.py` | sunnypilot | runner (6 tests, round 8; 4 before its review) | 7.12: the real `LongControl` with the -3.2 floor: the windup stops at the floor, the same full brake, a quicker release, bit-identical above the floor; on a climb the floor follows the pitch and the brake stays as full as with -4.0; the controlsd hunk pinned |
 | `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_lane_change_nudge.py` | sunnypilot | runner (9 tests) | 10.2 |
 | `openpilot/selfdrive/car/tests/test_car_control_sp_seam.py` | sunnypilot | runner (1 test) | 10.5 |

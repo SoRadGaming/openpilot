@@ -33,9 +33,12 @@ at 60 it was more than 2 km/h too slow for half of the time. This is the second 
 * **A higher limit that the car takes over by itself** (speed limit assist, at 80 km/h and above) counts as a raise too, so the car
   then drives up to it.
 * **A raise does not last for ever.** A touch of the gas ends it. So does losing 10 km/h, whatever slowed the car: an exit, a bend, a
-  light, a queue. And so does a speed limit that falls under what it was when you raised the set speed, and under the set speed.
+  light, a queue, or a slower car you come up to. And so does a speed limit that falls again, under the set speed.
   After that it is as at any other time: if the car is more than 15 km/h under the set speed, it stays there until you raise the set
   speed again. You can still set 90 in an 80 zone, and a limit that is only lost ends nothing.
+* **Lower the set speed when you leave the road.** If the car loses less than 10 km/h at an exit and the map shows no lower limit, it
+  still drives up to your set speed there. In a simulation that was 54 to 79 in 20 seconds. It never happened in 18 hours of your
+  older drives.
 * **Switching cruise on is no raise**, also when it comes on at 105 while you drive 60. A press in the first quarter of a second
   after that, or after you let go of the gas, does not count either. The next raise does.
 * **More gas.** Up to 0.50 m/s² on aggressive, 0.25 on standard and 0.17 on relaxed; a fifth less at 70 and under.
@@ -75,6 +78,8 @@ late, switch it off, also while driving, and say which light.
   ten seconds after the turn signal goes off the car sped up by itself: 73 after 20 seconds, 107 after 40. Now it stays under 60.
 * The same with a wrong limit in the map. On a road marked 80 the map says 110 for 4 seconds, and the car takes that over. Back at 80
   it still drove on to 110 by itself, in less than 20 seconds. Now it gets to 86, and then slowly comes back.
+* You often press + before the map shows the new limit. At first only the limit at that moment was remembered, so a fall back to it at
+  a side road ended nothing. Now the highest one since then counts.
 * **What stays:** a wrong limit that lasts longer still takes the car up, if you leave the set speed there. That is from about 10
   seconds for 110 instead of 80, and from about 4 for 100 instead of 80. By then the car is so close to the new set speed that the
   rule holds it there, as at any other time. Press '-' when the sign on the screen asks for it.
@@ -90,7 +95,7 @@ late, switch it off, also while driving, and say which light.
 * Every text says what it does now, and a test ties the numbers on the comma 4 and in sunnylink to the numbers in the rule.
 * A replay is not a drive. In it the driving model does not notice that the car is faster.
 
-`speed_hold.py`, `test_speed_hold.py` (52 tests), `test_driving_settings.py` (13). The figures are in
+`speed_hold.py`, `test_speed_hold.py` (53 tests), `test_driving_settings.py` (13). The figures are in
 `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
 
 ## 2027-01-01 — a small 'no lane change there' sign, and no white road edge lines (branches `edge-0101` and `sign-0102`; not driven when this was written; opendbc, panda and the boards unchanged)

@@ -13,7 +13,7 @@ WHAT. Above 38 km/h (in full from 45) and up to 10 km/h under the set speed, the
 higher limit the car takes over by itself, it drives all the way up to it, and as long as more than 10 km/h are missing it stays
 ASKED_CLEAR s behind any car. Cruise coming on at a higher set speed is no raise (ENGAGE_QUIET). A raise is over once the car gets
 there, the set speed is lowered, control goes off (the gas as well), the car has lost 10 km/h since (RAISE_LOST: an exit, a queue)
-or the speed limit falls under what it was at the raise and under the set speed. It touches the model's request only. The
+or the speed limit falls under the highest one since the raise and under the set speed. It touches the model's request only. The
 set-speed law and the lead's MPC still go into the planner's min(), so the plan never passes either of them.
 
 NEVER IN THE WAY OF BRAKING. When the model asks for the pedal to be fully shut or less (PEDAL_SHUT, the brakes come on
@@ -147,7 +147,7 @@ class SpeedHold:
     self._v_set = 0.0
     self._on_s = 0.0                         # s since control came on
     self._asked = False                      # the set speed was raised and has not been reached yet
-    self._top = self._limit = 0.0            # m/s, since that raise: the car's highest speed, and the speed limit at it
+    self._top = self._limit = 0.0            # m/s, since that raise: the car's highest speed, and the highest speed limit
 
   def update(self, sm, a_model: float, v_cruise: float, curve_offset: float, engaged: bool, limits=None) -> float:
     self._read_left -= 1
@@ -213,17 +213,17 @@ class SpeedHold:
   def _far_asked(self, v_set: float, v_ego: float, missing: float, v_limit: float) -> bool:
     """The set speed was raised, and the car is still more than 10 km/h under it. A raise is remembered, also behind a car, until
     the car gets there, the set speed is lowered, the car has lost RAISE_LOST (whatever slowed it) or the speed limit has fallen:
-    under the one at the raise (the first one known, if there was none) and under the set speed. More than the limit, set on
-    purpose, is driven up to, and a lost limit ends nothing. The next raise counts again. v_set is the set speed itself, which a
-    confirmed speed limit moves too: the planner's target also drops for a bend, and its return is no raise. In the first
-    ENGAGE_QUIET s the set speed is only noted (after the driver lets go of the gas as well). His own press in that moment looks
-    the same, so it does not count either: the car does what it does at any set speed cruise comes on with."""
+    under the highest one since the raise (the driver often raises before the map has the new limit) and under the set speed. More
+    than the limit, set on purpose, is driven up to, and a lost limit ends nothing. The next raise counts again. v_set is the set
+    speed itself, which a confirmed speed limit moves too: the planner's target also drops for a bend, and its return is no raise.
+    In the first ENGAGE_QUIET s the set speed is only noted (after the driver lets go of the gas as well). A press in that moment
+    looks the same, so it does not count either: the car does what it does at any set speed cruise comes on with."""
     if self._on_s < ENGAGE_QUIET or self._v_set == 0.0:
       self._v_set = v_set
     self._on_s += self.dt
     if v_set > self._v_set + 1.0:
       self._asked, self._top, self._limit = True, v_ego, v_limit
-    self._top, self._limit = max(self._top, v_ego), self._limit or v_limit
+    self._top, self._limit = max(self._top, v_ego), max(self._limit, v_limit)
     if (v_set - v_ego < REACHED or v_set < self._v_set - 0.1 or v_ego < self._top - RAISE_LOST or
         0.0 < v_limit < min(self._limit, v_set) - OVER_SET):   # OVER_SET: an offset in % is rounded on its way to the set speed
       self._asked = False
