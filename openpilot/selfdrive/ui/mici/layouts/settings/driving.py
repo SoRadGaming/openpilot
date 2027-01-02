@@ -69,7 +69,8 @@ class DrivingLayoutMici(NavScroller):
                                                           "Starts at 38 km/h, full from 45. Never past the set speed.\n" +
                                                           "Lets go before openpilot brakes, so braking starts as usual.\n" +
                                                           "Closes up to about 2 s behind a car, or 3 s at 50 km/h and less.\n" +
-                                                          "Up to about 10 km/h faster at lights and slow cars. Be ready to brake.")
+                                                          "Up to about 10 km/h faster at lights, at slow cars sometimes more.\n" +
+                                                          "Be ready to brake, most of all after a big raise of the set speed.")
     self._one_bar = False        # FORK(CLOSE-FOLLOW): sync1207 D10, the 1-bar mode in effect as last seen
     self._one_bar_next = 0.0     # FORK(CLOSE-FOLLOW): when the offroad page next reads it from params
     self._initial_cruise_speed = InitialCruiseSpeedButton()

@@ -335,7 +335,7 @@ class TestTheDrivingPage(unittest.TestCase):
       return next((hit for hit in map(find, children) if hit), None)
 
     cards = self.r["hold"]["cards"]
-    assert len(cards) == 7 and all(c.endswith(".") for c in cards), cards
+    assert len(cards) == 8 and all(c.endswith(".") for c in cards), cards
     with open(os.path.join(os.path.dirname(sunnylink.__file__), "settings_ui.json"), encoding="utf-8") as f:
       app = find(json.load(f))
     assert app is not None
@@ -356,7 +356,10 @@ class TestTheDrivingPage(unittest.TestCase):
       assert f"{sh.HOLD_ACCEL[p]:.2f} {'m/s^2 ' if p == P.aggressive else ''}{name}" in app["details"], app
     assert f"for {sh.LEAD_LOST_WAIT:.0f} seconds after a near car is gone" in app["details"], app
     assert f"more than {round(sh.MISSING_BP[0] * CV.MS_TO_KPH)} km/h under the set speed" in app["details"], app
-    assert "about 10 km/h faster" in cards[6] and "at worst by about 10" in app["description"], "the price is on both"
+    assert "about 10 km/h faster at lights" in cards[6] and "at worst by about 10" in app["description"], "the price is on both"
+    # after a big raise the car meets slower traffic at the new set speed, so more than 10 faster: no number for that
+    assert "slow cars sometimes more" in cards[6] and "slower traffic faster" in app["description"], cards
+    assert "Be ready to brake" in cards[7] and "ready to brake" in " ".join(app["description"].split()), cards
 
   def test_close_follow_and_the_speed_hold_only_where_they_run(self):
     for key in ("close_follow", "speed_hold"):

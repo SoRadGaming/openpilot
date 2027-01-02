@@ -15,28 +15,55 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
-## 2027-01-02 — the better held set speed, the lane change sign and 'brake sooner' in one version (branch `next-0104`, on `next-0103`; not driven when this was written; opendbc, panda and the boards unchanged)
+## 2027-01-02 — all of it in one version: the lane change sign, the better held set speed, 'brake sooner', and a switch for softer stops (branch `next-0104`; not driven when this was written; opendbc `softstop-0103`; panda and the boards unchanged)
 
-Three things come together. Each has its own entry below.
+Four things are new against the version in the car now (`731ffebea`). Three are on, one is off. Each has its own entry below.
 
-* **The set speed is held better**, also below 50 km/h.
-* **A small sign when openpilot will not change lanes**, and no white road edge lines.
-* **Your car brakes sooner when the car ahead brakes hard.** This is on now. Until now it only wrote in the log what it would have
-  done. If you had set it to Off, it stays Off.
+* **A small sign when openpilot will not change lanes. On.** It shows why: 'edge' or 'car'. The white road edge lines are gone.
+* **The set speed is held better. On.** The car sags less, also in town from 38 km/h. Raise the set speed and the car drives up to
+  it by itself, when no car is near.
+* **Your car brakes sooner when the car ahead brakes hard. On now.** Until now it only wrote in the log what it would have done. If
+  you had set it to Off, it stays Off.
+* **A softer end of firm stops. Off.** This is a new switch. With it off the car stops exactly as before.
 
-### Good to know before you drive
+### The first drive
 
-* **Before you go back to an older version, set "Brake Sooner for a Hard-Braking Car" to Off** (sunnylink, **Vehicle > Honda**, with
-  the car off). Live stays saved, and the older version then brakes sooner too, but by the radar alone, without asking the camera.
-* **openpilot's collision warning can come later than before, because the car is already braking.** In simulations of very hard
-  traffic it was up to about 2 seconds later, and sometimes it came only a moment before the cars touched. Do not wait for it. The
-  entry for `lead-0101` has the numbers.
+* **Leave "Softer end of firm stops (testing)" off.** Try it later, on a drive with nothing else new. Otherwise you cannot tell
+  which change made a stop different.
+* **By day, on a dry road you know.** None of this has been driven yet.
+* **Keep your foot ready at the first red lights.** The car can arrive faster than before, usually by 0 to 3 km/h and at worst by
+  about 10, so the braking can feel later and firmer.
+* **After a big raise of the set speed, look further ahead than the car does.** It comes up to slower traffic faster. In 96
+  simulated cases in which a slower car ahead then stopped hard, the cars touched in 17. With the version in your car now it is 3.
+* **Do not wait for openpilot's collision warning.** It can come later than before, because the car is already braking. In
+  simulations of very hard traffic it was up to about 2 seconds later, and sometimes it came only a moment before the cars touched.
+  The car's own collision braking (CMBS) is not touched.
+* **If something feels wrong, note the time and switch off that one part.**
+
+### How to switch each part off
+
+| part | where | when it counts |
+|---|---|---|
+| lane change sign | sunnylink: **Visuals > HUD > "No Lane Change Sign"** | within seconds, also while driving. The white lines and the big orange alerts come back |
+| held set speed | on the comma: **Settings > driving > "hold set speed"**, or sunnylink: **Vehicle > Honda > "Hold the Set Speed"** | within a few seconds, also while driving. The older version of it is then off too |
+| brake sooner | sunnylink: **Vehicle > Honda > "Brake Sooner for a Hard-Braking Car"**, Off | only with the car off, from the next drive |
+| softer stops | sunnylink: **Vehicle > Honda > "Softer end of firm stops (testing)"** | it is off. Only with the car off, from the next drive |
+
+**Before you go back to an older version, set "Brake Sooner for a Hard-Braking Car" to Off.** Live stays saved, and the older version
+then brakes sooner too, but by the radar alone, without asking the camera.
+
+### Good to know
+
 * **Just after 'brake sooner' acted, the car can brake a little softer than without it**, by about 0.1 m/s². It began sooner, so it
   needs less.
-* **After a big raise of the set speed the car comes up to slower traffic faster** (see the entry for `hold-0102`). 'Brake sooner'
-  helps there, but it does not take that away: in the same 96 simulated cases the cars touched in 17 instead of 21.
+* 'Brake sooner' helps a little with the slower traffic above: 17 of 96 with it, 21 without. That is as long as the camera sees the
+  car ahead slowing. When it does not, 'brake sooner' does nothing.
 
-### Checked with all of it together
+### Checked with the three that are on
+
+These figures were worked out just before the switch for softer stops was added. That switch is in another part of the program, and
+with it off 1,710 simulated stops gave the same brake commands as before. Softer stops and 'brake sooner' both on has not been
+simulated.
 
 * **Recorded drives:** 870 hard situations from 130 drives, most of them with you at the wheel, worked out as if openpilot had
   driven. 'Brake sooner' acted in 465. No new contact. A collision warning came in 5 of them without it. With it the warning came
@@ -49,10 +76,11 @@ Three things come together. Each has its own entry below.
 * **The two do not pull against each other.** In 299,643 plans on recorded drives they never acted at the same moment: the speed
   hold lets go of the gas before 'brake sooner' acts. With 'brake sooner' on Off or Shadow the plan is exactly that of
   `next-0103`.
-* In the made-up scenes the camera sees the car ahead slowing, a little late. When it does not see that, 'brake sooner' does
-  nothing.
+* In the made-up scenes the camera sees the car ahead slowing, a little late.
+* **The hints of "hold set speed" on the comma** (hold your finger on it) are new and say the same as this entry. Each fits on
+  its card.
 
-`test_lead_brake_speed_hold.py` (2 tests, new).
+`test_lead_brake_speed_hold.py` (2 tests, new), `test_driving_settings.py` (13).
 
 ## 2027-01-02 — a switch for a softer end of firm stops, off (branch `soft-0103`, on `next-0103`; opendbc `softstop-0103`; never driven; panda and the boards unchanged)
 
