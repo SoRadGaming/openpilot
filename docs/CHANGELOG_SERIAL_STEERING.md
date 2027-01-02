@@ -15,6 +15,45 @@ is `docs/SP_GATEWAY_FIRMWARE.md`.
 
 ---
 
+## 2027-01-02 — the better held set speed, the lane change sign and 'brake sooner' in one version (branch `next-0104`, on `next-0103`; not driven when this was written; opendbc, panda and the boards unchanged)
+
+Three things come together. Each has its own entry below.
+
+* **The set speed is held better**, also below 50 km/h.
+* **A small sign when openpilot will not change lanes**, and no white road edge lines.
+* **Your car brakes sooner when the car ahead brakes hard.** This is on now. Until now it only wrote in the log what it would have
+  done. If you had set it to Off, it stays Off.
+
+### Good to know before you drive
+
+* **Before you go back to an older version, set "Brake Sooner for a Hard-Braking Car" to Off** (sunnylink, **Vehicle > Honda**, with
+  the car off). Live stays saved, and the older version then brakes sooner too, but by the radar alone, without asking the camera.
+* **openpilot's collision warning can come later than before, because the car is already braking.** In simulations of very hard
+  traffic it was up to about 2 seconds later, and sometimes it came only a moment before the cars touched. Do not wait for it. The
+  entry for `lead-0101` has the numbers.
+* **Just after 'brake sooner' acted, the car can brake a little softer than without it**, by about 0.1 m/s². It began sooner, so it
+  needs less.
+* **After a big raise of the set speed the car comes up to slower traffic faster** (see the entry for `hold-0102`). 'Brake sooner'
+  helps there, but it does not take that away: in the same 96 simulated cases the cars touched in 17 instead of 21.
+
+### Checked with all of it together
+
+* **Recorded drives:** 870 hard situations from 130 drives, most of them with you at the wheel, worked out as if openpilot had
+  driven. 'Brake sooner' acted in 465. No new contact. A collision warning came in 5 of them without it. With it the warning came
+  in the same 5, at the same moment, and in 1 more. The tightest gap was 0.4 m larger on average. In 2 it was smaller, by 11 and
+  12 cm.
+* **600 very hard made-up scenes:** contact in 187 without 'brake sooner' and in 181 with it, none of them new.
+* **A slower car first seen 90 to 130 m ahead, which then stops hard**, in two sets of made-up scenes: contact in 39 of 192
+  without 'brake sooner' and in 29 with it, and in 109 of 144 and 100 in the harder set. None of them was new, and none was at a
+  higher speed.
+* **The two do not pull against each other.** In 299,643 plans on recorded drives they never acted at the same moment: the speed
+  hold lets go of the gas before 'brake sooner' acts. With 'brake sooner' on Off or Shadow the plan is exactly that of
+  `next-0103`.
+* In the made-up scenes the camera sees the car ahead slowing, a little late. When it does not see that, 'brake sooner' does
+  nothing.
+
+`test_lead_brake_speed_hold.py` (2 tests, new).
+
 ## 2027-01-02 — the set speed is held better, also below 50 km/h (branch `hold-0102`, on `nsw-0101`; not driven when this was written; opendbc, panda and the boards unchanged)
 
 The first version of 'hold set speed' (in the entry for `speedhold-0101` below) helped, but the car still sagged 2 to 3 km/h, and
@@ -53,6 +92,9 @@ that speed. The version in your car now does not get up to that speed by itself.
 simulator it was 35 of 48 against none. **This is a real price of the new rule.** It is the speed that does it: a car that already
 drives that fast touches without any rule too, in 19 of 96 and in 14 of 24. openpilot then follows at about 1.8 seconds, and that is
 not enough for a stop that hard. After a big raise, look further ahead than the car does.
+
+(These figures are without 'brake sooner', the next entry. With it on Live the 21 become 17 and the 19 become 13, as long as the
+camera sees the car ahead slowing.)
 
 **Lights.** Braking begins at the same place as without the rule. But the car now really drives the speed you set until then, so it
 can arrive faster, and the braking can feel later and firmer. In replays that is usually 0 to 3 km/h. At a light the worst was about
@@ -98,7 +140,7 @@ late, switch it off, also while driving, and say which light.
 `speed_hold.py`, `test_speed_hold.py` (53 tests), `test_driving_settings.py` (13). The figures are in
 `docs/fork/CAR-HONDA-ACCORD-9G-AU.md`, 10.9.
 
-## 2027-01-01 — brake sooner behind a hard-braking car, live on trial (branch `lead-0101`, on `next-0101`; not pushed, not driven; opendbc, panda and the boards unchanged)
+## 2027-01-01 — brake sooner behind a hard-braking car, live on trial (branch `lead-0101`, on `next-0101`; not driven when this was written; opendbc, panda and the boards unchanged)
 
 Until now this only wrote in the log what it would have done. Now it brakes.
 
@@ -114,6 +156,13 @@ Until now this only wrote in the log what it would have done. Now it brakes.
   it was clearly harder.
 * **It acts only while the camera sees the car ahead slowing too.** Radar alone is not enough any more. If the camera has lost that
   car, sees another one or sees no braking, your car brakes as it did before.
+* **Just after it acted, it can ask for a little less braking than without it**, because it began sooner. In the recorded drives that
+  was 0.12 m/s² at most (2.65 instead of 2.78), in made-up traffic 0.22.
+* **openpilot's collision warning can come later, because the car is already braking.** In 600 very hard made-up scenes a warning
+  came both with and without this in 116: later in 23 of them, sooner in 35, at about the same time in 58. At worst it was 1.9 s
+  later. Where the car comes up fast to one that then stops hard, it was 2.2 s at worst. In some scenes it then came only a moment
+  before the cars touched, so do not wait for it. In the recorded drives there were only 5 warnings to compare, and none came
+  later. The car's own collision braking is not touched.
 * **Your pedals come first.** With your foot on the gas openpilot does not brake, with this or without. If you lift off and the
   helper has seen the car ahead braking, the brake comes at once, without the usual soft start. In the recordings that happened
   about 1.4 times an hour, with up to 1.1 m/s² more braking than without the helper (openpilot's hardest braking is about 3).
@@ -135,8 +184,7 @@ Live. It counts from the next drive.
 ### Checked
 
 * **Recorded drives: 134, 39 hours.** In the 18 hours in which openpilot drove, it acted 176 times. The car ahead really was
-  braking every time, never a false alarm. No contact, no new warning. From the same place and speed it never asked for less
-  braking than openpilot without it.
+  braking every time, never a false alarm. No contact, no new warning.
 * **Later in the same stop it can end a little closer.** Having braked sooner, the car is slower and then brakes more gently. In
   the first 8 s the gap was never smaller than without it. In 4 of the 176 the car came to rest, or nearly, 6 to 27 cm closer, 11 to
   16 s later. (Worked out with a slow brake: 6 of 176, 35 cm at most.)
@@ -149,7 +197,8 @@ Live. It counts from the next drive.
   right. With a radar fault and a wrong camera at the same moment it braked firmly for a short time in 18 of 72 cases: up to
   1.4 m/s² more, for about 1.5 s, no contact.
 * **Together with the held set speed, the red-light stop, the smaller queue gap and close follow:** the same drives and scenes with all
-  of them on. Close follow and this never acted at the same moment, and there was no contact.
+  of them on. Close follow and this never acted at the same moment, and there was no new contact. That was with the first version of
+  the held set speed. With the second it was run again: see the entry for `next-0104` at the top.
 * **One fault was found and fixed on the way:** a touch of the gas just after it had acted could bring the brake back 0.4 s late.
 * Off and Shadow give exactly the plan of `next-0101` (176,370 plans from recorded drives).
 

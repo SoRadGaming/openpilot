@@ -99,10 +99,14 @@ sections:
     description: Live (on trial) - when the car ahead brakes hard, openpilot starts braking a little sooner, about 0.1 to
       0.3 s. It acts only while the radar and the camera both see that car slowing. The first bite of the brake can be a
       little firmer. Shadow works out what it would do and logs it for review, changing nothing. Off - nothing runs.
-      2013-15 Accord (Elesys) with sunnypilot longitudinal only. Applies at the next drive.
-    details: Live is the default. It mostly only starts earlier. Now and then the braking is also firmer. It does nothing
-      while the camera does not see the car ahead slowing, for a car that stands still, for a car beyond 60 m, or without
-      the radar - the car then brakes as with this off.
+      Set it to Off before you go back to an older version. 2013-15 Accord (Elesys) with sunnypilot longitudinal only.
+      Applies at the next drive.
+    details: Live is the default. It mostly only starts earlier. Now and then the braking is also firmer, and just after it
+      acted it can be a little softer than without it, by about 0.1 m/s^2. openpilot's collision warning can come later,
+      because the car is already braking - in simulations of very hard traffic by up to about 2 seconds, so do not wait for
+      it. Live stays saved when you go back to an older version, and that one then brakes sooner by the radar alone,
+      without asking the camera. This does nothing while the camera does not see the car ahead slowing, for a car that
+      stands still, for a car beyond 60 m, or without the radar - the car then brakes as with this off.
     options:
     - value: 0
       label: 'Off'

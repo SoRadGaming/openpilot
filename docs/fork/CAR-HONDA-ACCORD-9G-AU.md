@@ -2206,7 +2206,9 @@ the fifth row the car is lost for 1.2 to 1.7 s in the middle of its stop, and ev
 speed. The first version, which is the one in the car as this is written, does not get up to that speed by itself, and neither does
 the plan without a rule: 3 contacts of 96 and none of 48, against 21 and 35. It is the speed and not the gas: a car that drives its
 set speed already ends the same way without any rule. It follows at about 1.8 s, and hard stops of the car ahead end in 19 contacts
-of 96, and in 14 of 24.
+of 96, and in 14 of 24. All of this is without the lead brake assist. With it live (`next-0104`) and the camera seeing the car
+ahead slowing, the same 96 scenes give 17 contacts with the rule (21) and 1 without (3), and 12 (18) and 13 (19) where the car
+drives its set speed already; none is new.
 
 **A raise that is over** (the real card, speed limit assist and planner; no driver input after the raise; km/h):
 
