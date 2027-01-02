@@ -35,8 +35,10 @@ Four things are new against the version in the car now (`731ffebea`). Three are 
   about 10, so the braking can feel later and firmer.
 * **After a big raise of the set speed, look further ahead than the car does.** It comes up to slower traffic faster. In 96
   simulated cases in which a slower car ahead then stopped hard, the cars touched in 17. With the version in your car now it is 3.
+  In a second, fuller simulation it was 64 of 240, against 9. Your own foot and the car's own collision braking are in neither.
 * **Do not wait for openpilot's collision warning.** It can come later than before, because the car is already braking. In
-  simulations of very hard traffic it was up to about 2 seconds later, and sometimes it came only a moment before the cars touched.
+  simulations of very hard traffic it was up to about 3.5 seconds later, sometimes it came only a moment before the cars touched,
+  and in 8 of 1,668 cases it did not come at all before they touched, where it would have come without 'brake sooner'.
   The car's own collision braking (CMBS) is not touched.
 * **If something feels wrong, note the time and switch off that one part.**
 
@@ -62,8 +64,8 @@ then brakes sooner too, but by the radar alone, without asking the camera.
 ### Checked with the three that are on
 
 These figures were worked out just before the switch for softer stops was added. That switch is in another part of the program, and
-with it off 1,710 simulated stops gave the same brake commands as before. Softer stops and 'brake sooner' both on has not been
-simulated.
+with it off 1,710 simulated stops gave the same brake commands as before. Softer stops and 'brake sooner' both on was simulated
+afterwards, in 240 hard stops behind a car: no new contact, and at most 18 cm nearer.
 
 * **Recorded drives:** 870 hard situations from 130 drives, most of them with you at the wheel, worked out as if openpilot had
   driven. 'Brake sooner' acted in 465. No new contact. A collision warning came in 5 of them without it. With it the warning came
@@ -103,7 +105,8 @@ takes some of it away. **It is off, and with it off the car brakes exactly as be
 * It does nothing unless **Dynamic Longitudinal Learning** is on, and nothing in stock ACC mode.
 * **Do not turn it on for the first drive with the new speed hold.** Otherwise you cannot tell which of the two made a stop
   different. First drive without it, then a drive with only this new.
-* Watch how close you stop to the car ahead. If it is too close, turn it off.
+* Watch how close you stop to the car ahead. This switch does not know how near that car is: in 8 of 2,840 simulated stops the car
+  touched it at about 1 km/h, where it would otherwise have stopped less than 30 cm behind. If you stop too close, turn it off.
 
 **Nothing of this has been on the road.** The numbers are from simulated stops: 1,080 on a fixed list and 2,400 random ones, with
 weak and strong brakes, up and down hills, and a slope reading that is up to 1 degree wrong. With the switch off, 1,710 simulated stops
@@ -215,8 +218,8 @@ Until now this only wrote in the log what it would have done. Now it brakes.
   was 0.12 m/s² at most (2.65 instead of 2.78), in made-up traffic 0.22.
 * **openpilot's collision warning can come later, because the car is already braking.** In 600 very hard made-up scenes a warning
   came both with and without this in 116: later in 23 of them, sooner in 35, at about the same time in 58. At worst it was 1.9 s
-  later. Where the car comes up fast to one that then stops hard, it was 2.2 s at worst. In some scenes it then came only a moment
-  before the cars touched, so do not wait for it. In the recorded drives there were only 5 warnings to compare, and none came
+  later. Where the car comes up fast to one that then stops hard, it was 2.2 s at worst, and about 3.5 s in a later, wider check. In
+  some scenes it then came only a moment before the cars touched, or not at all, so do not wait for it. In the recorded drives there were only 5 warnings to compare, and none came
   later. The car's own collision braking is not touched.
 * **Your pedals come first.** With your foot on the gas openpilot does not brake, with this or without. If you lift off and the
   helper has seen the car ahead braking, the brake comes at once, without the usual soft start. In the recordings that happened

@@ -103,10 +103,11 @@ sections:
       Applies at the next drive.
     details: Live is the default. It mostly only starts earlier. Now and then the braking is also firmer, and just after it
       acted it can be a little softer than without it, by about 0.1 m/s^2. openpilot's collision warning can come later,
-      because the car is already braking - in simulations of very hard traffic by up to about 2 seconds, so do not wait for
-      it. Live stays saved when you go back to an older version, and that one then brakes sooner by the radar alone,
-      without asking the camera. This does nothing while the camera does not see the car ahead slowing, for a car that
-      stands still, for a car beyond 60 m, or without the radar - the car then brakes as with this off.
+      because the car is already braking - in simulations of very hard traffic by up to about 3.5 seconds, and in a few
+      cases it did not come at all, so do not wait for it. Live stays saved when you go back to an older version, and
+      that one then brakes sooner by the radar alone, without asking the camera. This does nothing while the camera does
+      not see the car ahead slowing, for a car that stands still, for a car beyond 60 m, or without the radar - the car
+      then brakes as with this off.
     options:
     - value: 0
       label: 'Off'
@@ -164,8 +165,8 @@ sections:
       longitudinal on the 2013-15 Accord (Elesys). Applies at the next drive.
     details: In simulation the car slowed by about 0.7 instead of 1.1 m/s^2 as it came to rest, up to about 1.2 s later,
       and it always stopped. Gentle stops and very hard stops (over 200 brake counts) stay as they are, and once stopped
-      the brake holds as hard as before. Try it on a drive with nothing else new in the braking or the speed, and watch
-      how close you stop to the car ahead. Turn it off if a stop ends too close.
+      the brake holds as hard as before. Try it on a drive with nothing else new in the braking or the speed. It does not
+      know how near the car ahead is, so watch how close you stop to it. Turn it off if a stop ends too close.
     enablement:
     - $ref: '#/macros/offroad'
   # FORK(BENDS): BendEaseMode, read by plannerd every 3 s (bend_ease.py), so not offroad-only. 0 off, 1 shadow, 2 live.
