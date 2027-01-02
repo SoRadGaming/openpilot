@@ -534,7 +534,8 @@ Raise the set speed and the car drives up to it, but not while a car is less tha
 about 2 seconds, or 3 seconds at 50 km/h and under.
 
 **The price:** braking begins at the same place as before, but the car can arrive at a light faster, at worst by about 10 km/h,
-because it held your speed until then. So the same stop can be firmer. Be ready to brake.
+because it held your speed until then. So the same stop can be firmer. After a big raise it also comes up to slower cars faster. Be
+ready to brake, and lower the set speed when you leave the road.
 
 **hold set speed** on the comma 4 (Settings → driving) or **Hold the Set Speed** in the sunnylink app (Vehicle → Honda) turns it
 off, also while driving.
