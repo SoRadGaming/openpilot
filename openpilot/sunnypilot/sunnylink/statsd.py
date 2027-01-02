@@ -92,6 +92,7 @@ def sp_stats(end_event):
     'HondaElesysGasLawV2',
     'HondaElesysStockAcc',  # FORK(HONDA_ACCORD_9G_AU): stock ACC mode, so a graph can tell those drives apart
     'HondaElesysPumpC1b',  # FORK(HONDA_ACCORD_9G_AU): which brake pump rule the next drive runs
+    'HondaElesysSoftLetGo',  # FORK(HONDA_ACCORD_9G_AU): whether the next drive's firm stops end softer
   ]
 
   while not end_event.is_set():
